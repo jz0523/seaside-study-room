@@ -12,12 +12,21 @@ const allowSoftware = process.argv.includes("--allow-software");
 const gate = JSON.parse(fs.readFileSync(new URL("./gate.json", import.meta.url), "utf8"));
 
 // ── 配置校验（先于任何浏览器）──
-const SHOT_KEYS = new Set(["url", "probeSource", "probes", "ladders", "equal", "warmth", "frame", "perLightTable", "budget"]);
+const SHOT_KEYS = new Set(["url", "probeSource", "probes", "ladders", "equal", "warmth", "channels", "frame", "perLightTable", "budget"]);
+const CHANNELS = { r: "R", g: "G", b: "B" };
+// 子对象的键：required 必须是数字，optional 可省略（给了就必须是数字），其他键一律报错（例如把 callsMax 拼成 callsmax）。
+const SUB_KEYS = {
+  frame: { required: ["pctOver253Max", "pctUnder40Max"], optional: ["meanMin"] },
+  budget: { required: ["callsMax", "trianglesMax"], optional: [] },
+};
 function validate(g) {
   const errs = [];
   const isNum = (x) => typeof x === "number" && Number.isFinite(x);
+  const isObj = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
   const band = (b) => Array.isArray(b) && b.length === 2 && isNum(b[0]) && isNum(b[1]) && b[0] < b[1];
   for (const k of ["maxProbeSd", "minBackgroundDistance"]) if (!isNum(g[k])) errs.push(`${k}: must be a number`);
+  if (isNum(g.minBackgroundDistance) && g.minBackgroundDistance <= 0)
+    errs.push("minBackgroundDistance: must be > 0 (0 would let a probe that reads the sky pass)");
   if (!Array.isArray(g.lights) || g.lights.some((l) => typeof l !== "string")) errs.push("lights: must be an array of names");
   if (!g.shots || typeof g.shots !== "object" || !Object.keys(g.shots).length) errs.push("shots: must be a non-empty object");
   for (const [name, s] of Object.entries(g.shots ?? {})) {
@@ -41,7 +50,28 @@ function validate(g) {
       if (!has(l.probe)) errs.push(`${at}.warmth[${i}].probe: unknown probe "${l.probe}"`);
       if (!isNum(l.min) || !isNum(l.max) || l.min >= l.max) errs.push(`${at}.warmth[${i}]: min/max must be numbers with min < max`);
     });
+    // channels：单个颜色通道的上 / 下限（例如阳光地面的 R 不得顶到 255）。min、max 至少给一个。
+    (s.channels ?? []).forEach((l, i) => {
+      if (!has(l.probe)) errs.push(`${at}.channels[${i}].probe: unknown probe "${l.probe}"`);
+      if (!Object.hasOwn(CHANNELS, l.channel)) errs.push(`${at}.channels[${i}].channel: must be "r", "g" or "b"`);
+      for (const k of Object.keys(l)) if (!["probe", "channel", "min", "max"].includes(k)) errs.push(`${at}.channels[${i}]: unknown key "${k}"`);
+      if (l.min === undefined && l.max === undefined) errs.push(`${at}.channels[${i}]: needs min and/or max`);
+      for (const k of ["min", "max"]) if (l[k] !== undefined && !isNum(l[k])) errs.push(`${at}.channels[${i}].${k}: must be a number`);
+      if (isNum(l.min) && isNum(l.max) && l.min >= l.max) errs.push(`${at}.channels[${i}]: min must be < max`);
+    });
     if (s.perLightTable && !s.probeSource) errs.push(`${at}.perLightTable: requires probeSource`);
+    for (const [sub, { required, optional }] of Object.entries(SUB_KEYS)) {
+      if (s[sub] === undefined) continue;
+      if (!isObj(s[sub])) {
+        errs.push(`${at}.${sub}: must be an object`);
+        continue;
+      }
+      for (const k of Object.keys(s[sub])) if (!required.includes(k) && !optional.includes(k)) errs.push(`${at}.${sub}: unknown key "${k}"`);
+      for (const k of required) if (!isNum(s[sub][k])) errs.push(`${at}.${sub}.${k}: must be a number`);
+      for (const k of optional) if (s[sub][k] !== undefined && !isNum(s[sub][k])) errs.push(`${at}.${sub}.${k}: must be a number`);
+    }
+    const hasProbes = isObj(probes) && Object.keys(probes).length > 0;
+    if (!hasProbes && s.frame === undefined && s.budget === undefined) errs.push(`${at}: defines no checks (needs probes, frame or budget)`);
   }
   return errs;
 }
@@ -125,6 +155,17 @@ async function runShot(page, name, s) {
     }
     const d = m.samples[l.probe].r - m.samples[l.probe].b;
     check(d >= l.min && d <= l.max, `warmth ${l.probe} R−B = ${f1(d)} in [${l.min}, ${l.max}]`);
+  }
+  for (const l of s.channels ?? []) {
+    const C = CHANNELS[l.channel];
+    if (!have(l.probe)) {
+      check(false, `channel ${l.probe}.${C}: probe missing`);
+      continue;
+    }
+    const v = m.samples[l.probe][l.channel];
+    const lo = l.min ?? -Infinity;
+    const hi = l.max ?? Infinity;
+    check(v >= lo && v <= hi, `channel ${l.probe}.${C} = ${f1(v)} in [${l.min ?? "−∞"}, ${l.max ?? "∞"}]`);
   }
   if (s.frame) checkFrame(name, s.frame, m.frame);
   if (s.budget) {
