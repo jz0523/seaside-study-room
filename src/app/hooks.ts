@@ -22,6 +22,8 @@ declare global {
     __shot(name: string): boolean;
     /** 在当前机位渲染一帧，读取各世界点投影处半径 radius 像素圆盘内的平均颜色。 */
     __measure(points: Record<string, Point>, radius?: number): Record<string, Sample>;
+    /** 场景背景色（画布上没画东西的地方显示的清屏色），sRGB 字节 0–255。 */
+    __background(): [number, number, number];
     __frameStats(): { mean: number; pctOver253: number; pctUnder40: number };
     __info(): { calls: number; triangles: number };
     __state(): { phase: Phase; seatId: string | null; mode: CamMode; x: number; z: number };
@@ -58,7 +60,7 @@ export type HookContext = {
   pickAt(clientX: number, clientY: number): Pick;
 };
 
-const HOOK_NAMES = ["__shot", "__measure", "__frameStats", "__info", "__state", "__setLight", "__refProbes", "__seatScreen", "__pickAt"] as const;
+const HOOK_NAMES = ["__shot", "__measure", "__background", "__frameStats", "__info", "__state", "__setLight", "__refProbes", "__seatScreen", "__pickAt"] as const;
 
 const luma = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 
@@ -121,6 +123,13 @@ export function installHooks(ctx: HookContext): () => void {
         : { r: 0, g: 0, b: 0, luma: 0, sd: 0, onScreen: false };
     }
     return out;
+  };
+  window.__background = () => {
+    // 场景是 ring 的父节点（两种模式下 ring 都直接挂在场景上）。
+    const bg = (ctx.ring.parent as THREE.Scene | null)?.background;
+    if (!(bg instanceof THREE.Color)) throw new Error("scene background is not a plain colour");
+    const c = bg.getRGB(new THREE.Color(), THREE.SRGBColorSpace);
+    return [Math.round(c.r * 255), Math.round(c.g * 255), Math.round(c.b * 255)];
   };
   window.__frameStats = () => {
     const { buf, w, h } = readFrame();

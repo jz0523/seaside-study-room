@@ -4,33 +4,98 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const DIST = path.join(ROOT, "dist");
 const TYPES = {
   ".html": "text/html",
   ".js": "text/javascript",
+  ".mjs": "text/javascript",
   ".css": "text/css",
   ".json": "application/json",
+  ".map": "application/json",
   ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".ktx2": "image/ktx2",
   ".svg": "image/svg+xml",
   ".woff2": "font/woff2",
   ".glb": "model/gltf-binary",
+  ".gltf": "model/gltf+json",
+  ".bin": "application/octet-stream",
+  ".wasm": "application/wasm",
   ".mp3": "audio/mpeg",
+  ".ogg": "audio/ogg",
+  ".m4a": "audio/mp4",
+  ".wav": "audio/wav",
+  ".txt": "text/plain",
 };
+
+/** 解析单个 Range 头。返回 {start,end}、"invalid"（忽略，按整文件发）或 "unsatisfiable"。 */
+function parseRange(header, size) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header ?? "");
+  if (!m || (m[1] === "" && m[2] === "")) return "invalid";
+  let start;
+  let end;
+  if (m[1] === "") {
+    const n = Number(m[2]); // 后缀区间：最后 n 字节
+    if (n === 0) return "unsatisfiable";
+    start = Math.max(0, size - n);
+    end = size - 1;
+  } else {
+    start = Number(m[1]);
+    end = m[2] === "" ? size - 1 : Math.min(Number(m[2]), size - 1);
+  }
+  if (start >= size || start > end) return "unsatisfiable";
+  return { start, end };
+}
 
 /** 把 dist/ 当静态站点服务在随机端口上，并确认服务的确实是这个项目的构建产物。 */
 export function serveDist() {
   if (!fs.existsSync(path.join(DIST, "index.html"))) throw new Error("dist/index.html missing: run `npm run build` first");
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
-      const rel = decodeURIComponent(new URL(req.url, "http://x").pathname);
-      const file = path.join(DIST, rel === "/" ? "index.html" : rel);
-      if (!file.startsWith(DIST) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
+      let rel;
+      try {
+        rel = decodeURIComponent(new URL(req.url, "http://x").pathname);
+      } catch {
+        res.writeHead(400).end();
+        return;
+      }
+      const file = path.resolve(DIST, "." + (rel === "/" ? "/index.html" : rel));
+      const inside = file === DIST || file.startsWith(DIST + path.sep);
+      if (!inside || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
         res.writeHead(404).end();
         return;
       }
-      res.writeHead(200, { "content-type": TYPES[path.extname(file)] ?? "application/octet-stream" });
-      fs.createReadStream(file).pipe(res);
+      const size = fs.statSync(file).size;
+      const headers = {
+        "content-type": TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream",
+        "accept-ranges": "bytes",
+      };
+      let status = 200;
+      let opts;
+      if (req.headers.range) {
+        const r = parseRange(req.headers.range, size);
+        if (r === "unsatisfiable") {
+          res.writeHead(416, { "content-range": `bytes */${size}` }).end();
+          return;
+        }
+        if (r !== "invalid") {
+          status = 206;
+          opts = r;
+          headers["content-range"] = `bytes ${r.start}-${r.end}/${size}`;
+          headers["content-length"] = r.end - r.start + 1;
+        }
+      }
+      if (status === 200) headers["content-length"] = size;
+      res.writeHead(status, headers);
+      const stream = fs.createReadStream(file, opts);
+      stream.on("error", () => {
+        if (!res.headersSent) res.writeHead(500).end();
+        else res.destroy();
+      });
+      stream.pipe(res);
     });
     server.on("error", reject);
     server.listen(0, "127.0.0.1", async () => {
@@ -40,7 +105,7 @@ export function serveDist() {
         if (!html.includes("<title>Seaside Study Room</title>")) throw new Error("served page is not this project");
         // 负面探针：dist/ 里不该有 package.json；如果有，说明服务的是仓库根目录。
         if ((await fetch(url + "/package.json")).status !== 404) throw new Error("serving the repo root, not dist/");
-        resolve({ url, close: () => new Promise((r) => server.close(r)) });
+        resolve({ url, close: () => new Promise((r) => (server.closeAllConnections?.(), server.close(r))) });
       } catch (e) {
         server.close();
         reject(e);
@@ -54,7 +119,7 @@ export async function openPage(url, { width = 1280, height = 720 } = {}) {
   const browser = await chromium.launch({
     channel: "chrome",
     headless: true,
-    args: ["--use-angle=default", "--enable-gpu", "--ignore-gpu-blocklist"],
+    args: ["--use-angle=default", "--enable-gpu", "--ignore-gpu-blocklist", "--force-color-profile=srgb"],
   });
   const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
   const errors = [];
@@ -93,4 +158,16 @@ export async function openPage(url, { width = 1280, height = 720 } = {}) {
     return ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : "unknown";
   });
   return { browser, page, errors, gpu };
+}
+
+/** 打开页面、运行 fn，无论成败都关浏览器；fn 之后若页面报过错就抛出收集到的全部消息。 */
+export async function withPage(url, fn, opts) {
+  const p = await openPage(url, opts);
+  try {
+    const result = await fn({ page: p.page, errors: p.errors, gpu: p.gpu });
+    if (p.errors.length) throw new Error("page reported errors:\n" + p.errors.join("\n"));
+    return result;
+  } finally {
+    await p.browser.close();
+  }
 }

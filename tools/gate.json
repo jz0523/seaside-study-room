@@ -1,23 +1,42 @@
 {
-  "notes": "M1 初次锁灯的目标值。区间只允许在计划的 Task 12 里修改，并在这里写明原因；之后任何里程碑都不得为了让门变绿而放宽。 球面两个探针的区间按参考灰 0x808080 的线性反射率约 0.216 推算（计划原稿误按 0.5 估算）。",
-  "maxProbeSd": 10,
-  "probes": {
-    "floorSun": [175, 225],
-    "floorShade": [120, 165],
-    "cubeShadow": [110, 170],
-    "wallShade": [150, 205],
-    "sphereLit": [115, 165],
-    "sphereDark": [75, 120]
-  },
-  "ladders": [
-    ["floorSun", "floorShade", 35, 80],
-    ["floorSun", "cubeShadow", 35, 90],
-    ["sphereLit", "sphereDark", 25, 60]
+  "notes": "M1 初次锁灯的目标值。区间只允许在计划的 Task 12 里修改，并在 changelog 里写明日期和原因；之后任何里程碑都不得为了让门变绿而放宽。",
+  "changelog": [
+    {
+      "date": "2026-11-24",
+      "what": "sphereLit [165,215]→[115,165], sphereDark [100,150]→[75,120], ladder sphereLit−sphereDark [35,90]→[25,60]",
+      "why": "reference grey 0x808080 reflects about 0.216 in linear space; the first draft assumed 0.5"
+    }
   ],
-  "warmth": [["sphereDark", -4, 40]],
-  "frames": {
-    "ref": { "pctOver253Max": 1.0, "pctUnder40Max": 0.5 },
-    "library-overview": { "meanMin": 140, "pctOver253Max": 1.0, "pctUnder40Max": 0.5 }
-  },
-  "budget": { "shot": "library-overview", "callsMax": 60, "trianglesMax": 150000 }
+  "maxProbeSd": 10,
+  "minBackgroundDistance": 30,
+  "lights": ["sun", "hemi", "fill"],
+  "shots": {
+    "ref": {
+      "url": "/?ref=1",
+      "probeSource": "__refProbes",
+      "probes": {
+        "floorSun": [175, 225],
+        "floorShade": [120, 165],
+        "cubeShadow": [110, 170],
+        "wallShade": [150, 205],
+        "sphereLit": [115, 165],
+        "sphereDark": [75, 120]
+      },
+      "ladders": [
+        { "a": "floorSun", "b": "floorShade", "min": 35, "max": 80 },
+        { "a": "floorSun", "b": "cubeShadow", "min": 35, "max": 90 },
+        { "a": "sphereLit", "b": "sphereDark", "min": 25, "max": 60 }
+      ],
+      "equal": [{ "a": "cubeShadow", "b": "floorShade", "maxDiff": 3 }],
+      "warmth": [{ "probe": "sphereDark", "min": -4, "max": 40 }],
+      "frame": { "pctOver253Max": 1.0, "pctUnder40Max": 0.5 },
+      "perLightTable": true
+    },
+    "library-overview": {
+      "url": "/",
+      "probes": {},
+      "frame": { "meanMin": 140, "pctOver253Max": 1.0, "pctUnder40Max": 0.5 },
+      "budget": { "callsMax": 60, "trianglesMax": 150000 }
+    }
+  }
 }
