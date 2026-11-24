@@ -14,7 +14,9 @@ export type PlayerState = {
 };
 
 export const WALK_SPEED = 2.2;
-const TURN_RATE = 10;
+export const TURN_RATE = 10;
+/** 单次 update 的时间步上限（秒）。 */
+export const MAX_DT = 0.1;
 const SIT_TIME = 0.8;
 const STAND_TIME = 0.6;
 
@@ -28,6 +30,10 @@ function turnToward(current: number, target: number, maxStep: number): number {
 }
 
 export class PlayerController {
+  /**
+   * 原地更新；每次移动都会换一个新的 `state.pos` 对象。
+   * 每帧重新读取 `state`，不要缓存 `pos`。
+   */
   readonly state: PlayerState;
   private path: Vec2[] = [];
   private seat: Seat | null = null;
@@ -53,6 +59,10 @@ export class PlayerController {
     return this.state.phase === "free" || this.state.phase === "path";
   }
 
+  /**
+   * 寻路走到地面上的一点。目标不可达，或玩家正在坐下 / 坐着 / 起身时返回 false。
+   * 走路途中再次调用会替换当前目标；之后任何一次带键盘输入的 update 会悄悄取消路径（取消不发事件）。
+   */
   walkTo(target: Vec2): boolean {
     if (!this.canStartWalk) return false;
     const path = findPath(this.nav, this.state.pos, target);
@@ -63,6 +73,10 @@ export class PlayerController {
     return true;
   }
 
+  /**
+   * 走到座位的 approach 点再坐下。座位不存在、不可达，或玩家正在坐下 / 坐着 / 起身时返回 false。
+   * 走路途中再次调用会替换当前目标；键盘输入取消路径的规则同 walkTo（取消不发事件）。
+   */
   sitAt(seatId: string): boolean {
     if (!this.canStartWalk) return false;
     const seat = this.layout.seats.find((s) => s.id === seatId);
@@ -75,6 +89,7 @@ export class PlayerController {
     return true;
   }
 
+  /** 只有在 `seated` 阶段才生效，其他阶段返回 false 且不改变状态。 */
   stand(): boolean {
     if (this.state.phase !== "seated") return false;
     this.state.phase = "standing";
@@ -82,7 +97,13 @@ export class PlayerController {
     return true;
   }
 
+  /**
+   * dt 单位为秒。非正数或 NaN 的步长被忽略（返回 []）；步长会被限制到 MAX_DT，
+   * 需要模拟更长时间的调用方应多次调用 update。
+   */
   update(dt: number): PlayerEvent[] {
+    if (!(dt > 0)) return [];
+    dt = Math.min(dt, MAX_DT);
     const events: PlayerEvent[] = [];
     const s = this.state;
     const mag = Math.hypot(this.input.x, this.input.z);
@@ -105,12 +126,13 @@ export class PlayerController {
     } else if (s.phase === "path") {
       s.moving = true;
       let remaining = WALK_SPEED * dt;
+      let heading: number | null = null; // 本帧最后实际走过的那一段的朝向
       while (remaining > 0 && this.path.length) {
         const target = this.path[0]!;
         const dx = target.x - s.pos.x;
         const dz = target.z - s.pos.z;
         const d = Math.hypot(dx, dz);
-        if (d > 1e-6) s.yaw = turnToward(s.yaw, Math.atan2(dx, dz), TURN_RATE * dt);
+        if (d > 1e-6) heading = Math.atan2(dx, dz);
         if (d <= remaining) {
           s.pos = { ...target };
           remaining -= d;
@@ -120,6 +142,7 @@ export class PlayerController {
           remaining = 0;
         }
       }
+      if (heading !== null) s.yaw = turnToward(s.yaw, heading, TURN_RATE * dt);
       if (!this.path.length) {
         s.moving = false;
         if (this.seat) {
