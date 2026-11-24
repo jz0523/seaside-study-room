@@ -22,6 +22,15 @@ test("seated shots sit at the seat's eye point and look where the seat faces", (
   expect(p.target.z).toBeGreaterThan(p.pos.z); // win-4 面朝 +z（海）
 });
 
+test("rest-seat shots sit at the seat's eye point and look toward the sea", () => {
+  for (const [name, id] of [["seated-sofa", "sofaA-2"], ["seated-lounger", "lounger-2"]] as const) {
+    const seat = seatById(id);
+    const p = shotPose(name, LAYOUT, wallNav);
+    expect(p.pos, name).toEqual({ x: seat.pos.x, y: seat.seatHeight + DIMS.eyeSeatOffset, z: seat.pos.z });
+    expect(p.target.z, name).toBeGreaterThan(p.pos.z);
+  }
+});
+
 test("each room shot looks at its subject from where it should", () => {
   const rect = (id: "library" | "lounge" | "terrace") => LAYOUT.rooms.find((r) => r.id === id)!.rect;
   const inside = (r: { x0: number; x1: number; z0: number; z1: number }, p: { x: number; z: number }) =>
@@ -37,13 +46,18 @@ test("each room shot looks at its subject from where it should", () => {
 
   const terrace = shotPose("terrace", LAYOUT, wallNav);
   expect(inside(rect("terrace"), terrace.pos), "terrace pos").toBe(true);
-  expect(inside(rect("terrace"), terrace.target), "terrace target").toBe(true);
+  expect(terrace.target.z, "terrace target south of the terrace").toBeGreaterThan(rect("terrace").z1);
+  expect(terrace.target.x, "terrace target east of pos").toBeGreaterThan(terrace.pos.x);
 
   const read = LAYOUT.seats.filter((s) => s.group === "read");
   const cx = read.reduce((a, s) => a + s.pos.x, 0) / read.length;
   const cz = read.reduce((a, s) => a + s.pos.z, 0) / read.length;
   const corner = shotPose("reading-corner", LAYOUT, wallNav);
-  expect(Math.hypot(corner.target.x - cx, corner.target.z - cz)).toBeLessThan(0.5);
+  expect(corner.pos.x, "corner pos west of centroid").toBeLessThan(cx);
+  expect(corner.pos.z, "corner pos south of centroid").toBeGreaterThan(cz);
+  expect(Math.hypot(corner.target.x - cx, corner.target.z - cz)).toBeLessThan(0.6);
+  const shelf = LAYOUT.obstacles.find((o) => o.id === "bookshelf")!;
+  expect(overview.pos.z - shelf.rect.z1, "overview clear of the bookshelf face").toBeGreaterThanOrEqual(0.6);
 
   const wall = shotPose("wall", LAYOUT, wallNav);
   expect(wall.target.x).toBeGreaterThanOrEqual(22.9);

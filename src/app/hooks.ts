@@ -122,7 +122,7 @@ export function installHooks(ctx: HookContext): () => void {
     sim.frozen = true;
     ctx.uiRoot.style.display = "none";
     ctx.ring.visible = false;
-    ctx.avatar.update(player.state, ctx.eyeY(), true);
+    ctx.avatar.update(player.state, ctx.eyeY(), !name.startsWith("seated-")); // 第一人称里自己的小人是隐藏的
     ctx.applyPose(pose);
     ctx.render();
     return true;

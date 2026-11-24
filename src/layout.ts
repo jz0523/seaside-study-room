@@ -99,8 +99,8 @@ const readingSeats = [
 ];
 
 const restSeats = [
-  seat("sofaA-1", "rest", "sofaA", 19.5, 0.75, SEA, -0.8, 0.38),
-  seat("sofaA-2", "rest", "sofaA", 20.5, 0.75, SEA, -0.8, 0.38),
+  seat("sofaA-1", "rest", "sofaA", 18.6, 0.75, SEA, -0.8, 0.38),
+  seat("sofaA-2", "rest", "sofaA", 19.6, 0.75, SEA, -0.8, 0.38),
   seat("sofaB-1", "rest", "sofaB", 14.65, 1.7, EAST, -0.9, 0.38),
   seat("sofaB-2", "rest", "sofaB", 14.65, 2.7, EAST, -0.9, 0.38),
   seat("bean-1", "rest", "bean", 18.5, 4.4, SEA, 0.6, 0.25),
@@ -139,8 +139,9 @@ export const LAYOUT: Layout = {
     { id: "table-b", kind: "table", rect: rect(7.6, 4.45, 11.2, 5.55), height: DIMS.tableHeight },
     { id: "side-table", kind: "table", rect: rect(1.9, 2.25, 2.5, 2.85), height: 0.5 },
     { id: "bookshelf", kind: "shelf", rect: rect(0.1, 0.1, 13.6, 0.55), height: 3.5 },
+    { id: "bookshelf-west", kind: "shelf", rect: rect(0.1, 0.55, 0.55, 1.9), height: 3.5 },
     { id: "tea-counter", kind: "counter", rect: rect(15, 0.1, 18, 0.7), height: 0.9 },
-    { id: "sofa-a", kind: "sofa", rect: rect(19.0, 0.2, 21.0, 1.1), height: 0.75 },
+    { id: "sofa-a", kind: "sofa", rect: rect(18.1, 0.2, 20.1, 1.1), height: 0.75 },
     { id: "sofa-b", kind: "sofa", rect: rect(14.2, 1.2, 15.1, 3.2), height: 0.75 },
     { id: "bar-counter", kind: "counter", rect: rect(19.9, 5.95, 22.6, 6.3), height: 0.95 },
     lounger("lounger-1", 15.2),

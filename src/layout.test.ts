@@ -187,3 +187,21 @@ describe("critic round 1 decisions", () => {
 function rectOf(x0: number, z0: number, x1: number, z1: number): Rect {
   return { x0, z0, x1, z1 };
 }
+
+describe("critic round 2 decisions", () => {
+  test("both sofa A seats look past the bar counter, at least one toward the terrace door", () => {
+    const bar = LAYOUT.obstacles.find((o) => o.id === "bar-counter")!;
+    const door = LAYOUT.walls.find((w) => w.id === "lounge-s")!.openings.find((o) => o.kind === "door")!;
+    const seats = LAYOUT.seats.filter((s) => s.group === "sofaA");
+    expect(seats).toHaveLength(2);
+    for (const s of seats) expect(s.pos.x, s.id).toBeLessThan(bar.rect.x0);
+    expect(seats.some((s) => s.pos.x >= door.from && s.pos.x <= door.to)).toBe(true);
+  });
+
+  test("an L-shaped bookshelf runs down the west wall behind the reading corner", () => {
+    const sh = LAYOUT.obstacles.find((o) => o.id === "bookshelf-west")!;
+    expect(sh.kind).toBe("shelf");
+    expect(sh.height).toBeGreaterThanOrEqual(3.4);
+    expect(sh.rect).toEqual({ x0: 0.1, z0: 0.55, x1: 0.55, z1: 1.9 });
+  });
+});

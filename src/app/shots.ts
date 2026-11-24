@@ -8,6 +8,8 @@ export const SHOT_NAMES = [
   "library-overview",
   "seated-window",
   "seated-longtable",
+  "seated-sofa",
+  "seated-lounger",
   "reading-corner",
   "lounge-window",
   "terrace",
@@ -29,7 +31,7 @@ export function shotPose(name: ShotName, layout: Layout, wallNav: Nav): Pose {
     case "library-overview": {
       const r = room("library");
       return {
-        pos: { x: r.x0 + 0.7, y: 2.5, z: r.z0 + 0.8 },
+        pos: { x: r.x0 + 0.7, y: 2.5, z: r.z0 + 1.2 },
         target: { x: r.x0 + (r.x1 - r.x0) * 0.68, y: 0.6, z: r.z0 + (r.z1 - r.z0) * 0.8 },
       };
     }
@@ -37,11 +39,15 @@ export function shotPose(name: ShotName, layout: Layout, wallNav: Nav): Pose {
       return seated("win-4");
     case "seated-longtable":
       return seated("tblA-n-2");
+    case "seated-sofa":
+      return seated("sofaA-2");
+    case "seated-lounger":
+      return seated("lounger-2");
     case "reading-corner": {
       const seats = layout.seats.filter((s) => s.group === "read");
       const cx = seats.reduce((a, s) => a + s.pos.x, 0) / seats.length;
       const cz = seats.reduce((a, s) => a + s.pos.z, 0) / seats.length;
-      return { pos: { x: cx + 2.4, y: 1.6, z: cz + 1.6 }, target: { x: cx, y: 0.6, z: cz } };
+      return { pos: { x: cx - 1.0, y: 1.8, z: cz + 1.9 }, target: { x: cx + 0.3, y: 0.6, z: cz - 0.3 } };
     }
     case "lounge-window": {
       const r = room("lounge");
@@ -49,7 +55,7 @@ export function shotPose(name: ShotName, layout: Layout, wallNav: Nav): Pose {
     }
     case "terrace": {
       const r = room("terrace");
-      return { pos: { x: r.x0 + 0.6, y: 1.5, z: r.z0 + 1.0 }, target: { x: r.x1 - 1.5, y: 0.6, z: r.z1 - 0.6 } };
+      return { pos: { x: r.x0 + 0.6, y: 1.5, z: r.z0 + 1.0 }, target: { x: r.x1 - 1.5, y: 0.6, z: r.z1 + 2.0 } };
     }
     case "wall": {
       const s = layout.spots.find((p) => p.id === "wall")!;

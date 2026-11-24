@@ -9,7 +9,7 @@ setTimeout(() => {
   process.exit(2);
 }, 120_000).unref();
 
-const SHOTS = ["library-overview", "seated-window", "seated-longtable", "reading-corner", "lounge-window", "terrace", "wall", "third-person"];
+const SHOTS = ["library-overview", "seated-window", "seated-longtable", "seated-sofa", "seated-lounger", "reading-corner", "lounge-window", "terrace", "wall", "third-person"];
 const out = path.join(ROOT, "shots");
 fs.mkdirSync(out, { recursive: true });
 
