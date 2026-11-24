@@ -56,7 +56,9 @@ const WEST = -Math.PI / 2; // 面朝 -x
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 const rect = (x0: number, z0: number, x1: number, z1: number): Rect => ({ x0, z0, x1, z1 });
-const win = (from: number, to: number): Opening => ({ kind: "window", from, to, sill: 0.9, head: 3.0 });
+const win = (from: number, to: number, sill = 0.9): Opening => ({ kind: "window", from, to, sill, head: 3.0 });
+/** 自习室南墙的窗台：比窗边台面（DIMS.tableHeight）高 4 cm，低于入座眼高，坐下就能看到海。 */
+const LIB_SILL = 0.7;
 const glass = (from: number, to: number): Opening => ({ kind: "window", from, to, sill: 0.05, head: 3.2 });
 const door = (from: number, to: number, head: number): Opening => ({ kind: "door", from, to, sill: 0, head });
 
@@ -76,9 +78,12 @@ function seat(
   return { id, kind, group, pos: { x: r2(x), z: r2(z) }, yaw, approach: a, seatHeight };
 }
 
-const windowSeats = Array.from({ length: 8 }, (_, i) =>
-  seat(`win-${i + 1}`, "study", "win", 1.6 + (i * 10.8) / 7, 8.85, SEA, 0.65),
-);
+/** 每扇南窗两个座位：窗中心 ± 0.55 m，由开口推出。 */
+const LIB_SOUTH_OPENINGS = [win(0.7, 3.3), win(4.0, 6.6), win(7.4, 10.0), win(10.7, 13.3)];
+const windowSeats = LIB_SOUTH_OPENINGS.flatMap((o, i) => {
+  const c = (o.from + o.to) / 2;
+  return [-0.55, 0.55].map((dx, k) => seat(`win-${i * 2 + k + 1}`, "study", "win", c + dx, 8.85, SEA, 0.65));
+});
 
 const tableSeats = (id: string, cx: number): Seat[] =>
   [-1.2, 0, 1.2].flatMap((dx, i) => [
@@ -87,10 +92,10 @@ const tableSeats = (id: string, cx: number): Seat[] =>
   ]);
 
 const readingSeats = [
-  seat("read-w", "study", "read", 1.2, 2.2, EAST, 0.6),
-  seat("read-e", "study", "read", 3.2, 2.2, WEST, 0.6),
-  seat("read-n", "study", "read", 2.2, 1.2, SEA, 0.6),
-  seat("read-s", "study", "read", 2.2, 3.2, LAND, 0.6),
+  seat("read-w", "study", "read", 1.2, 2.55, EAST, 0.6),
+  seat("read-e", "study", "read", 3.2, 2.55, WEST, 0.6),
+  seat("read-n", "study", "read", 2.2, 1.55, SEA, 0.6),
+  seat("read-s", "study", "read", 2.2, 3.55, LAND, 0.6),
 ];
 
 const restSeats = [
@@ -98,8 +103,8 @@ const restSeats = [
   seat("sofaA-2", "rest", "sofaA", 20.5, 0.75, SEA, -0.8, 0.38),
   seat("sofaB-1", "rest", "sofaB", 14.65, 1.7, EAST, -0.9, 0.38),
   seat("sofaB-2", "rest", "sofaB", 14.65, 2.7, EAST, -0.9, 0.38),
-  seat("bean-1", "rest", "bean", 19.5, 3.4, SEA, 0.6, 0.25),
-  seat("bean-2", "rest", "bean", 20.9, 3.6, SEA, 0.6, 0.25),
+  seat("bean-1", "rest", "bean", 18.5, 4.4, SEA, 0.6, 0.25),
+  seat("bean-2", "rest", "bean", 16.6, 4.9, SEA, 0.6, 0.25),
   seat("stool-1", "rest", "stool", 20.4, 5.55, SEA, 0.6, 0.62),
   seat("stool-2", "rest", "stool", 21.25, 5.55, SEA, 0.6, 0.62),
   seat("stool-3", "rest", "stool", 22.1, 5.55, SEA, 0.6, 0.62),
@@ -119,21 +124,21 @@ export const LAYOUT: Layout = {
   walls: [
     { id: "lib-n", axis: "x", at: 0, from: 0, to: 14, height: 3.6, openings: [] },
     { id: "lib-w", axis: "z", at: 0, from: 0, to: 10, height: 3.6, openings: [] },
-    { id: "lib-s", axis: "x", at: 10, from: 0, to: 14, height: 3.6, openings: [win(0.7, 3.3), win(4.0, 6.6), win(7.4, 10.0), win(10.7, 13.3)] },
+    { id: "lib-s", axis: "x", at: 10, from: 0, to: 14, height: 3.6, openings: [win(0.7, 3.3, LIB_SILL), win(4.0, 6.6, LIB_SILL), win(7.4, 10.0, LIB_SILL), win(10.7, 13.3, LIB_SILL)] },
     { id: "mid", axis: "z", at: 14, from: 0, to: 10, height: 3.6, openings: [door(3.5, 5.9, 2.4), win(7.2, 9.4)] },
     { id: "lounge-n", axis: "x", at: 0, from: 14, to: 23, height: 3.6, openings: [] },
     { id: "lounge-e", axis: "z", at: 23, from: 0, to: 6.5, height: 3.6, openings: [] },
     { id: "lounge-s", axis: "x", at: 6.5, from: 14, to: 23, height: 3.6, openings: [glass(14.3, 17.4), door(17.5, 19.5, 2.6), glass(19.6, 22.7)] },
-    { id: "rail-s", axis: "x", at: 10, from: 14, to: 23, height: 1.0, openings: [] },
-    { id: "rail-e", axis: "z", at: 23, from: 6.5, to: 10, height: 1.0, openings: [] },
+    { id: "rail-s", axis: "x", at: 10, from: 14, to: 23, height: 0.6, openings: [] },
+    { id: "rail-e", axis: "z", at: 23, from: 6.5, to: 10, height: 0.6, openings: [] },
   ],
   // 椅子、凳子、豆袋故意不算障碍物：玩家走到 seat.approach，可以穿过空椅子。
   obstacles: [
-    { id: "counter-window", kind: "counter", rect: rect(0.8, 9.25, 13.2, 9.8), height: DIMS.tableHeight },
+    { id: "counter-window", kind: "counter", rect: rect(0.8, 9.25, 13.2, 9.9), height: DIMS.tableHeight },
     { id: "table-a", kind: "table", rect: rect(2.8, 4.45, 6.4, 5.55), height: DIMS.tableHeight },
     { id: "table-b", kind: "table", rect: rect(7.6, 4.45, 11.2, 5.55), height: DIMS.tableHeight },
-    { id: "side-table", kind: "table", rect: rect(1.9, 1.9, 2.5, 2.5), height: 0.5 },
-    { id: "bookshelf", kind: "shelf", rect: rect(4.6, 0.1, 13.6, 0.55), height: 3.0 },
+    { id: "side-table", kind: "table", rect: rect(1.9, 2.25, 2.5, 2.85), height: 0.5 },
+    { id: "bookshelf", kind: "shelf", rect: rect(0.1, 0.1, 13.6, 0.55), height: 3.5 },
     { id: "tea-counter", kind: "counter", rect: rect(15, 0.1, 18, 0.7), height: 0.9 },
     { id: "sofa-a", kind: "sofa", rect: rect(19.0, 0.2, 21.0, 1.1), height: 0.75 },
     { id: "sofa-b", kind: "sofa", rect: rect(14.2, 1.2, 15.1, 3.2), height: 0.75 },
@@ -148,7 +153,7 @@ export const LAYOUT: Layout = {
     { id: "tea", stand: { x: 16.5, z: 1.25 }, yaw: LAND },
     { id: "wall", stand: { x: 22.3, z: 3.25 }, yaw: EAST },
   ],
-  spawn: { pos: { x: 1.2, z: 5.0 }, yaw: EAST },
+  spawn: { pos: { x: 4.0, z: 7.4 }, yaw: 0.95 },
 };
 
 const SEAT_INDEX = new Map(LAYOUT.seats.map((s) => [s.id, s]));

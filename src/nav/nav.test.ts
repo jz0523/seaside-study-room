@@ -82,16 +82,17 @@ describe("paths", () => {
 
 describe("moveWithSlide", () => {
   test("moves freely in open floor", () => {
-    const next = moveWithSlide(nav, spawn, 0.1, 0.05);
+    const start = { x: 1.2, z: 5.0 };
+    const next = moveWithSlide(nav, start, 0.1, 0.05);
     expect(next.x).toBeCloseTo(1.3);
     expect(next.z).toBeCloseTo(5.05);
   });
 
   test("slides along a wall instead of stopping", () => {
-    const start = { x: 3.0, z: 0.45 };
-    const next = moveWithSlide(nav, start, 0.1, -0.2); // 斜着撞北墙
-    expect(next.z).toBe(start.z);
-    expect(next.x).toBeCloseTo(3.1);
+    const start = { x: 0.45, z: 3.0 }; // 北墙被书架盖住，改沿西墙滑动
+    const next = moveWithSlide(nav, start, -0.2, 0.1); // 斜着撞西墙
+    expect(next.x).toBe(start.x);
+    expect(next.z).toBeCloseTo(3.1);
   });
 
   test("ignores non-finite deltas", () => {

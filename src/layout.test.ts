@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { DIMS, LAYOUT, forward, seatById, type Rect } from "./layout";
+import { buildNav, isFree } from "./nav/nav";
 
 const inside = (r: Rect, x: number, z: number) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1;
 const overlap = (a: Rect, b: Rect) => a.x0 < b.x1 && b.x0 < a.x1 && a.z0 < b.z1 && b.z0 < a.z1;
@@ -125,6 +126,61 @@ describe("layout", () => {
 
   test("spots are tea and wall", () => {
     expect(LAYOUT.spots.map((s) => s.id).sort()).toEqual(["tea", "wall"]);
+  });
+});
+
+describe("critic round 1 decisions", () => {
+  const libS = LAYOUT.walls.find((w) => w.id === "lib-s")!;
+  const wallById = (id: string) => LAYOUT.walls.find((w) => w.id === id)!;
+
+  test("window seats: exactly two per south window, at least 0.5 m from the opening edges", () => {
+    const winSeats = LAYOUT.seats.filter((s) => s.group === "win");
+    expect(winSeats).toHaveLength(8);
+    for (const s of winSeats) {
+      const o = libS.openings.find((o) => s.pos.x >= o.from && s.pos.x <= o.to);
+      expect(o, s.id).toBeDefined();
+      expect(s.pos.x - o!.from, s.id).toBeGreaterThanOrEqual(0.5 - 1e-9);
+      expect(o!.to - s.pos.x, s.id).toBeGreaterThanOrEqual(0.5 - 1e-9);
+    }
+    for (const o of libS.openings)
+      expect(winSeats.filter((s) => s.pos.x >= o.from && s.pos.x <= o.to), `${o.from}-${o.to}`).toHaveLength(2);
+    expect(winSeats.map((s) => s.pos.x)).toEqual([1.45, 2.55, 4.75, 5.85, 8.15, 9.25, 11.45, 12.55]);
+  });
+
+  test("library south sills sit just above the window counter and well below the seated eye", () => {
+    const counter = LAYOUT.obstacles.find((o) => o.id === "counter-window")!;
+    const eye = DIMS.seatHeight + DIMS.eyeSeatOffset;
+    for (const o of libS.openings) {
+      expect(o.sill).toBeGreaterThanOrEqual(counter.height);
+      expect(o.sill - counter.height).toBeLessThanOrEqual(0.06 + 1e-9);
+      expect(eye - o.sill).toBeGreaterThanOrEqual(0.25);
+    }
+    expect(counter.rect.z1).toBe(libS.at - DIMS.wallThickness / 2);
+  });
+
+  test("terrace rails are well below the lounger's seated eye", () => {
+    const lounger = seatById("lounger-1");
+    const eye = lounger.seatHeight + DIMS.eyeSeatOffset;
+    for (const id of ["rail-s", "rail-e"]) expect(eye - wallById(id).height, id).toBeGreaterThanOrEqual(0.25);
+  });
+
+  test("the spawn has at least 3 m of free wall-only floor behind it for the camera", () => {
+    const wallNav = buildNav(LAYOUT, { radius: 0.2, wallsOnly: true });
+    const f = forward(LAYOUT.spawn.yaw);
+    let free = 0;
+    for (let d = 0; d <= 6; d += 0.05) {
+      if (!isFree(wallNav, LAYOUT.spawn.pos.x - f.x * d, LAYOUT.spawn.pos.z - f.z * d)) break;
+      free = d;
+    }
+    expect(free).toBeGreaterThanOrEqual(3.0);
+  });
+
+  test("the bookshelf backs the reading corner wall to wall and is tall", () => {
+    const shelf = LAYOUT.obstacles.find((o) => o.id === "bookshelf")!;
+    const west = wallById("lib-w");
+    expect(shelf.rect.x0).toBeCloseTo(west.at + DIMS.wallThickness / 2);
+    expect(shelf.rect.x1).toBeGreaterThanOrEqual(13);
+    expect(shelf.height).toBeGreaterThanOrEqual(3.4);
   });
 });
 

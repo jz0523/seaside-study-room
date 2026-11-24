@@ -8,7 +8,7 @@ const DRAG = 0.005; // 弧度 / 像素
 const THIRD_PITCH: [number, number] = [-1.1, -0.05];
 const FIRST_PITCH: [number, number] = [-1.2, 1.2];
 const DIST: [number, number] = [1.6, 5];
-const THIRD_DEFAULT_PITCH = -0.35;
+export const THIRD_DEFAULT_PITCH = -0.25;
 const FIRST_DEFAULT_PITCH = -0.1;
 const SEATED_DEFAULT_PITCH = -0.12;
 /** 第三 / 第一人称过渡（以及入座时视线转向）用的时间，秒。比入座动画（0.8 s）略短。 */

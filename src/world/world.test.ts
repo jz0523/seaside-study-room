@@ -1,8 +1,9 @@
 import * as THREE from "three";
 import { describe, expect, test } from "vitest";
-import { LAYOUT, seatById } from "../layout";
+import { DIMS, LAYOUT, seatById } from "../layout";
+import { SHORELINE_Z } from "../env/backdrop";
 import { shellSolidAt } from "../env/sun";
-import { buildGraybox, hoverRingAnchor } from "./graybox";
+import { buildGraybox, chairGeometries, hoverRingAnchor } from "./graybox";
 import { Picker, seatPickRadius } from "./picking";
 import { buildShell, wallBoxes } from "./shell";
 
@@ -14,7 +15,7 @@ describe("wallBoxes", () => {
   });
 
   test("a wall along z swaps the axes", () => {
-    expect(wallBoxes(wall("rail-e"))).toEqual([{ min: [22.9, 0, 6.5], max: [23.1, 1.0, 10] }]);
+    expect(wallBoxes(wall("rail-e"))).toEqual([{ min: [22.9, 0, 6.5], max: [23.1, wall("rail-e").height, 10] }]);
   });
 
   test("windows leave a sill box and a lintel box; no box enters an opening", () => {
@@ -91,9 +92,9 @@ describe("Picker", () => {
   };
 
   test("an oblique ray through a chair's empty air picks the floor, not the seat", () => {
-    const p = look([0.2, 1.5, 8.85], [2.7, 0, 8.85]);
+    const p = look([1.2, 1.5, 8.85], [2.0, 0, 8.85]);
     expect(p?.kind).toBe("floor");
-    if (p?.kind === "floor") expect(p.point.x).toBeCloseTo(2.7);
+    if (p?.kind === "floor") expect(p.point.x).toBeCloseTo(2.0);
   });
 
   test("dense seats: each ray at a long-table chair picks that chair, never a neighbour", () => {
@@ -203,5 +204,43 @@ describe("hoverRingAnchor", () => {
       if (s) expect(hoverRingAnchor(s), group).toEqual(s.pos);
     }
     expect(hoverRingAnchor(seatById("win-4"))).toEqual(seatById("win-4").pos);
+  });
+});
+
+describe("critic round 1: low window chairs and close shoreline", () => {
+  test("no vertex of a window chair rises above the counter top", () => {
+    for (const s of LAYOUT.seats.filter((s) => s.group === "win")) {
+      let top = 0;
+      let n = 0;
+      for (const g of chairGeometries(s)) {
+        const pos = g.getAttribute("position");
+        for (let i = 0; i < pos.count; i++) {
+          top = Math.max(top, pos.getY(i));
+          n++;
+          expect(Math.hypot(pos.getX(i) - s.pos.x, pos.getZ(i) - s.pos.z), s.id).toBeLessThanOrEqual(0.35);
+        }
+      }
+      expect(n).toBeGreaterThan(0);
+      expect(top, s.id).toBeLessThanOrEqual(DIMS.tableHeight + 1e-9);
+    }
+  });
+
+  test("the graybox mesh has no window-chair vertex above the counter top", () => {
+    const pos = buildGraybox(LAYOUT).geometry.getAttribute("position");
+    const counter = LAYOUT.obstacles.find((o) => o.id === "counter-window")!;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const near = LAYOUT.seats.some((s) => s.group === "win" && Math.hypot(x - s.pos.x, z - s.pos.z) <= 0.35);
+      const inCounter = x >= counter.rect.x0 - 1e-6 && x <= counter.rect.x1 + 1e-6 && z >= counter.rect.z0 - 1e-6 && z <= counter.rect.z1 + 1e-6;
+      if (near && !inCounter && y > 0.05) expect(y).toBeLessThanOrEqual(DIMS.tableHeight + 1e-9);
+    }
+  });
+
+  test("the shoreline is 3 to 6 m beyond the south wall", () => {
+    const south = LAYOUT.walls.find((w) => w.id === "lib-s")!.at;
+    expect(SHORELINE_Z - south).toBeGreaterThanOrEqual(3);
+    expect(SHORELINE_Z - south).toBeLessThanOrEqual(6);
   });
 });

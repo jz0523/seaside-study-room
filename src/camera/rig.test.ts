@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { LAYOUT } from "../layout";
 import { buildNav, isFree } from "../nav/nav";
 import { CEILING_CLEARANCE, MIN_CAMERA_DISTANCE, SEATED_YAW_RANGE, distance, firstPersonPose, lookDir, thirdPersonPose, wrapAngle } from "./math";
-import { BLEND_TIME, CameraRig } from "./rig";
+import { BLEND_TIME, CameraRig, THIRD_DEFAULT_PITCH } from "./rig";
 
 const wallNav = buildNav(LAYOUT, { radius: 0.2, wallsOnly: true });
 const player = { pos: { x: 7, z: 7 }, eyeY: 1.25 };
@@ -14,7 +14,7 @@ describe("CameraRig", () => {
     expect(rig.toggle()).toBe("first");
     expect(rig.pitch).toBeCloseTo(-0.1);
     expect(rig.toggle()).toBe("third");
-    expect(rig.pitch).toBeCloseTo(-0.35);
+    expect(rig.pitch).toBeCloseTo(THIRD_DEFAULT_PITCH);
   });
 
   test("third person: dragging right orbits so the view turns right (yaw decreases)", () => {
@@ -22,7 +22,7 @@ describe("CameraRig", () => {
     rig.drag(100, 0);
     expect(rig.yaw).toBeCloseTo(-0.5);
     rig.drag(0, 100);
-    expect(rig.pitch).toBeCloseTo(-0.85);
+    expect(rig.pitch).toBeCloseTo(THIRD_DEFAULT_PITCH - 0.5);
     rig.drag(0, 10000);
     expect(rig.pitch).toBeCloseTo(-1.1);
     rig.drag(0, -10000);
@@ -55,7 +55,7 @@ describe("CameraRig", () => {
     expect(rig.yaw).toBeCloseTo(Math.PI + 1.75);
     rig.leaveSeat();
     expect(rig.mode).toBe("third");
-    expect(rig.pitch).toBeCloseTo(-0.35);
+    expect(rig.pitch).toBeCloseTo(THIRD_DEFAULT_PITCH);
   });
 
   test("the first update snaps; later updates ease towards the target", () => {
@@ -216,7 +216,7 @@ describe("CameraRig robustness", () => {
   test("toggling does not make the camera pop", () => {
     const rig = settled("third");
     rig.drag(0, 90);
-    expect(rig.pitch).toBeCloseTo(-0.8);
+    expect(rig.pitch).toBeCloseTo(THIRD_DEFAULT_PITCH - 0.45);
     const before = rig.update(1 / 60, player, wallNav).pose.pos;
     rig.toggle();
     const after = rig.update(1 / 60, player, wallNav).pose.pos;
@@ -234,7 +234,7 @@ describe("CameraRig robustness", () => {
         const x = (i + 0.5) * grid.cell;
         const z = (j + 0.5) * grid.cell;
         for (let k = 0; k < 8; k++) {
-          for (const pitch of [-0.35, -1.0]) {
+          for (const pitch of [THIRD_DEFAULT_PITCH, -1.0]) {
             const rig = new CameraRig();
             rig.yaw = (k / 8) * Math.PI * 2;
             rig.pitch = pitch;
@@ -369,7 +369,7 @@ describe("CameraRig seat transitions", () => {
     const rig = new CameraRig();
     rig.yaw = Math.PI / 2;
     const { pose } = rig.update(1 / 60, pl, wallNav);
-    const want = thirdPersonPose(focusOf(7, 7), Math.PI / 2, -0.35, 3.6, wallNav).pos;
+    const want = thirdPersonPose(focusOf(7, 7), Math.PI / 2, THIRD_DEFAULT_PITCH, 3.6, wallNav).pos;
     expect(distance(pose.pos, want)).toBeLessThan(1e-9);
   });
 

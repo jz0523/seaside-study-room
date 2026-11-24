@@ -130,7 +130,8 @@ describe("PlayerController", () => {
     });
 
     test("a huge step cannot tunnel through a wall or table while walking", () => {
-      const p = make();
+      // 显式起点：出生点已搬到过道，这里要从桌 A 西侧朝东走。
+      const p = new PlayerController(nav, { ...LAYOUT, spawn: { pos: { x: 1.2, z: 5 }, yaw: Math.PI / 2 } });
       p.setMoveInput(1, 0);
       for (let i = 0; i < 40; i++) {
         p.update(5);

@@ -1,5 +1,6 @@
 import { DIMS, seatById, type Layout, type RoomId } from "../layout";
 import { firstPersonPose, thirdPersonPose, type Pose } from "../camera/math";
+import { THIRD_DEFAULT_PITCH } from "../camera/rig";
 import { type Nav } from "../nav/nav";
 
 /** 固定复审机位。全部由布局推出：布局改了，机位跟着走。（参考场景的机位在 probes.ts 里。） */
@@ -48,15 +49,16 @@ export function shotPose(name: ShotName, layout: Layout, wallNav: Nav): Pose {
     }
     case "terrace": {
       const r = room("terrace");
-      return { pos: { x: r.x0 + 0.6, y: 1.5, z: r.z0 + 0.5 }, target: { x: r.x1 - 1.5, y: 0.6, z: r.z1 - 0.6 } };
+      return { pos: { x: r.x0 + 0.6, y: 1.5, z: r.z0 + 1.0 }, target: { x: r.x1 - 1.5, y: 0.6, z: r.z1 - 0.6 } };
     }
     case "wall": {
       const s = layout.spots.find((p) => p.id === "wall")!;
-      return { pos: { x: s.stand.x - 1.6, y: 1.4, z: s.stand.z }, target: { x: s.stand.x + 0.7, y: 1.4, z: s.stand.z } };
+      const wallX = layout.walls.find((w) => w.id === "lounge-e")!.at; // 墙中心线；机位站在离墙 3.5 m 处
+      return { pos: { x: wallX - 3.5, y: 1.4, z: s.stand.z }, target: { x: wallX, y: 1.4, z: s.stand.z } };
     }
     case "third-person": {
       const { pos, yaw } = layout.spawn;
-      return thirdPersonPose({ x: pos.x, y: DIMS.eyeStand - 0.15, z: pos.z }, yaw, -0.35, 3.6, wallNav);
+      return thirdPersonPose({ x: pos.x, y: DIMS.eyeStand - 0.15, z: pos.z }, yaw, THIRD_DEFAULT_PITCH, 3.6, wallNav);
     }
   }
 }

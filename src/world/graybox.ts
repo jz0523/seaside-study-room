@@ -8,11 +8,16 @@ import { boxGeometry } from "./shell";
 /** 这些分组的座位是独立的椅子，需要画占位椅；沙发和躺椅的座位在家具本体上，不另画。 */
 const CHAIR_GROUPS = new Set(["win", "tblA", "tblB", "read", "stool"]);
 
-function chairGeometries(seat: Seat): THREE.BufferGeometry[] {
+/** 窗边椅的椅背要低于窗边台面，不然会切掉长桌看海的视线。 */
+const WIN_BACK = 0.24;
+const BACK = 0.45;
+
+export function chairGeometries(seat: Seat): THREE.BufferGeometry[] {
   const h = seat.seatHeight;
   // 本地坐标里 +z 是前方：椅背在 -z 一侧。
+  const bh = seat.group === "win" ? WIN_BACK : BACK;
   const slab = new THREE.BoxGeometry(0.44, 0.06, 0.44).translate(0, h - 0.03, 0);
-  const back = new THREE.BoxGeometry(0.44, 0.45, 0.06).translate(0, h + 0.225, -0.22);
+  const back = new THREE.BoxGeometry(0.44, bh, 0.06).translate(0, h + bh / 2, -0.22);
   const base = new THREE.BoxGeometry(0.3, h - 0.06, 0.3).translate(0, (h - 0.06) / 2, 0);
   return [slab, back, base].map((g) => g.rotateY(seat.yaw).translate(seat.pos.x, 0, seat.pos.z));
 }
