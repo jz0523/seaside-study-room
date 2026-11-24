@@ -53,6 +53,12 @@ function boot(): App {
     furniture: graybox ? [graybox] : [],
     seats: refMode ? [] : LAYOUT.seats,
   });
+  // 阴影贴图只在 scene.ts 里手动更新过一次（autoUpdate = false）。WebGL 上下文丢失再恢复后贴图是空的，
+  // 不再画一次的话阴影永远消失（three.js 会重建 GL 资源，但不会替我们重画静态阴影）。
+  const onContextRestored = () => {
+    renderer.shadowMap.needsUpdate = true;
+  };
+  canvas.addEventListener("webglcontextrestored", onContextRestored);
   const sim: Sim = { frozen: false };
   const hover = { active: false, x: 0, y: 0 };
   let rect = canvas.getBoundingClientRect(); // 画布铺满窗口：只在缩放时重新量

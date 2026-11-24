@@ -442,6 +442,38 @@ try {
       await runStep(c, "Click to walk", stepClickToWalk);
       await runStep(c, "Wall click", stepWallClick);
     });
+    // WebGL 上下文丢失再恢复：阴影贴图是一次性烘出来的，恢复后必须重画。放在最后，用参考场景的背阴地板探针
+    //（参考场景的灯光读数与 gate 同源），单独开一个页面，不影响其它检查。
+    await withPage(server.url + "/?ref=1", async ({ page }) => {
+      console.log("\nContext restore");
+      const read = () =>
+        page.evaluate(() => {
+          window.__shot("ref");
+          const pr = window.__refProbes();
+          return window.__measure({ floorShade: pr.floorShade, floorSun: pr.floorSun }, 3);
+        });
+      const before = await read();
+      const lost = await page.evaluate(async () => {
+        const raf = () => new Promise((r) => requestAnimationFrame(r));
+        const canvas = document.getElementById("scene");
+        const gl = canvas.getContext("webgl2");
+        const ext = gl.getExtension("WEBGL_lose_context");
+        if (!ext) return "no WEBGL_lose_context extension";
+        const restored = new Promise((r) => canvas.addEventListener("webglcontextrestored", r, { once: true }));
+        ext.loseContext();
+        await raf();
+        await raf();
+        ext.restoreContext();
+        await restored;
+        for (let i = 0; i < 5; i++) await raf();
+        return "ok";
+      });
+      check(lost === "ok", "the WebGL context was lost and restored (" + lost + ")");
+      const after = await read();
+      const d = Math.abs(after.floorShade.luma - before.floorShade.luma);
+      check(d <= 3, `the shaded floor keeps its luma after a context restore (${before.floorShade.luma.toFixed(1)} -> ${after.floorShade.luma.toFixed(1)})`);
+      check(Math.abs(after.floorSun.luma - before.floorSun.luma) <= 3, `the sunlit floor keeps its luma after a context restore (${before.floorSun.luma.toFixed(1)} -> ${after.floorSun.luma.toFixed(1)})`);
+    });
     // 没有错误：withPage 在 fn 之后若收集到页面错误会抛出
     check(true, "no page errors or console errors/warnings");
   } catch (e) {
