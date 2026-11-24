@@ -1,17 +1,25 @@
 export type Axis = { x: number; z: number };
 
 const DRAG_THRESHOLD = 5; // 像素；小于它算点击
-type AnyEvent = Event & Record<string, any>;
+const TEXT_INPUT_TYPES = new Set(["", "text", "search", "email", "number", "password", "url", "tel"]);
 
-function typingInTextField(): boolean {
-  const el = typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null);
-  return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
+type Target = { tagName?: string; type?: string; isContentEditable?: boolean } | null;
+
+/** 事件本身的目标是否是文本输入（看事件，不看 document.activeElement）。 */
+export function isTextEntryTarget(e: Event): boolean {
+  const t = (e.composedPath?.()[0] ?? e.target) as Target;
+  if (!t) return false;
+  if (t.isContentEditable) return true;
+  if (t.tagName === "TEXTAREA" || t.tagName === "SELECT") return true;
+  if (t.tagName === "INPUT") return TEXT_INPUT_TYPES.has((t.type ?? "").toLowerCase());
+  return false;
 }
 
 export class Input {
   onClick: ((clientX: number, clientY: number) => void) | null = null;
   onDrag: ((dx: number, dy: number) => void) | null = null;
   onHover: ((clientX: number, clientY: number) => void) | null = null;
+  onHoverEnd: (() => void) | null = null;
   onWheel: ((deltaPixels: number) => void) | null = null;
   onKey: ((code: string) => void) | null = null;
 
@@ -19,33 +27,56 @@ export class Input {
   private pointer: { x: number; y: number; dragging: boolean } | null = null;
   private readonly cleanup: Array<() => void> = [];
 
-  /** win 收键盘和指针移动 / 抬起；el（画布）收按下和滚轮。 */
-  constructor(win: EventTarget, el: EventTarget, isTyping: () => boolean = typingInTextField) {
-    const on = (target: EventTarget, type: string, fn: (e: AnyEvent) => void, opts?: AddEventListenerOptions) => {
-      const handler = fn as EventListener;
+  /** win 收键盘、拖拽和抬起；el（画布）收按下、悬停和滚轮。 */
+  constructor(win: EventTarget, el: EventTarget, isTyping: (e: Event) => boolean = isTextEntryTarget) {
+    const on = <E extends Event>(
+      target: EventTarget,
+      type: string,
+      fn: (e: E) => void,
+      opts?: AddEventListenerOptions,
+    ) => {
+      const handler = fn as unknown as EventListener;
       target.addEventListener(type, handler, opts);
       this.cleanup.push(() => target.removeEventListener(type, handler, opts));
     };
-
-    on(win, "keydown", (e) => {
-      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || isTyping()) return;
-      this.keys.add(e.code);
-      this.onKey?.(e.code);
-    });
-    on(win, "keyup", (e) => this.keys.delete(e.code));
-    on(win, "blur", () => {
+    const releaseAll = () => {
       this.keys.clear();
       this.pointer = null;
-    });
+    };
 
-    on(el, "pointerdown", (e) => {
+    on<KeyboardEvent>(win, "keydown", (e) => {
+      if (!e.code) return;
+      if (e.code === "MetaLeft" || e.code === "MetaRight") {
+        this.keys.clear(); // macOS 按住 Cmd 时会丢其他键的 keyup
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e)) return;
+      this.keys.add(e.code);
+      if (!e.repeat) this.onKey?.(e.code);
+    });
+    on<KeyboardEvent>(win, "keyup", (e) => this.keys.delete(e.code));
+    on(win, "blur", releaseAll);
+    on(win, "visibilitychange", releaseAll);
+
+    on<PointerEvent>(el, "pointerdown", (e) => {
       if (e.button !== 0) return;
       this.pointer = { x: e.clientX, y: e.clientY, dragging: false };
+      this.onHoverEnd?.();
+      try {
+        if (typeof (el as any).setPointerCapture === "function") (el as any).setPointerCapture(e.pointerId);
+      } catch {
+        // 捕获失败不影响点击 / 拖拽
+      }
     });
-    on(win, "pointermove", (e) => {
+    on<PointerEvent>(el, "pointermove", (e) => {
+      if (!this.pointer) this.onHover?.(e.clientX, e.clientY);
+    });
+    on(el, "pointerleave", () => this.onHoverEnd?.());
+    on<PointerEvent>(win, "pointermove", (e) => {
       const p = this.pointer;
-      if (!p) {
-        this.onHover?.(e.clientX, e.clientY);
+      if (!p) return;
+      if (typeof e.buttons === "number" && (e.buttons & 1) === 0) {
+        this.pointer = null; // pointerup 丢了：别让相机一直跟着鼠标转
         return;
       }
       const dx = e.clientX - p.x;
@@ -56,19 +87,21 @@ export class Input {
       p.y = e.clientY;
       this.onDrag?.(dx, dy);
     });
-    on(win, "pointerup", (e) => {
+    on<PointerEvent>(win, "pointerup", (e) => {
+      if (e.button !== 0) return;
       const p = this.pointer;
       this.pointer = null;
-      if (p && !p.dragging && e.button === 0) this.onClick?.(e.clientX, e.clientY);
+      if (p && !p.dragging) this.onClick?.(e.clientX, e.clientY);
     });
     on(win, "pointercancel", () => {
       this.pointer = null;
     });
-    on(
+    on<WheelEvent>(
       el,
       "wheel",
       (e) => {
         e.preventDefault();
+        if (e.deltaY === 0) return;
         const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
         this.onWheel?.(e.deltaY * unit);
       },
