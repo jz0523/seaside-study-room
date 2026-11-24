@@ -10,6 +10,9 @@ export type NavOptions = {
 
 const CELL = 0.1;
 
+/** 坐标转格子下标；加一点容差，避免 0.3 / 0.1 = 2.9999999999999996 这类整倍数被判进前一格。 */
+const cellOf = (v: number, cell: number) => Math.floor(v / cell + 1e-9);
+
 const inRect = (r: Rect, x: number, z: number, pad = 0) =>
   x >= r.x0 - pad && x <= r.x1 + pad && z >= r.z0 - pad && z <= r.z1 + pad;
 
@@ -19,9 +22,12 @@ export function buildNav(layout: Layout, opts: NavOptions = {}): Nav {
   const cols = Math.round(Math.max(...layout.rooms.map((r) => r.rect.x1)) / CELL);
   const rows = Math.round(Math.max(...layout.rooms.map((r) => r.rect.z1)) / CELL);
   const blocked = new Uint8Array(cols * rows);
-  const pad = DIMS.wallThickness / 2 + radius;
+  // 保守判定：isFree 把整个 0.1 m 的格子当作可走，而格子是按中心点判的，
+  // 所以外扩量再加半格，保证格内任意一点都不会比配置的间距更靠近墙或家具。
+  const pad = DIMS.wallThickness / 2 + radius + CELL / 2;
+  const obstaclePad = radius + CELL / 2;
 
-  // 墙的实心段：只有门洞可以通过，窗不行。
+  // 墙的实心段：只有门洞可以通过，窗不行。openings 必须按位置排序且互不重叠（layout.test.ts 保证）。
   const spans: Array<{ axis: "x" | "z"; at: number; from: number; to: number }> = [];
   for (const w of layout.walls) {
     if (wallsOnly && w.height < 2) continue;
@@ -49,16 +55,39 @@ export function buildNav(layout: Layout, opts: NavOptions = {}): Nav {
           }
         }
       }
-      if (!b && !wallsOnly) b = layout.obstacles.some((o) => inRect(o.rect, x, z, radius));
+      if (!b && !wallsOnly) b = layout.obstacles.some((o) => inRect(o.rect, x, z, obstaclePad));
       blocked[j * cols + i] = b ? 1 : 0;
     }
+  }
+  if (!wallsOnly) {
+    // 封掉从出生点走不到的孤岛，免得点击被吸附进去后寻路失败。
+    const start = cellOf(layout.spawn.pos.z, CELL) * cols + cellOf(layout.spawn.pos.x, CELL);
+    if (blocked[start]) throw new Error("spawn is not walkable");
+    const reached = new Uint8Array(cols * rows);
+    const stack = [start];
+    reached[start] = 1;
+    while (stack.length) {
+      const n = stack.pop()!;
+      const x = n % cols;
+      const z = Math.floor(n / cols);
+      const visit = (m: number) => {
+        if (blocked[m] || reached[m]) return;
+        reached[m] = 1;
+        stack.push(m);
+      };
+      if (x > 0) visit(n - 1);
+      if (x < cols - 1) visit(n + 1);
+      if (z > 0) visit(n - cols);
+      if (z < rows - 1) visit(n + cols);
+    }
+    for (let k = 0; k < blocked.length; k++) if (!reached[k]) blocked[k] = 1;
   }
   return { cell: CELL, cols, rows, blocked };
 }
 
 export function isFree(nav: Nav, x: number, z: number): boolean {
-  const i = Math.floor(x / nav.cell);
-  const j = Math.floor(z / nav.cell);
+  const i = cellOf(x, nav.cell);
+  const j = cellOf(z, nav.cell);
   return i >= 0 && j >= 0 && i < nav.cols && j < nav.rows && nav.blocked[j * nav.cols + i] === 0;
 }
 
@@ -75,8 +104,8 @@ export function segmentFree(nav: Nav, a: Vec2, b: Vec2): boolean {
 /** p 本身可走就原样返回 p；否则返回 maxR 以内最近的可走格中心；没有则返回 null。 */
 export function nearestFree(nav: Nav, p: Vec2, maxR = 1): Vec2 | null {
   if (isFree(nav, p.x, p.z)) return p;
-  const ci = Math.floor(p.x / nav.cell);
-  const cj = Math.floor(p.z / nav.cell);
+  const ci = cellOf(p.x, nav.cell);
+  const cj = cellOf(p.z, nav.cell);
   const rMax = Math.ceil(maxR / nav.cell);
   let best: Vec2 | null = null;
   let bestD = Infinity;
@@ -106,7 +135,10 @@ export function moveWithSlide(nav: Nav, pos: Vec2, dx: number, dz: number): Vec2
   return pos;
 }
 
-/** 返回拉直后的路径点（不含起点，末点就是目标）；不可达返回 null。 */
+/**
+ * 返回拉直后的路径点（不含起点，末点就是目标）；不可达返回 null。
+ * 若 from 本身不可走，路径从 0.5 m 内最近的可走格出发，而不是从 from 出发；目标同理吸附到 1 m 内最近的可走格。
+ */
 export function findPath(nav: Nav, from: Vec2, to: Vec2): Vec2[] | null {
   const start = nearestFree(nav, from, 0.5);
   const goal = nearestFree(nav, to, 1);
@@ -114,13 +146,13 @@ export function findPath(nav: Nav, from: Vec2, to: Vec2): Vec2[] | null {
   if (segmentFree(nav, start, goal)) return [goal];
 
   const { cols, rows, cell, blocked } = nav;
-  const index = (p: Vec2) => Math.floor(p.z / cell) * cols + Math.floor(p.x / cell);
+  const index = (p: Vec2) => cellOf(p.z, cell) * cols + cellOf(p.x, cell);
   const s = index(start);
   const g = index(goal);
   const gx = g % cols;
   const gz = Math.floor(g / cols);
-  const cost = new Float32Array(cols * rows).fill(Infinity);
-  const score = new Float32Array(cols * rows);
+  const cost = new Float64Array(cols * rows).fill(Infinity);
+  const score = new Float64Array(cols * rows);
   const came = new Int32Array(cols * rows).fill(-1);
   const h = (n: number) => {
     const dx = Math.abs((n % cols) - gx);
