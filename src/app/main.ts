@@ -168,6 +168,7 @@ function boot(): App {
     applyPose,
     eyeY,
     pickAt,
+    store,
   });
 
   // ── 主循环 ──

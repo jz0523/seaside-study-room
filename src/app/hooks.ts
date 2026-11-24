@@ -7,8 +7,10 @@ import { type Pose } from "../camera/math";
 import { type LightName, type Lights } from "../env/lights";
 import { sunDir } from "../env/sun";
 import { type Pick } from "../world/picking";
+import { t, type StringKey } from "../i18n/strings";
 import { type PlaceholderAvatar } from "../avatar/placeholder";
 import { sceneProbes, sphereProbes, type RefPlacement } from "./probes";
+import { type Store, type UiState } from "./store";
 import { isShotName, shotPose } from "./shots";
 
 type Sample = { r: number; g: number; b: number; luma: number; sd: number; onScreen: boolean };
@@ -27,7 +29,8 @@ declare global {
     /** 当前机位一帧的统计：平均亮度、亮度 ≥ 253 / < 40 的像素百分比、任一通道（R、G 或 B）≥ 253 的像素百分比。 */
     __frameStats(): { mean: number; pctOver253: number; pctUnder40: number; pctAnyChannelOver253: number };
     __info(): { calls: number; triangles: number };
-    __state(): { phase: Phase; seatId: string | null; mode: CamMode; x: number; z: number };
+    /** yaw：玩家朝向；camYaw：镜头 yaw（rig.yaw）。 */
+    __state(): { phase: Phase; seatId: string | null; mode: CamMode; x: number; z: number; yaw: number; camYaw: number };
     __setLight(name: LightName, k: number): void;
     /** 仅 ?ref=1：灯光探针的世界坐标（球面探针按参考相机位置计算）。 */
     __refProbes(): Record<string, Point>;
@@ -37,6 +40,17 @@ declare global {
     __seatScreen(seatId: string): { x: number; y: number };
     /** 页面坐标处会拾取到什么："seat:<id>" / "floor" / "none"。 */
     __pickAt(x: number, y: number): string;
+    /** 静态布局事实（只读，给测试用）。 */
+    __world(): {
+      spawn: { x: number; z: number; yaw: number };
+      seats: Array<{ id: string; kind: string; group: string; pos: { x: number; z: number }; approach: { x: number; z: number }; yaw: number; seatHeight: number }>;
+    };
+    /** 世界点在页面上的坐标（CSS 像素，当前相机）；onScreen 表示在画面内且在相机前方。 */
+    __project(p: Point): { x: number; y: number; onScreen: boolean };
+    /** 页面坐标处若拾取到地面，返回落点；否则 null。 */
+    __pickPoint(x: number, y: number): { x: number; z: number } | null;
+    /** 当前语言下的界面文字。 */
+    __uiText(key: string): string;
   }
 }
 
@@ -62,6 +76,7 @@ export type HookContext = {
   applyPose(pose: Pose): void;
   eyeY(): number;
   pickAt(clientX: number, clientY: number): Pick;
+  store: Store<UiState>;
 };
 
 const HOOK_NAMES = [
@@ -76,6 +91,10 @@ const HOOK_NAMES = [
   "__sceneProbes",
   "__seatScreen",
   "__pickAt",
+  "__world",
+  "__project",
+  "__pickPoint",
+  "__uiText",
 ] as const;
 
 const toPoints = (o: Record<string, { x: number; y: number; z: number }>): Record<string, Point> =>
@@ -85,7 +104,7 @@ const luma = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.07
 
 /** 安装全部 window.__* 测量 / 测试钩子（`__ready` 除外），返回卸载函数。 */
 export function installHooks(ctx: HookContext): () => void {
-  const { renderer, camera, canvas, player, rig, sim } = ctx;
+  const { renderer, camera, canvas, player, rig, sim, store } = ctx;
 
   const readFrame = () => {
     const gl = renderer.getContext();
@@ -178,6 +197,8 @@ export function installHooks(ctx: HookContext): () => void {
     mode: rig.mode,
     x: player.state.pos.x,
     z: player.state.pos.z,
+    yaw: player.state.yaw,
+    camYaw: rig.yaw,
   });
   window.__setLight = (name, k) => ctx.lights.scale(name, k);
   window.__refProbes = () => {
@@ -196,6 +217,32 @@ export function installHooks(ctx: HookContext): () => void {
     const p = ctx.pickAt(x, y);
     return !p ? "none" : p.kind === "seat" ? `seat:${p.seatId}` : "floor";
   };
+  window.__world = () => ({
+    spawn: { x: LAYOUT.spawn.pos.x, z: LAYOUT.spawn.pos.z, yaw: LAYOUT.spawn.yaw },
+    seats: LAYOUT.seats.map((s) => ({
+      id: s.id,
+      kind: s.kind,
+      group: s.group,
+      pos: { x: s.pos.x, z: s.pos.z },
+      approach: { x: s.approach.x, z: s.approach.z },
+      yaw: s.yaw,
+      seatHeight: s.seatHeight,
+    })),
+  });
+  window.__project = (p) => {
+    const v = new THREE.Vector3(p[0], p[1], p[2]).project(camera);
+    const r = canvas.getBoundingClientRect();
+    return {
+      x: r.left + (v.x * 0.5 + 0.5) * r.width,
+      y: r.top + (-v.y * 0.5 + 0.5) * r.height,
+      onScreen: Math.abs(v.x) < 1 && Math.abs(v.y) < 1 && v.z > -1 && v.z < 1,
+    };
+  };
+  window.__pickPoint = (x, y) => {
+    const p = ctx.pickAt(x, y);
+    return p?.kind === "floor" ? { x: p.point.x, z: p.point.z } : null;
+  };
+  window.__uiText = (key) => t(store.get().lang, key as StringKey);
 
   return () => {
     for (const name of HOOK_NAMES) delete (window as unknown as Record<string, unknown>)[name];
