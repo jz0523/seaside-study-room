@@ -7,7 +7,10 @@ export type RoomId = "library" | "lounge" | "terrace";
 export type Room = { id: RoomId; rect: Rect; ceiling: number | null };
 /** from / to 是沿墙走向的绝对坐标（axis 为 "x" 时是 x 坐标，为 "z" 时是 z 坐标）。 */
 export type Opening = { kind: "door" | "window"; from: number; to: number; sill: number; head: number };
-/** axis "x"：墙沿 x 方向延伸，位于 z = at；axis "z"：墙沿 z 方向延伸，位于 x = at。 */
+/**
+ * axis "x"：墙沿 x 方向延伸，位于 z = at；axis "z"：墙沿 z 方向延伸，位于 x = at。
+ * 墙按中心线到中心线定义，厚度为 DIMS.wallThickness，以 at 为中心；使用方不在拐角处额外延长。
+ */
 export type Wall = { id: string; axis: "x" | "z"; at: number; from: number; to: number; height: number; openings: Opening[] };
 export type ObstacleKind = "table" | "counter" | "shelf" | "sofa" | "lounger" | "planter";
 export type Obstacle = { id: string; kind: ObstacleKind; rect: Rect; height: number };
@@ -91,8 +94,8 @@ const readingSeats = [
 const restSeats = [
   seat("sofaA-1", "rest", "sofaA", 19.5, 0.75, SEA, -0.8, 0.38),
   seat("sofaA-2", "rest", "sofaA", 20.5, 0.75, SEA, -0.8, 0.38),
-  seat("sofaB-1", "rest", "sofaB", 14.65, 1.7, EAST, -0.8, 0.38),
-  seat("sofaB-2", "rest", "sofaB", 14.65, 2.7, EAST, -0.8, 0.38),
+  seat("sofaB-1", "rest", "sofaB", 14.65, 1.7, EAST, -0.9, 0.38),
+  seat("sofaB-2", "rest", "sofaB", 14.65, 2.7, EAST, -0.9, 0.38),
   seat("bean-1", "rest", "bean", 19.5, 3.4, SEA, 0.6, 0.25),
   seat("bean-2", "rest", "bean", 20.9, 3.6, SEA, 0.6, 0.25),
   seat("stool-1", "rest", "stool", 20.4, 5.55, SEA, 0.6, 0.62),
@@ -122,6 +125,7 @@ export const LAYOUT: Layout = {
     { id: "rail-s", axis: "x", at: 10, from: 14, to: 23, height: 1.0, openings: [] },
     { id: "rail-e", axis: "z", at: 23, from: 6.5, to: 10, height: 1.0, openings: [] },
   ],
+  // 椅子、凳子、豆袋故意不算障碍物：玩家走到 seat.approach，可以穿过空椅子。
   obstacles: [
     { id: "counter-window", kind: "counter", rect: rect(0.8, 9.25, 13.2, 9.8), height: DIMS.tableHeight },
     { id: "table-a", kind: "table", rect: rect(2.8, 4.45, 6.4, 5.55), height: DIMS.tableHeight },
