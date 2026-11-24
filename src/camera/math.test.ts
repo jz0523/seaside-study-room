@@ -74,20 +74,22 @@ describe("clearDistance", () => {
 });
 
 describe("terrace sweep", () => {
-  test("the third-person camera never leaves the terrace rails", () => {
+  test("the third-person camera never leaves the terrace rails (every cell)", () => {
     const player = buildNav(LAYOUT);
     const t = LAYOUT.rooms.find((r) => r.id === "terrace")!.rect;
     const bad: string[] = [];
-    for (let j = 0; j < player.rows; j += 3) {
-      for (let i = 0; i < player.cols; i += 3) {
+    let poses = 0;
+    for (let j = 0; j < player.rows; j++) {
+      for (let i = 0; i < player.cols; i++) {
         const x = (i + 0.5) * player.cell;
         const z = (j + 0.5) * player.cell;
         if (x < t.x0 || x > t.x1 || z < t.z0 || z > t.z1) continue;
         if (!isFree(player, x, z)) continue;
         for (let k = 0; k < 16; k++) {
           const yaw = (k / 16) * Math.PI * 2;
-          for (const pitch of [-0.05, -0.35]) {
-            for (const dist of [1.6, 3.6]) {
+          for (const pitch of [-1.1, -0.35, -0.05]) {
+            for (const dist of [1.6, 3.6, 5]) {
+              poses++;
               const p = thirdPersonPose({ x, y: 1.1, z }, yaw, pitch, dist, wallNav);
               if (p.pos.x > 23 || p.pos.z > 10) bad.push(`${x.toFixed(2)},${z.toFixed(2)} yaw${k} p${pitch} d${dist} -> ${p.pos.x.toFixed(3)},${p.pos.z.toFixed(3)}`);
             }
@@ -95,6 +97,7 @@ describe("terrace sweep", () => {
         }
       }
     }
+    expect(poses).toBeGreaterThan(100000);
     expect(bad.slice(0, 5)).toEqual([]);
   });
 });

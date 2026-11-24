@@ -1,8 +1,8 @@
 import { describe, expect, test } from "vitest";
 import { LAYOUT } from "../layout";
 import { buildNav, isFree } from "../nav/nav";
-import { CEILING_CLEARANCE, MIN_CAMERA_DISTANCE, SEATED_YAW_RANGE, distance, lookDir, thirdPersonPose, wrapAngle } from "./math";
-import { CameraRig } from "./rig";
+import { CEILING_CLEARANCE, MIN_CAMERA_DISTANCE, SEATED_YAW_RANGE, distance, firstPersonPose, lookDir, thirdPersonPose, wrapAngle } from "./math";
+import { BLEND_TIME, CameraRig } from "./rig";
 
 const wallNav = buildNav(LAYOUT, { radius: 0.2, wallsOnly: true });
 const player = { pos: { x: 7, z: 7 }, eyeY: 1.25 };
@@ -260,5 +260,145 @@ describe("CameraRig robustness", () => {
       }
     }
     expect(checked).toBeGreaterThan(1000);
+  });
+});
+
+describe("CameraRig seat transitions", () => {
+  const eyeAt = (x: number, z: number, eyeY: number) => ({ x, y: eyeY, z });
+  const viewDir = (p: { pos: { x: number; y: number; z: number }; target: { x: number; y: number; z: number } }) => {
+    const v = [p.target.x - p.pos.x, p.target.y - p.pos.y, p.target.z - p.pos.z];
+    const n = Math.hypot(v[0]!, v[1]!, v[2]!);
+    return { v: v.map((c) => c / n), n };
+  };
+  const angleBetween = (a: number[], b: number[]) => Math.acos(Math.min(1, Math.max(-1, a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!)));
+  const pl = at(7, 7);
+  const player12 = { pos: { x: 7, z: 7 }, eyeY: 1.2 };
+
+  for (const seatYaw of [Math.PI, Math.PI / 2, -Math.PI / 2]) {
+    test(`sitting from third person never teleports or degenerates (seat yaw ${seatYaw.toFixed(2)})`, () => {
+      const rig = new CameraRig();
+      rig.snap();
+      let prev = rig.update(1 / 60, player12, wallNav).pose;
+      for (let i = 0; i < 120; i++) prev = rig.update(1 / 60, player12, wallNav).pose;
+      rig.enterSeat(seatYaw);
+      for (let i = 0; i < 120; i++) {
+        const { pose } = rig.update(1 / 60, player12, wallNav);
+        expect(distance(prev.pos, pose.pos)).toBeLessThan(0.6);
+        expect(angleBetween(viewDir(prev).v, viewDir(pose).v)).toBeLessThan(0.35);
+        expect(Math.abs(viewDir(pose).n - 1)).toBeLessThan(1e-9);
+        prev = pose;
+      }
+      const want = firstPersonPose(eyeAt(7, 7, 1.2), seatYaw, -0.12);
+      for (const k of ["x", "y", "z"] as const) {
+        expect(Math.abs(prev.pos[k] - want.pos[k])).toBeLessThan(1e-3);
+        expect(Math.abs(prev.target[k] - want.target[k])).toBeLessThan(1e-3);
+      }
+    });
+  }
+
+  test("sitting from first person turns the view smoothly", () => {
+    const rig = settled("first");
+    const old = rig.update(1 / 60, pl, wallNav).pose;
+    expect(rig.pitch).toBeCloseTo(-0.1);
+    rig.enterSeat(1.5);
+    expect(rig.yaw).toBe(1.5);
+    let prev = viewDir(old).v;
+    let p = rig.update(1 / 60, pl, wallNav).pose;
+    expect(angleBetween(prev, viewDir(p).v)).toBeLessThan(0.3);
+    prev = viewDir(p).v;
+    for (let i = 0; i < 120; i++) {
+      p = rig.update(1 / 60, pl, wallNav).pose;
+      const v = viewDir(p).v;
+      expect(angleBetween(prev, v)).toBeLessThan(0.3);
+      prev = v;
+    }
+    const d = lookDir(1.5, -0.12);
+    expect(angleBetween(prev, [d.x, d.y, d.z])).toBeLessThan(1e-6);
+  });
+
+  test("entering a seat turns the short way round", () => {
+    const rig = new CameraRig();
+    rig.yaw = 3.0;
+    rig.snap();
+    let prev = rig.update(1 / 60, pl, wallNav).pose;
+    for (let i = 0; i < 60; i++) prev = rig.update(1 / 60, pl, wallNav).pose;
+    rig.enterSeat(-3.0);
+    let total = 0;
+    for (let i = 0; i < 120; i++) {
+      const { pose } = rig.update(1 / 60, pl, wallNav);
+      total += angleBetween(viewDir(prev).v, viewDir(pose).v);
+      prev = pose;
+    }
+    expect(total).toBeLessThan(1);
+  });
+
+  test("blending stays inside the building, under the ceiling, and off the walls", () => {
+    const grid = buildNav(LAYOUT);
+    let n = 0;
+    let checked = 0;
+    for (let j = 0; j < grid.rows; j++) {
+      for (let i = 0; i < grid.cols; i++) {
+        if (grid.blocked[j * grid.cols + i]) continue;
+        if (n++ % 5 !== 0) continue;
+        const x = (i + 0.5) * grid.cell;
+        const z = (j + 0.5) * grid.cell;
+        for (let k = 0; k < 8; k++) {
+          const yaw = (k / 8) * Math.PI * 2;
+          const rig = new CameraRig();
+          rig.yaw = yaw;
+          rig.update(1 / 60, at(x, z), wallNav);
+          rig.enterSeat(yaw + Math.PI);
+          for (let f = 0; f < 40; f++) {
+            const { pose } = rig.update(1 / 60, at(x, z), wallNav);
+            checked++;
+            const inside = LAYOUT.rooms.some(
+              (r) => pose.pos.x >= r.rect.x0 && pose.pos.x <= r.rect.x1 && pose.pos.z >= r.rect.z0 && pose.pos.z <= r.rect.z1,
+            );
+            if (!inside) throw new Error(`outside rooms: ${x},${z} yaw${k} frame${f} -> ${pose.pos.x},${pose.pos.z}`);
+            expect(pose.pos.y).toBeLessThanOrEqual(CEILING_CLEARANCE + 1e-9);
+            const near = Math.hypot(pose.pos.x - x, pose.pos.z - z) <= MIN_CAMERA_DISTANCE + 1e-9;
+            if (!near && !isFree(wallNav, pose.pos.x, pose.pos.z)) throw new Error(`in a wall: ${x},${z} yaw${k} frame${f} -> ${pose.pos.x},${pose.pos.z}`);
+          }
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(10000);
+  }, 30000);
+
+  test("setting yaw directly in third person moves the camera", () => {
+    const rig = new CameraRig();
+    rig.yaw = Math.PI / 2;
+    const { pose } = rig.update(1 / 60, pl, wallNav);
+    const want = thirdPersonPose(focusOf(7, 7), Math.PI / 2, -0.35, 3.6, wallNav).pos;
+    expect(distance(pose.pos, want)).toBeLessThan(1e-9);
+  });
+
+  test("the mode blend takes BLEND_TIME", () => {
+    const rig = settled("third");
+    rig.toggle();
+    const want = firstPersonPose(eyeAt(7, 7, 1.25), rig.yaw, rig.pitch);
+    let p = rig.update(0, pl, wallNav).pose;
+    for (let i = 0; i < 30; i++) p = rig.update(1 / 60, pl, wallNav).pose;
+    expect(distance(p.pos, want.pos)).toBeGreaterThan(0.1);
+    for (let i = 0; i < 15; i++) p = rig.update(1 / 60, pl, wallNav).pose;
+    for (const k of ["x", "y", "z"] as const) {
+      expect(Math.abs(p.pos[k] - want.pos[k])).toBeLessThan(1e-9);
+      expect(Math.abs(p.target[k] - want.target[k])).toBeLessThan(1e-9);
+    }
+    expect(BLEND_TIME).toBe(0.7);
+  });
+
+  test("reversing mid-transition is continuous", () => {
+    const rig = settled("third");
+    const home = rig.update(1 / 60, pl, wallNav).pose.pos;
+    rig.toggle();
+    let last = home;
+    for (let i = 0; i < 12; i++) last = rig.update(1 / 60, pl, wallNav).pose.pos;
+    rig.toggle();
+    const next = rig.update(1 / 60, pl, wallNav).pose.pos;
+    expect(distance(last, next)).toBeLessThan(0.6);
+    let p = next;
+    for (let i = 0; i < 60; i++) p = rig.update(1 / 60, pl, wallNav).pose.pos;
+    expect(distance(p, home)).toBeLessThan(1e-6);
   });
 });

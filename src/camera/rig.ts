@@ -1,6 +1,6 @@
 import { type Vec2 } from "../layout";
 import { type Nav } from "../nav/nav";
-import { clamp, clampSeatedLook, distance, firstPersonPose, lookDir, mixPose, thirdPersonPose, type Pose } from "./math";
+import { MIN_CAMERA_DISTANCE, clamp, clampSeatedLook, distance, lookDir, thirdPersonPose, wrapAngle, type Pose } from "./math";
 
 export type CamMode = "third" | "first";
 
@@ -11,7 +11,9 @@ const DIST: [number, number] = [1.6, 5];
 const THIRD_DEFAULT_PITCH = -0.35;
 const FIRST_DEFAULT_PITCH = -0.1;
 const SEATED_DEFAULT_PITCH = -0.12;
-const FOLLOW_RATE = 9; // 越大过渡越快；9 约等于 0.5 秒到位
+/** 第三 / 第一人称过渡（以及入座时视线转向）用的时间，秒。比入座动画（0.8 s）略短。 */
+export const BLEND_TIME = 0.7;
+const smoothstep = (t: number) => t * t * (3 - 2 * t);
 const HIDE_AVATAR_WITHIN = 0.9;
 const SHOW_AVATAR_BEYOND = 1.05;
 /** 单帧时间步上限（秒），防止切后台回来后一步跳过头。 */
@@ -23,15 +25,27 @@ const RELEASE_RATE = 4;
 
 export class CameraRig {
   mode: CamMode = "third";
-  yaw = 0;
   dist = 3.6;
+  private _yaw = 0;
+  private thirdYaw = 0;
+  private offset0 = { yaw: 0, pitch: 0 };
+  private offsetT = 1;
   private _pitch = THIRD_DEFAULT_PITCH;
   private thirdPitch = THIRD_DEFAULT_PITCH;
   private seatYaw: number | null = null;
-  private blend = 0;
+  private blendT = 0;
   private curDist: number | null = null;
   private needSnap = true;
   private hidden = false;
+
+  /** 同 pitch：第三人称下写入 yaw 会同步到第三人称分量。 */
+  get yaw(): number {
+    return this._yaw;
+  }
+  set yaw(v: number) {
+    this._yaw = v;
+    if (this.mode === "third") this.thirdYaw = v;
+  }
 
   /** 第三人称下写入 pitch 会同步到第三人称分量；第一人称下不会，所以切换瞬间第三人称位置不跳。 */
   get pitch(): number {
@@ -45,6 +59,7 @@ export class CameraRig {
   toggle(): CamMode {
     this.mode = this.mode === "third" ? "first" : "third";
     if (this.mode === "third") {
+      this.yaw = this.yaw;
       this.pitch = THIRD_DEFAULT_PITCH;
     } else if (this.seatYaw !== null) {
       const c = clampSeatedLook(this.yaw, SEATED_DEFAULT_PITCH, this.seatYaw);
@@ -78,6 +93,11 @@ export class CameraRig {
   }
 
   enterSeat(seatYaw: number): void {
+    if (this.mode === "first") {
+      // 已在第一人称：视线从原处出发，缓动到座位方向。
+      this.offset0 = { yaw: wrapAngle(this.yaw - seatYaw), pitch: this.pitch - SEATED_DEFAULT_PITCH };
+      this.offsetT = 0;
+    }
     this.seatYaw = seatYaw;
     this.mode = "first";
     this.yaw = seatYaw;
@@ -87,6 +107,7 @@ export class CameraRig {
   leaveSeat(): void {
     this.seatYaw = null;
     this.mode = "third";
+    this.yaw = this.yaw;
     this.pitch = THIRD_DEFAULT_PITCH;
   }
 
@@ -94,6 +115,7 @@ export class CameraRig {
   snap(): void {
     this.curDist = null;
     this.needSnap = true;
+    this.offsetT = 1;
   }
 
   update(dt: number, player: { pos: Vec2; eyeY: number }, wallNav: Nav): { pose: Pose; hideAvatar: boolean } {
@@ -102,28 +124,43 @@ export class CameraRig {
     const focus = { x: eye.x, y: eye.y - FOCUS_DROP, z: eye.z };
 
     // 第三人称：距离遇墙立刻收紧，墙让开后缓慢放回；位置随角色刚性跟随。
-    const desired = thirdPersonPose(focus, this.yaw, this.thirdPitch, this.dist, wallNav);
+    const desired = thirdPersonPose(focus, this.thirdYaw, this.thirdPitch, this.dist, wallNav);
     if (this.curDist === null || desired.dist < this.curDist) this.curDist = desired.dist;
     else this.curDist += (desired.dist - this.curDist) * (1 - Math.exp(-step * RELEASE_RATE));
-    const d = lookDir(this.yaw, this.thirdPitch);
-    const third: Pose = {
-      pos: { x: focus.x - d.x * this.curDist, y: focus.y - d.y * this.curDist, z: focus.z - d.z * this.curDist },
-      target: focus,
-    };
 
-    // 第一人称：视线直接跟手，不做过渡。
-    const first = firstPersonPose(eye, this.yaw, this.pitch);
+    // 入座时从第一人称带来的视线偏移，按同样的缓入缓出形状退到 0。
+    this.offsetT = Math.min(1, this.offsetT + step / BLEND_TIME);
+    const offK = 1 - smoothstep(this.offsetT);
+    const offYaw = this.offset0.yaw * offK;
+    const offPitch = this.offset0.pitch * offK;
 
-    // 两个模式之间只对混合系数做缓动。
+    // 两个模式之间：blendT 线性走，blend 取 smoothstep（缓入缓出）。
     const goal = this.mode === "first" ? 1 : 0;
     if (this.needSnap) {
-      this.blend = goal;
+      this.blendT = goal;
       this.needSnap = false;
     } else {
-      this.blend += (goal - this.blend) * (1 - Math.exp(-step * FOLLOW_RATE));
-      if (Math.abs(goal - this.blend) < 1e-3) this.blend = goal;
+      const inc = step / BLEND_TIME;
+      this.blendT = goal > this.blendT ? Math.min(goal, this.blendT + inc) : Math.max(goal, this.blendT - inc);
     }
-    const pose = mixPose(third, first, this.blend);
+    const blend = smoothstep(this.blendT);
+
+    // 混合的是视线角度、锚点和距离，而不是两个世界坐标点。
+    const firstYaw = this.yaw + offYaw;
+    const firstPitch = this.pitch + offPitch;
+    const yawB = this.thirdYaw + wrapAngle(firstYaw - this.thirdYaw) * blend;
+    const pitchB = this.thirdPitch + (firstPitch - this.thirdPitch) * blend;
+    const anchor = {
+      x: focus.x + (eye.x - focus.x) * blend,
+      y: focus.y + (eye.y - focus.y) * blend,
+      z: focus.z + (eye.z - focus.z) * blend,
+    };
+    const want = this.curDist * (1 - blend);
+    // 混合后的射线与 curDist 验证过的不是同一条，要重新对墙和天花板验证。
+    const d = want <= MIN_CAMERA_DISTANCE ? want : Math.min(want, thirdPersonPose(anchor, yawB, pitchB, want, wallNav).dist);
+    const dir = lookDir(yawB, pitchB);
+    const pos = { x: anchor.x - dir.x * d, y: anchor.y - dir.y * d, z: anchor.z - dir.z * d };
+    const pose: Pose = { pos, target: { x: pos.x + dir.x, y: pos.y + dir.y, z: pos.z + dir.z } };
 
     const away = distance(pose.pos, eye);
     if (away < HIDE_AVATAR_WITHIN) this.hidden = true;
