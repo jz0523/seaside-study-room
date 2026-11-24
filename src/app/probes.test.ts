@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest";
 import { LAYOUT } from "../layout";
 import type { V3 } from "../camera/math";
 import { shellSolidAt, sunDir, sunlit } from "../env/sun";
-import { projectToFrame, refPlacement, sphereProbes } from "./probes";
+import { patchZRange, projectToFrame, rayThroughFrame, refPlacement, sphereProbes } from "./probes";
 
 const ref = refPlacement(LAYOUT);
 const L = sunDir();
@@ -253,7 +253,7 @@ describe("sphereProbes over many camera directions", () => {
 
   for (const sun of suns) {
     const l = unit(sun);
-    test.each([45, 60, 90, 120, 140])(`camera %i deg from the sun (sun ${JSON.stringify(sun)})`, (deg) => {
+    test.each([45, 60, 90, 120, 135])(`camera %i deg from the sun (sun ${JSON.stringify(sun)})`, (deg) => {
       const cam = camAt(l, deg);
       expect(dot(unit(sub(cam, centre)), l)).toBeCloseTo(Math.cos((deg * Math.PI) / 180), 9);
       const C = unit(sub(cam, centre));
@@ -267,8 +267,165 @@ describe("sphereProbes over many camera directions", () => {
       }
     });
 
-    test.each([10, 170, 0, 180])(`throws for a camera %i deg from the sun (sun ${JSON.stringify(sun)})`, (deg) => {
+    test.each([10, 30, 150, 170, 0, 180])(`throws for a camera %i deg from the sun (sun ${JSON.stringify(sun)})`, (deg) => {
       expect(() => sphereProbes(centre, radius, camAt(l, deg), sun)).toThrow("camera is too close to the sun axis for sphere probes");
     });
   }
+});
+
+// ---------------------------------------------------------------------------------------------
+// 探针圆盘纯度：门禁在探针处取 3 px 圆盘，这里用 5 px 半径的每个像素中心射线检查
+// ---------------------------------------------------------------------------------------------
+
+const W = 1280;
+const H = 720;
+const DISC_RADIUS_PX = 5;
+
+type Hit = { kind: "sphere" | "cube" | "shell" | "floor" | "none"; t: number; point: P3 };
+
+/** 射线与球 / 方块 / 建筑外壳 / 地面（y = 0）的第一个交点。 */
+function firstHit(origin: P3, dir: P3): Hit {
+  const at = (t: number): P3 => ({ x: origin.x + dir.x * t, y: origin.y + dir.y * t, z: origin.z + dir.z * t });
+  let best: Hit = { kind: "none", t: Infinity, point: origin };
+  const consider = (kind: Hit["kind"], t: number) => {
+    if (t >= 0 && t < best.t) best = { kind, t, point: at(t) };
+  };
+
+  // 球：解析解
+  const oc = sub(origin, ref.sphere.center);
+  const b = dot(oc, dir);
+  const disc = b * b - (dot(oc, oc) - ref.sphere.radius ** 2);
+  if (disc >= 0) consider("sphere", -b - Math.sqrt(disc));
+
+  // 方块：slab 法求进入时刻
+  let t0 = 0;
+  let t1 = Infinity;
+  for (const k of ["x", "y", "z"] as const) {
+    if (Math.abs(dir[k]) < 1e-12) {
+      if (origin[k] < cubeMin[k] || origin[k] > cubeMax[k]) t1 = -1;
+    } else {
+      const ta = (cubeMin[k] - origin[k]) / dir[k];
+      const tb = (cubeMax[k] - origin[k]) / dir[k];
+      t0 = Math.max(t0, Math.min(ta, tb));
+      t1 = Math.min(t1, Math.max(ta, tb));
+    }
+  }
+  if (t0 <= t1) consider("cube", t0);
+
+  // 地面
+  if (dir.y < 0) consider("floor", -origin.y / dir.y);
+
+  // 外壳：每 0.02 m 采样，命中后二分到约 1 mm
+  let prev = 0;
+  for (let t = 0.02; t <= 30 && t < best.t; t += 0.02) {
+    if (shellSolidAt(LAYOUT, at(t))) {
+      let lo = prev;
+      let hi = t;
+      for (let i = 0; i < 6; i++) {
+        const mid = (lo + hi) / 2;
+        if (shellSolidAt(LAYOUT, at(mid))) hi = mid;
+        else lo = mid;
+      }
+      consider("shell", hi);
+      break;
+    }
+    prev = t;
+  }
+  return best;
+}
+
+/** 探针投影到 1280×720 画面后，5 px 半径内每个像素中心的射线。 */
+function discRays(p: P3): { dx: number; dy: number; origin: P3; dir: P3 }[] {
+  const n = projectToFrame(ref.camera, p);
+  const px = ((n.x + 1) / 2) * W;
+  const py = ((1 - n.y) / 2) * H;
+  const out: { dx: number; dy: number; origin: P3; dir: P3 }[] = [];
+  for (let j = Math.floor(py - DISC_RADIUS_PX - 1); j <= Math.ceil(py + DISC_RADIUS_PX + 1); j++)
+    for (let i = Math.floor(px - DISC_RADIUS_PX - 1); i <= Math.ceil(px + DISC_RADIUS_PX + 1); i++) {
+      const dx = i + 0.5 - px;
+      const dy = j + 0.5 - py;
+      if (Math.hypot(dx, dy) > DISC_RADIUS_PX) continue;
+      const ray = rayThroughFrame(ref.camera, ((i + 0.5) / W) * 2 - 1, 1 - ((j + 0.5) / H) * 2);
+      out.push({ dx: +dx.toFixed(2), dy: +dy.toFixed(2), ...ray });
+    }
+  return out;
+}
+
+describe("probe discs (5 px radius at 1280x720) are pure", () => {
+  const { sphereLit, sphereDark } = sphereProbes(ref.sphere.center, ref.sphere.radius, ref.camera.pos, L);
+  const floorProbes: [string, P3][] = [
+    ["floorSun", ref.probes.floorSun],
+    ["floorShade", ref.probes.floorShade],
+    ["cubeShadow", ref.probes.cubeShadow],
+  ];
+
+  test.each(floorProbes)("%s: every disc ray hits the floor, and the floor points are uniformly lit / shadowed", (name, p) => {
+    const rays = discRays(p);
+    expect(rays.length, `${name} ray count`).toBeGreaterThan(60);
+    for (const r of rays) {
+      const h = firstHit(r.origin, r.dir);
+      const where = `${name} pixel offset (${r.dx}, ${r.dy}): first hit ${h.kind} at ${h.point.x.toFixed(3)},${h.point.y.toFixed(3)},${h.point.z.toFixed(3)}`;
+      expect(h.kind, where).toBe("floor");
+      if (name === "floorSun") {
+        expect(sunlit(LAYOUT, h.point), where).toBe(true);
+        expect(rayHitsCube(h.point), `${where}: cube shades it`).toBe(false);
+        expect(rayHitsSphere(h.point), `${where}: sphere shades it`).toBe(false);
+      } else if (name === "floorShade") {
+        expect(sunlit(LAYOUT, h.point), where).toBe(false);
+      } else {
+        expect(sunlit(LAYOUT, h.point), `${where}: building should light it`).toBe(true);
+        expect(rayHitsCube(h.point), `${where}: cube should shade it`).toBe(true);
+      }
+    }
+  });
+
+  test("wallShade: every disc ray hits the west wall's inner face", () => {
+    const p = ref.probes.wallShade;
+    const rays = discRays(p);
+    expect(rays.length).toBeGreaterThan(60);
+    for (const r of rays) {
+      const h = firstHit(r.origin, r.dir);
+      const where = `wallShade pixel offset (${r.dx}, ${r.dy}): first hit ${h.kind} at ${h.point.x.toFixed(3)},${h.point.y.toFixed(3)},${h.point.z.toFixed(3)}`;
+      expect(h.kind, where).toBe("shell");
+      expect(Math.abs(h.point.x - p.x), where).toBeLessThanOrEqual(0.03);
+      expect(sunlit(LAYOUT, { ...h.point, x: p.x }), `${where}: should be shaded`).toBe(false);
+    }
+  });
+
+  test.each([["sphereLit", sphereLit, true], ["sphereDark", sphereDark, false]] as const)(
+    "%s: every disc ray hits the sphere, on the right side of the terminator",
+    (name, p, wantLit) => {
+      const rays = discRays(p);
+      expect(rays.length, `${name} ray count`).toBeGreaterThan(60);
+      for (const r of rays) {
+        const h = firstHit(r.origin, r.dir);
+        const where = `${name} pixel offset (${r.dx}, ${r.dy}): first hit ${h.kind}`;
+        expect(h.kind, where).toBe("sphere");
+        const nl = dot(unit(sub(h.point, ref.sphere.center)), L);
+        if (wantLit) expect(nl, `${where}, N.L=${nl.toFixed(3)}`).toBeGreaterThan(0.15);
+        else expect(nl, `${where}, N.L=${nl.toFixed(3)}`).toBeLessThan(-0.15);
+      }
+    },
+  );
+});
+
+describe("rayThroughFrame", () => {
+  test("round trip with projectToFrame, unit direction", () => {
+    for (const [x, y] of [[0, 0], [0.9, 0.9], [-0.9, 0.9], [0.9, -0.9], [-0.9, -0.9], [0.3, -0.7]]) {
+      const { origin, dir } = rayThroughFrame(ref.camera, x, y);
+      expect(len(dir)).toBeCloseTo(1, 12);
+      const p = { x: origin.x + dir.x * 5, y: origin.y + dir.y * 5, z: origin.z + dir.z * 5 };
+      const n = projectToFrame(ref.camera, p);
+      expect(n.x).toBeCloseTo(x, 9);
+      expect(n.y).toBeCloseTo(y, 9);
+    }
+  });
+});
+
+test("cubeShadow is clear of the cube's foot and of the patch's north edge", () => {
+  const south = LAYOUT.walls.find((w) => w.id === "lib-s")!;
+  const northEdge = patchZRange(south, south.openings[2]!).lo;
+  const p = ref.probes.cubeShadow;
+  expect(cubeMin.z - p.z, "distance north of the cube's north face").toBeGreaterThanOrEqual(0.2);
+  expect(p.z - northEdge, "distance south of the patch's north edge").toBeGreaterThanOrEqual(0.2);
 });

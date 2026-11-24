@@ -12,11 +12,10 @@ export type RefPlacement = {
 
 const SPHERE_RADIUS = 0.25; // 中灰球半径（m）
 const CUBE_SIZE = 1; // 棋盘格方块边长（m）
-const CUBE_INSET = 0.35; // 方块西面到光斑西缘的距离，在方块南面所在的 z 处量（m）
+const CUBE_INSET = 0.3; // 方块西面到光斑西缘的距离，在方块南面所在的 z 处量（m）
 const SPHERE_INSET = 0.3; // 球的东缘到光斑东缘的距离，在球北缘所在的 z 处量（m）
-const PATCH_NORTH_GAP = 0.4; // 方块北面到光斑北缘（门楣线）的距离（m）
-const SPHERE_SOUTH_OF_CUBE = 0.4; // 球心比方块中心更靠南（离海更近）多少（m）
-const CUBE_SHADOW_H = 0.5; // cubeShadow 的射线穿过方块时的高度，占方块边长的比例
+const PATCH_NORTH_GAP = 0.5; // 方块北面到光斑北缘（门楣线）的距离（m）；cubeShadow 取这条地面带的正中
+const SPHERE_SOUTH_OF_CUBE = 0.3; // 球心比方块中心更靠南（离海更近）多少（m）
 const FLOOR_SHADE_BACK = 1.0; // floorShade 在光斑北缘以北多远（m）
 const FLOOR_SHADE_DX = 1.1; // floorShade 在 floorSun 以东多远（m）
 const WALL_PROBE_Z_BACK = 3.5; // wallShade 在南墙中心线以北多远（m）
@@ -28,8 +27,8 @@ const CAM_HEIGHT = 3.0; // 相机高度（m，低于天花板）
 const TARGET_WEST = 1.5; // 视线目标在方块中心以西多远（m）
 const TARGET_Y = 0.4; // 视线目标高度（m）
 const DARK_PUSH = 0.35; // 暗面探针从明暗交界线向背光方向偏多少（单位法线的分量）
-/** sphereProbes 的相机与太阳方向夹角下限：|cos| 超过它就拒绝（25°）。 */
-const MIN_SUN_CAMERA_COS = Math.cos((25 * Math.PI) / 180);
+/** sphereProbes 只在相机方向与太阳方向夹角为 45°–135° 时有效：|cos| 超过它就拒绝（容差 1e-9 让 45° / 135° 本身有效）。 */
+const MIN_SUN_CAMERA_COS = Math.cos((45 * Math.PI) / 180) + 1e-9;
 
 const wallFaces = (wall: Wall): [number, number] => [wall.at - DIMS.wallThickness / 2, wall.at + DIMS.wallThickness / 2];
 
@@ -64,7 +63,7 @@ export function patchZRange(wall: Wall, o: Opening): { lo: number; hi: number } 
  * 灯光参考场景的摆位，全部由布局和太阳方向推出：
  * 方块在南墙第 3 扇窗光斑的西北部，球在它的东南侧（离相机更近，所以方块挡不住球）；
  * floorSun 在第 2 扇窗光斑的中心；floorShade 在光斑北边的阴影地面；
- * cubeShadow 在方块投到光斑北边的影子上（取射线穿过方块中心高度处的那个点）；wallShade 在西墙内侧。
+ * cubeShadow 在方块北面与光斑北缘之间那条地面带的正中，太阳射线从那里穿过方块北面的中点；wallShade 在西墙内侧。
  * 相机在参考物的东北上方朝西南看；光斑的精确边界由 patchXAt / patchZRange 给出。
  */
 export function refPlacement(layout: Layout): RefPlacement {
@@ -88,8 +87,9 @@ export function refPlacement(layout: Layout): RefPlacement {
   const p2 = patchXAt(south, o2, floorSunZ);
   const floorSunX = (p2.lo + p2.hi) / 2;
 
-  // 沿太阳方向，每升高 1 m，水平位移 (L.x / L.y, L.z / L.y)。
-  const shadowH = CUBE_SHADOW_H * CUBE_SIZE;
+  // cubeShadow：在方块北面与光斑北缘之间那条地面带的正中；x 取使太阳射线正好穿过方块北面 x 方向中点的位置。
+  const shadowZ = zr.lo + PATCH_NORTH_GAP / 2;
+  const shadowX = cube.center.x - (L.x / L.z) * (cubeZ - CUBE_SIZE / 2 - shadowZ);
   return {
     sphere,
     cube,
@@ -100,7 +100,7 @@ export function refPlacement(layout: Layout): RefPlacement {
     probes: {
       floorSun: { x: floorSunX, y: 0, z: floorSunZ },
       floorShade: { x: floorSunX + FLOOR_SHADE_DX, y: 0, z: zr.lo - FLOOR_SHADE_BACK },
-      cubeShadow: { x: cube.center.x - (L.x / L.y) * shadowH, y: 0, z: cube.center.z - (L.z / L.y) * shadowH },
+      cubeShadow: { x: shadowX, y: 0, z: shadowZ },
       wallShade: { x: west.at + DIMS.wallThickness / 2 + WALL_PROBE_SKIN, y: WALL_PROBE_Y, z: south.at - WALL_PROBE_Z_BACK },
     },
   };
@@ -115,8 +115,8 @@ const norm = (v: V3): V3 => {
  * 球面上的亮面与暗面探针。两个点都必须"在表面上"且"朝着相机"：
  * 亮面取光方向与相机方向的角平分线；暗面取明暗交界线上朝相机的那一点，再往背光方向偏 DARK_PUSH。
  * （不能用 球心 - 光方向：那个点在球的背面，投影到屏幕上落在被照亮的正面。）
- * 相机方向与太阳方向夹角在 25°–155° 之间有定义；夹角更小或更大时抛错（交界线朝相机的方向退化）。
- * 实际能保证"两点朝向相机 N·C > 0.3、亮面 N·L > 0.2、暗面 N·L < -0.2"的范围是 45°–140°（测试覆盖）。
+ * 相机方向与太阳方向夹角在 45°–135° 之间有效；夹角更小或更大时抛错（明暗交界线朝相机的方向退化，保证不再成立）。
+ * 在这个范围内保证：两点都在球面上，N·C > 0.3（朝向相机），亮面 N·L > 0.2，暗面 N·L < -0.2（测试覆盖 45°–135°）。
  */
 export function sphereProbes(center: V3, radius: number, cameraPos: V3, toSun: V3): { sphereLit: V3; sphereDark: V3 } {
   const C = norm({ x: cameraPos.x - center.x, y: cameraPos.y - center.y, z: cameraPos.z - center.z });
@@ -146,4 +146,22 @@ export function projectToFrame(camera: Pose, p: V3, fovYDeg = 60, aspect = 16 / 
     y: (v.x * u.x + v.y * u.y + v.z * u.z) / (depth * t),
     depth,
   };
+}
+
+/** projectToFrame 的逆：穿过 NDC 点 (ndcX, ndcY) 的相机射线（dir 为单位向量）。 */
+export function rayThroughFrame(
+  camera: Pose,
+  ndcX: number,
+  ndcY: number,
+  fovYDeg = 60,
+  aspect = 16 / 9,
+): { origin: V3; dir: V3 } {
+  const f = norm({ x: camera.target.x - camera.pos.x, y: camera.target.y - camera.pos.y, z: camera.target.z - camera.pos.z });
+  const r = norm({ x: -f.z, y: 0, z: f.x });
+  const u = { x: r.y * f.z - r.z * f.y, y: r.z * f.x - r.x * f.z, z: r.x * f.y - r.y * f.x };
+  const t = Math.tan((fovYDeg * Math.PI) / 360);
+  const a = ndcX * t * aspect;
+  const b = ndcY * t;
+  const dir = norm({ x: f.x + r.x * a + u.x * b, y: f.y + r.y * a + u.y * b, z: f.z + r.z * a + u.z * b });
+  return { origin: { ...camera.pos }, dir };
 }
