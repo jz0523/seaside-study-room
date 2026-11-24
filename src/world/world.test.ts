@@ -19,30 +19,40 @@ describe("wallBoxes", () => {
     expect(wallBoxes(wall("lounge-e"))).toEqual([{ min: [22.9, 0, 0], max: [23.1, wall("lounge-e").height, 6.5] }]);
   });
 
-  test("the see-through terrace rail is a kerb plus a handrail per opening, and nothing enters an opening", () => {
-    const w = wall("rail-s");
-    const boxes = wallBoxes(w);
-    for (const o of w.openings) {
-      expect(boxes.some((b) => b.min[0] === o.from && b.max[0] === o.to && b.min[1] === 0 && b.max[1] === o.sill), "kerb").toBe(true);
-      expect(boxes.some((b) => b.min[0] === o.from && b.max[0] === o.to && b.min[1] === o.head && b.max[1] === w.height), "handrail").toBe(true);
-      for (const b of boxes) {
-        const overlapsAlong = b.min[0] < o.to - 1e-6 && b.max[0] > o.from + 1e-6;
-        const overlapsHeight = b.min[1] < o.head - 1e-6 && b.max[1] > o.sill + 1e-6;
-        expect(overlapsAlong && overlapsHeight).toBe(false);
-      }
-    }
-  });
-
-  test("windows leave a sill box and a lintel box; no box enters an opening", () => {
-    const w = wall("lib-s");
-    const boxes = wallBoxes(w);
-    expect(boxes).toHaveLength(5 + 4 + 4); // 5 段实墙 + 4 个窗台 + 4 个窗楣
+  const noBoxEntersOpening = (w: ReturnType<typeof wall>, boxes: ReturnType<typeof wallBoxes>) => {
     for (const o of w.openings)
       for (const b of boxes) {
         const overlapsAlong = b.min[0] < o.to - 1e-6 && b.max[0] > o.from + 1e-6;
         const overlapsHeight = b.min[1] < o.head - 1e-6 && b.max[1] > o.sill + 1e-6;
         expect(overlapsAlong && overlapsHeight).toBe(false);
       }
+  };
+
+  test("the see-through terrace rail is one kerb band, one handrail band and posts between sill and head", () => {
+    const w = wall("rail-s");
+    const boxes = wallBoxes(w);
+    const o0 = w.openings[0];
+    expect(boxes.filter((b) => b.min[1] === 0 && b.max[1] === o0.sill && b.min[0] === w.from && b.max[0] === w.to)).toHaveLength(1);
+    expect(boxes.filter((b) => b.min[1] === o0.head && b.max[1] === w.height && b.min[0] === w.from && b.max[0] === w.to)).toHaveLength(1);
+    const posts = boxes.filter((b) => b.min[1] === o0.sill && b.max[1] === o0.head);
+    expect(posts).toHaveLength(w.openings.length + 1);
+    expect(boxes).toHaveLength(2 + w.openings.length + 1);
+    noBoxEntersOpening(w, boxes);
+  });
+
+  test("a banded wall's top face at height belongs to exactly one box", () => {
+    for (const id of ["rail-s", "rail-e", "lib-s"]) {
+      const w = wall(id);
+      const boxes = wallBoxes(w);
+      expect(boxes.filter((b) => b.max[1] === w.height), id).toHaveLength(1);
+    }
+  });
+
+  test("uniform windows give continuous sill and lintel bands; no box enters an opening", () => {
+    const w = wall("lib-s");
+    const boxes = wallBoxes(w);
+    expect(boxes).toHaveLength(1 + 1 + 5); // 窗台带 + 窗楣带 + 5 段立柱
+    noBoxEntersOpening(w, boxes);
   });
 
   test("a door has a lintel but no sill", () => {

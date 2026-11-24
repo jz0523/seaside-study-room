@@ -6,7 +6,7 @@ import { toonMaterial } from "../env/toon";
 
 export type Box = { min: [number, number, number]; max: [number, number, number] };
 
-/** 把一面墙切成若干盒子：开口两侧是整高实墙，窗下是窗台，开口上方是楣。 */
+/** 把一面墙切成若干盒子：开口两侧是整高实墙，窗下是窗台，开口上方是楣；开口规格一致的墙改切成连续的窗台带 / 楣带加立柱。 */
 export function wallBoxes(wall: Wall): Box[] {
   const half = DIMS.wallThickness / 2;
   const out: Box[] = [];
@@ -18,6 +18,20 @@ export function wallBoxes(wall: Wall): Box[] {
         : { min: [wall.at - half, y0, a], max: [wall.at + half, y1, b] },
     );
   };
+  const first = wall.openings[0];
+  // 所有开口的窗台与楣高相同：整面墙切成连续的下带 / 上带，立柱只填 sill..head，
+  // 这样扶手顶面（y = height）只属于一个盒子，不会出现共面接缝。
+  if (first && wall.openings.every((o) => o.sill === first.sill && o.head === first.head)) {
+    add(wall.from, wall.to, 0, first.sill);
+    add(wall.from, wall.to, first.head, wall.height);
+    let c = wall.from;
+    for (const o of wall.openings) {
+      add(c, o.from, first.sill, first.head);
+      c = o.to;
+    }
+    add(c, wall.to, first.sill, first.head);
+    return out;
+  }
   let cursor = wall.from;
   for (const o of wall.openings) {
     add(cursor, o.from, 0, wall.height);
