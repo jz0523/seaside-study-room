@@ -8,8 +8,10 @@ export const PALETTE = {
   sand: 0xf1dfb8,
   wall: 0xfaf3e3,
   ceiling: 0xfffaf0,
-  floor: 0xd9a766,
-  deck: 0xcfa77a,
+  /** 浅蜂蜜色木地板。锁灯后背阴处显示约 rgb(196,169,126)、光斑里约 rgb(247,209,154)（R 不得顶到 255）。 */
+  floor: 0xe6c9a0,
+  /** 露台木板：比室内地板略灰、略淡（日晒过的木头）。 */
+  deck: 0xdcc6a4,
   outline: 0x4a3426,
   refGrey: 0x808080,
   /** 占位物专用：故意选一个不属于最终色板的淡紫色，一眼看得出是临时的。 */

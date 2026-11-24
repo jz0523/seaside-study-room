@@ -106,6 +106,31 @@ export function refPlacement(layout: Layout): RefPlacement {
   };
 }
 
+export type SceneProbes = { ceiling: V3; southPier: V3; midWall: V3 };
+
+const SCENE_PROBE_SKIN = 0.005; // 探针离表面多远（m），在表面的受光一侧
+const SCENE_WALL_Y = 1.8; // 两个墙面探针的高度（m）：高过所有占位家具（最高的吧台 0.95 m），又在窗楣以下
+
+/**
+ * library-overview 机位的场景探针，全部由布局推出：
+ *   ceiling   —— 自习室天花板底面的正中（只受半球光的地面色照亮）；
+ *   southPier —— 自习室南墙内表面、第 2 与第 3 扇窗之间那段窗间墙的正中（朝北，受补光）；
+ *   midWall   —— 中墙朝自习室的一面、门洞以北那段实墙的正中（朝西，受补光）。
+ * 三个点都不会被太阳直射，从 library-overview 机位看都在画面里、视线不被家具挡住（见测试）。
+ */
+export function sceneProbes(layout: Layout): SceneProbes {
+  const lib = layout.rooms.find((r) => r.id === "library")!;
+  const south = layout.walls.find((w) => w.id === "lib-s")!;
+  const mid = layout.walls.find((w) => w.id === "mid")!;
+  const [, w2, w3] = south.openings;
+  const half = DIMS.wallThickness / 2;
+  return {
+    ceiling: { x: (lib.rect.x0 + lib.rect.x1) / 2, y: lib.ceiling! - SCENE_PROBE_SKIN, z: (lib.rect.z0 + lib.rect.z1) / 2 },
+    southPier: { x: (w2!.to + w3!.from) / 2, y: SCENE_WALL_Y, z: south.at - half - SCENE_PROBE_SKIN },
+    midWall: { x: mid.at - half - SCENE_PROBE_SKIN, y: SCENE_WALL_Y, z: (mid.from + mid.openings[0]!.from) / 2 },
+  };
+}
+
 const norm = (v: V3): V3 => {
   const l = Math.hypot(v.x, v.y, v.z);
   return { x: v.x / l, y: v.y / l, z: v.z / l };

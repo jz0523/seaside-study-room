@@ -8,7 +8,7 @@ import { type LightName, type Lights } from "../env/lights";
 import { sunDir } from "../env/sun";
 import { type Pick } from "../world/picking";
 import { type PlaceholderAvatar } from "../avatar/placeholder";
-import { sphereProbes, type RefPlacement } from "./probes";
+import { sceneProbes, sphereProbes, type RefPlacement } from "./probes";
 import { isShotName, shotPose } from "./shots";
 
 type Sample = { r: number; g: number; b: number; luma: number; sd: number; onScreen: boolean };
@@ -30,6 +30,8 @@ declare global {
     __setLight(name: LightName, k: number): void;
     /** 仅 ?ref=1：灯光探针的世界坐标（球面探针按参考相机位置计算）。 */
     __refProbes(): Record<string, Point>;
+    /** library-overview 机位的场景探针（天花板、南墙窗间墙、中墙）的世界坐标，见 probes.ts 的 sceneProbes。 */
+    __sceneProbes(): Record<string, Point>;
     /** 座位（椅面中心）在页面上的坐标（CSS 像素），给端到端测试点击用。 */
     __seatScreen(seatId: string): { x: number; y: number };
     /** 页面坐标处会拾取到什么："seat:<id>" / "floor" / "none"。 */
@@ -42,6 +44,7 @@ export type Sim = { frozen: boolean };
 
 export type HookContext = {
   renderer: THREE.WebGLRenderer;
+  scene: THREE.Scene;
   camera: THREE.PerspectiveCamera;
   canvas: HTMLCanvasElement;
   lights: Lights;
@@ -60,7 +63,22 @@ export type HookContext = {
   pickAt(clientX: number, clientY: number): Pick;
 };
 
-const HOOK_NAMES = ["__shot", "__measure", "__background", "__frameStats", "__info", "__state", "__setLight", "__refProbes", "__seatScreen", "__pickAt"] as const;
+const HOOK_NAMES = [
+  "__shot",
+  "__measure",
+  "__background",
+  "__frameStats",
+  "__info",
+  "__state",
+  "__setLight",
+  "__refProbes",
+  "__sceneProbes",
+  "__seatScreen",
+  "__pickAt",
+] as const;
+
+const toPoints = (o: Record<string, { x: number; y: number; z: number }>): Record<string, Point> =>
+  Object.fromEntries(Object.entries(o).map(([k, v]) => [k, [v.x, v.y, v.z] as Point]));
 
 const luma = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 
@@ -125,8 +143,7 @@ export function installHooks(ctx: HookContext): () => void {
     return out;
   };
   window.__background = () => {
-    // 场景是 ring 的父节点（两种模式下 ring 都直接挂在场景上）。
-    const bg = (ctx.ring.parent as THREE.Scene | null)?.background;
+    const bg = ctx.scene.background;
     if (!(bg instanceof THREE.Color)) throw new Error("scene background is not a plain colour");
     const c = bg.getRGB(new THREE.Color(), THREE.SRGBColorSpace);
     return [Math.round(c.r * 255), Math.round(c.g * 255), Math.round(c.b * 255)];
@@ -160,9 +177,9 @@ export function installHooks(ctx: HookContext): () => void {
   window.__refProbes = () => {
     // 球面探针只对参考相机有意义：用参考相机位置，而不是当前相机。
     const sp = sphereProbes(ctx.ref.sphere.center, ctx.ref.sphere.radius, ctx.ref.camera.pos, sunDir());
-    const all = { ...ctx.ref.probes, ...sp };
-    return Object.fromEntries(Object.entries(all).map(([k, v]) => [k, [v.x, v.y, v.z] as Point]));
+    return toPoints({ ...ctx.ref.probes, ...sp });
   };
+  window.__sceneProbes = () => toPoints(sceneProbes(LAYOUT));
   window.__seatScreen = (seatId) => {
     const s = seatById(seatId);
     const v = new THREE.Vector3(s.pos.x, s.seatHeight, s.pos.z).project(camera);

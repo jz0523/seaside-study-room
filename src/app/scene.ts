@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { LAYOUT } from "../layout";
 import { createBackdrop } from "../env/backdrop";
-import { createLights, type Lights } from "../env/lights";
+import { buildingBounds, createLights, type Lights } from "../env/lights";
 import { createRenderer } from "../env/renderer";
 import { buildGraybox, createHoverRing } from "../world/graybox";
 import { buildRefScene } from "../world/refscene";
@@ -29,10 +29,7 @@ export function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boolean }
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(60, 1, 0.05, 600);
   createBackdrop(scene);
-  const xs = LAYOUT.rooms.flatMap((r) => [r.rect.x0, r.rect.x1]);
-  const zs = LAYOUT.rooms.flatMap((r) => [r.rect.z0, r.rect.z1]);
-  const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
-  const lights = createLights(scene, { cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, half: Math.max(x1 - x0, z1 - z0) / 2 + 3 });
+  const lights = createLights(scene, buildingBounds(LAYOUT));
 
   // ── 内容层 ──
   const shell = buildShell(LAYOUT);

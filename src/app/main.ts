@@ -151,6 +151,7 @@ function boot(): App {
 
   const removeHooks = installHooks({
     renderer,
+    scene,
     camera,
     canvas,
     lights,

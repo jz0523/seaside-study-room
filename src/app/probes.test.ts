@@ -1,8 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { LAYOUT } from "../layout";
-import type { V3 } from "../camera/math";
+import { DIMS, LAYOUT } from "../layout";
+import type { Pose, V3 } from "../camera/math";
 import { shellSolidAt, sunDir, sunlit } from "../env/sun";
-import { patchZRange, projectToFrame, rayThroughFrame, refPlacement, sphereProbes } from "./probes";
+import { buildNav } from "../nav/nav";
+import { patchZRange, projectToFrame, rayThroughFrame, refPlacement, sceneProbes, sphereProbes } from "./probes";
+import { shotPose } from "./shots";
 
 const ref = refPlacement(LAYOUT);
 const L = sunDir();
@@ -428,4 +430,137 @@ test("cubeShadow is clear of the cube's foot and of the patch's north edge", () 
   const p = ref.probes.cubeShadow;
   expect(cubeMin.z - p.z, "distance north of the cube's north face").toBeGreaterThanOrEqual(0.2);
   expect(p.z - northEdge, "distance south of the patch's north edge").toBeGreaterThanOrEqual(0.2);
+});
+
+// ---------------------------------------------------------------------------------------------
+// library-overview 的场景探针：天花板、南墙窗间墙、中墙
+// ---------------------------------------------------------------------------------------------
+
+describe("sceneProbes (library-overview)", () => {
+  const sp = sceneProbes(LAYOUT);
+  const cam: Pose = shotPose("library-overview", LAYOUT, buildNav(LAYOUT, { radius: 0.2, wallsOnly: true }));
+  type Box = { id: string; min: P3; max: P3 };
+
+  /** 占位家具（障碍物从地面到其高度）、每个座位的保守外框（±0.35 m，高到座面 + 0.5 m，盖住椅背和豆袋）、出生点上的小人。 */
+  const boxes: Box[] = [
+    ...LAYOUT.obstacles.map((o) => ({ id: o.id, min: { x: o.rect.x0, y: 0, z: o.rect.z0 }, max: { x: o.rect.x1, y: o.height, z: o.rect.z1 } })),
+    ...LAYOUT.seats.map((s) => ({
+      id: `seat ${s.id}`,
+      min: { x: s.pos.x - 0.35, y: 0, z: s.pos.z - 0.35 },
+      max: { x: s.pos.x + 0.35, y: s.seatHeight + 0.5, z: s.pos.z + 0.35 },
+    })),
+    {
+      id: "avatar",
+      min: { x: LAYOUT.spawn.pos.x - 0.35, y: 0, z: LAYOUT.spawn.pos.z - 0.35 },
+      max: { x: LAYOUT.spawn.pos.x + 0.35, y: DIMS.avatarHeight + 0.1, z: LAYOUT.spawn.pos.z + 0.35 },
+    },
+  ];
+
+  /** 射线进入盒子的参数 t（不相交为 Infinity）。 */
+  function boxEntry(origin: P3, dir: P3, b: Box): number {
+    let t0 = 0;
+    let t1 = Infinity;
+    for (const k of ["x", "y", "z"] as const) {
+      if (Math.abs(dir[k]) < 1e-12) {
+        if (origin[k] < b.min[k] || origin[k] > b.max[k]) return Infinity;
+      } else {
+        const ta = (b.min[k] - origin[k]) / dir[k];
+        const tb = (b.max[k] - origin[k]) / dir[k];
+        t0 = Math.max(t0, Math.min(ta, tb));
+        t1 = Math.min(t1, Math.max(ta, tb));
+      }
+    }
+    return t0 <= t1 ? t0 : Infinity;
+  }
+
+  type SceneHit = { kind: string; t: number; point: P3 };
+  /** 射线与外壳 / 地面 / 家具盒的第一个交点。 */
+  function sceneFirstHit(origin: P3, dir: P3): SceneHit {
+    const at = (t: number): P3 => ({ x: origin.x + dir.x * t, y: origin.y + dir.y * t, z: origin.z + dir.z * t });
+    let best: SceneHit = { kind: "none", t: Infinity, point: origin };
+    const consider = (kind: string, t: number) => {
+      if (t >= 0 && t < best.t) best = { kind, t, point: at(t) };
+    };
+    for (const b of boxes) consider(b.id, boxEntry(origin, dir, b));
+    if (dir.y < 0) consider("floor", -origin.y / dir.y);
+    let prev = 0;
+    for (let t = 0.02; t <= 30 && t < best.t; t += 0.02) {
+      if (shellSolidAt(LAYOUT, at(t))) {
+        let lo = prev;
+        let hi = t;
+        for (let i = 0; i < 6; i++) {
+          const mid = (lo + hi) / 2;
+          if (shellSolidAt(LAYOUT, at(mid))) hi = mid;
+          else lo = mid;
+        }
+        consider("shell", hi);
+        break;
+      }
+      prev = t;
+    }
+    return best;
+  }
+
+  /** 每个探针：它所在的表面（法线朝受光一侧，axis 是法线所在的轴，plane 是表面在该轴上的坐标）和面内的两个方向。 */
+  const half = DIMS.wallThickness / 2;
+  const lib = LAYOUT.rooms.find((r) => r.id === "library")!;
+  const cases = [
+    { name: "ceiling", p: sp.ceiling, axis: "y", sign: -1, plane: lib.ceiling!, inPlane: ["x", "z"] },
+    { name: "southPier", p: sp.southPier, axis: "z", sign: -1, plane: LAYOUT.walls.find((w) => w.id === "lib-s")!.at - half, inPlane: ["x", "y"] },
+    { name: "midWall", p: sp.midWall, axis: "x", sign: -1, plane: LAYOUT.walls.find((w) => w.id === "mid")!.at - half, inPlane: ["y", "z"] },
+  ] as const;
+  const shift = (p: P3, k: "x" | "y" | "z", d: number): P3 => ({ ...p, [k]: p[k] + d });
+
+  test.each(cases)("$name lies on its surface: solid a few mm behind it, open air in front", ({ name, p, axis, sign, plane }) => {
+    expect(Math.abs(p[axis] - plane), `${name} distance from its plane`).toBeLessThan(0.01);
+    expect(shellSolidAt(LAYOUT, p), `${name} itself`).toBe(false);
+    expect(shellSolidAt(LAYOUT, shift(p, axis, -sign * 0.01)), `${name} 1 cm behind`).toBe(true);
+    for (const d of [0.03, 0.1]) expect(shellSolidAt(LAYOUT, shift(p, axis, sign * d)), `${name} ${d} m in front`).toBe(false);
+  });
+
+  test.each(cases)("$name is never sunlit, nor 0.3 m around it in its plane", ({ name, p, inPlane }) => {
+    expect(sunlit(LAYOUT, p), name).toBe(false);
+    for (const k of inPlane)
+      for (const d of [0.3, -0.3]) {
+        const q = shift(p, k, d);
+        expect(sunlit(LAYOUT, q), `${name} moved ${d} m along ${k}`).toBe(false);
+        expect(shellSolidAt(LAYOUT, q), `${name} moved ${d} m along ${k} is still in front of solid wall`).toBe(false);
+      }
+  });
+
+  test.each(cases)("$name is on screen from library-overview with a clear sightline (shell and furniture)", ({ name, p }) => {
+    const ndc = projectToFrame(cam, p);
+    expect(Math.abs(ndc.x), `${name} ndc.x=${ndc.x.toFixed(3)}`).toBeLessThanOrEqual(0.88);
+    expect(Math.abs(ndc.y), `${name} ndc.y=${ndc.y.toFixed(3)}`).toBeLessThanOrEqual(0.88);
+    expect(ndc.depth, `${name} depth`).toBeGreaterThan(0.5);
+    const v = sub(p, cam.pos);
+    const total = len(v);
+    const dir = unit(v);
+    for (const b of boxes) expect(boxEntry(cam.pos, dir, b) > total - 0.01, `${name}: ${b.id} is in the way`).toBe(true);
+    for (let s = 0; s <= total - 0.01; s += 0.02) {
+      const q = { x: cam.pos.x + dir.x * s, y: cam.pos.y + dir.y * s, z: cam.pos.z + dir.z * s };
+      expect(shellSolidAt(LAYOUT, q), `${name}: the building is in the way at s=${s.toFixed(2)}`).toBe(false);
+    }
+  });
+
+  test.each(cases)("$name: every ray of its 5 px disc first hits the intended surface, which is in shade", ({ name, p, axis, sign, plane }) => {
+    const n = projectToFrame(cam, p);
+    const px = ((n.x + 1) / 2) * W;
+    const py = ((1 - n.y) / 2) * H;
+    let count = 0;
+    for (let j = Math.floor(py - DISC_RADIUS_PX - 1); j <= Math.ceil(py + DISC_RADIUS_PX + 1); j++)
+      for (let i = Math.floor(px - DISC_RADIUS_PX - 1); i <= Math.ceil(px + DISC_RADIUS_PX + 1); i++) {
+        const dx = i + 0.5 - px;
+        const dy = j + 0.5 - py;
+        if (Math.hypot(dx, dy) > DISC_RADIUS_PX) continue;
+        count++;
+        const ray = rayThroughFrame(cam, ((i + 0.5) / W) * 2 - 1, 1 - ((j + 0.5) / H) * 2);
+        const h = sceneFirstHit(ray.origin, ray.dir);
+        const where = `${name} pixel offset (${dx.toFixed(2)}, ${dy.toFixed(2)}): first hit ${h.kind} at ${h.point.x.toFixed(3)},${h.point.y.toFixed(3)},${h.point.z.toFixed(3)}`;
+        expect(h.kind, where).toBe("shell");
+        expect(Math.abs(h.point[axis] - plane), where).toBeLessThanOrEqual(0.03);
+        expect(sunlit(LAYOUT, { ...h.point, [axis]: plane + sign * 0.005 }), `${where}: should be in shade`).toBe(false);
+      }
+    expect(count, `${name} ray count`).toBeGreaterThan(60);
+  });
 });
