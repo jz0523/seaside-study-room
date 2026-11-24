@@ -30,10 +30,12 @@ class Abort extends Error {}
 
 let code = 0;
 let server;
+let pageErrors = null; // withPage 回调里拿到的 errors 数组：脚本自己抛错时也要把页面的报错打出来
 try {
   server = await serveDist();
   try {
-    await withPage(server.url + "/", async ({ page }) => {
+    await withPage(server.url + "/", async ({ page, errors }) => {
+      pageErrors = errors;
       const state = () => page.evaluate(() => window.__state());
       const pickAt = (x, y) => page.evaluate(([a, b]) => window.__pickAt(a, b), [x, y]);
       const seatScreen = (id) => page.evaluate((i) => window.__seatScreen(i), id);
@@ -136,6 +138,7 @@ try {
       const samples = await sampleUntil((x) => x.phase === "seated", { t0 });
       const phases = dedupe(samples.map((x) => x.phase));
       check(phases.join(">") === "path>sitting>seated", `phase sequence is path > sitting > seated (saw ${phases.join(" > ")}, ${samples.length} samples)`);
+      // 严格比较是安全的：main.ts 的同一个 step 里先改阶段再 rig.enterSeat，页面不可能观察到“sitting + 旧模式”。
       const firstSitting = samples.find((x) => x.phase === "sitting");
       check(firstSitting?.mode === "first", `mode is first in the first "sitting" sample (${firstSitting ? `at ${firstSitting.t} ms, mode ${firstSitting.mode}` : "no sitting sample"})`);
       const leaked = samples.filter((x) => x.t > 200 && (x.phase === "path" || x.phase === "sitting") && x.hint);
@@ -145,9 +148,13 @@ try {
       check(await standBtn.isVisible(), "the stand button is visible");
 
       // 6. 入座后
+      a = await state();
       await hold("KeyW", 400);
       s = await state();
-      check(s.phase === "seated" && s.seatId === SEAT, `movement keys do nothing while seated (phase ${s.phase}, seat ${s.seatId})`);
+      check(
+        s.phase === "seated" && s.seatId === SEAT && dist(a, s) < 0.01,
+        `movement keys do nothing while seated (phase ${s.phase}, seat ${s.seatId}, moved ${f2(dist(a, s))} m)`,
+      );
       await page.keyboard.press("KeyV");
       check((await state()).mode === "third", "V switches to third person while seated");
       await page.keyboard.press("KeyV");
@@ -167,7 +174,15 @@ try {
       await standBtn.click();
       const stand = await sampleUntil((x) => x.phase === "free", { stepMs: 50, limitMs: 15000, t0: t1 });
       const firstStanding = stand.find((x) => x.phase === "standing");
-      check(!!firstStanding && firstStanding.mode === "third", `mode is third in the first "standing" sample (${firstStanding ? `at ${firstStanding.t} ms, mode ${firstStanding.mode}` : "no standing sample"})`);
+      // leaveSeat 在点击后的下一帧才执行，所以第一个 standing 样本可能还是旧模式：
+      // 断言意图 —— 模式在第一个 standing 样本之后 150 ms 内、且仍在 standing 阶段时变成 third。
+      const toThird = firstStanding && stand.find((x) => x.phase === "standing" && x.mode === "third");
+      check(
+        !!toThird && toThird.t - firstStanding.t <= 150,
+        firstStanding
+          ? `mode becomes third within 150 ms of "standing" and before "free" (${toThird ? `${toThird.t - firstStanding.t} ms after the first standing sample` : "never, while standing"})`
+          : "no standing sample observed",
+      );
       const free = stand.at(-1);
       check(free.seatId === null, `standing up frees the seat (seat ${free.seatId})`);
       check(!(await standBtn.isVisible()), "the stand button is hidden again");
@@ -187,7 +202,7 @@ try {
       a = await state();
       await hold("KeyW", 250);
       b = await state();
-      check(dist(a, b) > 0.15, `W still walks after clicking a button (moved ${f2(dist(a, b))} m)`);
+      check(dist(a, b) > 0.35, `W still walks after clicking a button (moved ${f2(dist(a, b))} m)`);
 
       // 9. 点地面走路
       await page.waitForTimeout(900);
@@ -203,8 +218,21 @@ try {
           moved = dist(a, await state());
         }
         check(moved > 0.3, `clicking the floor walks there: moved ${f2(moved)} m within 3 s`);
-        const back = await sampleUntil((x) => x.phase === "free", { limitMs: 15000 });
-        check(back.at(-1).phase === "free", `phase returns to free after the walk (${back.at(-1).t} ms)`);
+        // 点击后必须先进入 path，再在 3 s 内回到 free。
+        const walk = [];
+        const tp = Date.now();
+        for (;;) {
+          const x = await state();
+          walk.push(x.phase);
+          if (walk.includes("path") && x.phase === "free") break;
+          if (Date.now() - tp > 3000) break;
+          await page.waitForTimeout(50);
+        }
+        const sawPath = walk.includes("path");
+        check(
+          sawPath && walk.at(-1) === "free",
+          `the click starts a walk (phase path) and it ends in free within 3 s (${sawPath ? `${Date.now() - tp} ms` : "never left free"}; last phase ${walk.at(-1)})`,
+        );
       }
 
       // 10. 点非可走物体无反应
@@ -227,11 +255,15 @@ try {
     else {
       console.error(e instanceof Abort ? msg : e);
       check(false, `script aborted: ${msg.split("\n")[0]}`);
+      if (pageErrors?.length) {
+        console.error("page errors / console messages:\n" + pageErrors.join("\n"));
+        check(false, `page reported ${pageErrors.length} error(s)/warning(s) before the abort`);
+      }
     }
   }
 } catch (e) {
   console.error(e);
-  code = 1;
+  check(false, `script aborted: ${String(e?.message ?? e).split("\n")[0]}`);
 } finally {
   await server?.close();
 }
