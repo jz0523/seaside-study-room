@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
-import { LAYOUT } from "../layout";
-import { sunDir, sunlit } from "./sun";
+import { DIMS, LAYOUT } from "../layout";
+import { SUN, sunDir, sunlit } from "./sun";
 
 test("sunDir is a unit vector pointing up, towards the sea and a little east", () => {
   const d = sunDir();
@@ -21,4 +21,41 @@ test("deep in the room, and behind a pier between windows, is in shade", () => {
 
 test("the open terrace is sunlit; the low rail does not shade it", () => {
   expect(sunlit(LAYOUT, { x: 18, y: 0, z: 8.5 })).toBe(true);
+});
+
+test("sunlit agrees with the exact two-face formula for the 3rd south window (3 cm inside / outside)", () => {
+  const wall = LAYOUT.walls.find((w) => w.id === "lib-s")!;
+  const o = wall.openings[2]!;
+  const az = (SUN.azimuthDeg * Math.PI) / 180;
+  const el = (SUN.elevationDeg * Math.PI) / 180;
+  const T = Math.tan(az); // x drift per metre of z travelled
+  const K = Math.tan(el) / Math.cos(az); // height gained per metre of z travelled
+  const faces = [wall.at - DIMS.wallThickness / 2, wall.at + DIMS.wallThickness / 2];
+  const xLimits = (z: number) => ({
+    lo: Math.max(...faces.map((f) => o.from - (f - z) * T)),
+    hi: Math.min(...faces.map((f) => o.to - (f - z) * T)),
+  });
+  const zLo = Math.max(...faces.map((f) => f - o.head / K)); // north edge of the patch (lintel)
+  const zHi = Math.min(...faces.map((f) => f - o.sill / K)); // south edge of the patch (sill)
+
+  // 沿窗洞边缘扫描多个位置（3 cm 和 1 cm），避免恰好落在采样步长的"好相位"上。
+  for (const d of [0.03, 0.01]) {
+  for (let z = 7.6; z <= 8.61; z += 0.1) {
+    const { lo, hi } = xLimits(z);
+    expect(sunlit(LAYOUT, { x: lo + d, y: 0, z }), `west inside d=${d} z=${z.toFixed(2)}`).toBe(true);
+    expect(sunlit(LAYOUT, { x: lo - d, y: 0, z }), `west outside d=${d} z=${z.toFixed(2)}`).toBe(false);
+    expect(sunlit(LAYOUT, { x: hi - d, y: 0, z }), `east inside d=${d} z=${z.toFixed(2)}`).toBe(true);
+    expect(sunlit(LAYOUT, { x: hi + d, y: 0, z }), `east outside d=${d} z=${z.toFixed(2)}`).toBe(false);
+  }
+
+  const mid = xLimits(8.3);
+  const xc = (mid.lo + mid.hi) / 2;
+  for (let x = xc - 0.5; x <= xc + 0.51; x += 0.1) {
+    const at = `x=${x.toFixed(2)}`;
+    expect(sunlit(LAYOUT, { x, y: 0, z: zHi - d }), `sill inside d=${d} ${at}`).toBe(true);
+    expect(sunlit(LAYOUT, { x, y: 0, z: zHi + d }), `sill outside d=${d} ${at}`).toBe(false);
+    expect(sunlit(LAYOUT, { x, y: 0, z: zLo + d }), `lintel inside d=${d} ${at}`).toBe(true);
+    expect(sunlit(LAYOUT, { x, y: 0, z: zLo - d }), `lintel outside d=${d} ${at}`).toBe(false);
+  }
+  }
 });

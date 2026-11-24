@@ -1,5 +1,6 @@
-import { DIMS, type Layout } from "../layout";
-import { type V3 } from "../camera/math";
+import { DIMS } from "../layout";
+import type { Layout } from "../layout";
+import type { V3 } from "../camera/math";
 
 /** 方位角从 +z（南，朝海）向 +x（东）量；晴朗上午，太阳在东南偏南。 */
 export const SUN = { azimuthDeg: 25, elevationDeg: 42 } as const;
@@ -11,7 +12,8 @@ export function sunDir(): V3 {
   return { x: Math.sin(az) * Math.cos(el), y: Math.sin(el), z: Math.cos(az) * Math.cos(el) };
 }
 
-function solidAt(layout: Layout, p: V3): boolean {
+/** 建筑外壳（墙体含门窗洞、天花板板）在 p 点是否为实体。 */
+export function shellSolidAt(layout: Layout, p: V3): boolean {
   const half = DIMS.wallThickness / 2;
   for (const w of layout.walls) {
     const along = w.axis === "x" ? p.x : p.z;
@@ -27,12 +29,12 @@ function solidAt(layout: Layout, p: V3): boolean {
   return false;
 }
 
-/** 只考虑建筑外壳（墙、门窗、天花板）时，p 点是否被阳光直射。用于摆探针和测试，不用于渲染。 */
+/** 只考虑建筑外壳（墙、门窗、天花板）时，p 点是否被阳光直射。沿射线每 1 cm 采样一次，阴影边缘处精确到约 1 cm。用于摆探针和测试，不用于渲染。 */
 export function sunlit(layout: Layout, p: V3): boolean {
   const d = sunDir();
-  for (let s = 0.08; ; s += 0.04) {
+  for (let s = 0.08; ; s += 0.01) {
     const q = { x: p.x + d.x * s, y: p.y + d.y * s, z: p.z + d.z * s };
     if (q.y > 4.2) return true;
-    if (solidAt(layout, q)) return false;
+    if (shellSolidAt(layout, q)) return false;
   }
 }
