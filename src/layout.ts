@@ -103,7 +103,7 @@ const restSeats = [
   seat("stool-3", "rest", "stool", 22.1, 5.55, SEA, 0.6, 0.62),
   seat("lounger-1", "rest", "lounger", 15.2, 8.3, SEA, { x: 15.95, z: 8.3 }, 0.3),
   seat("lounger-2", "rest", "lounger", 16.9, 8.3, SEA, { x: 17.65, z: 8.3 }, 0.3),
-  seat("lounger-3", "rest", "lounger", 21.4, 8.3, SEA, { x: 22.15, z: 8.3 }, 0.3),
+  seat("lounger-3", "rest", "lounger", 21.4, 8.3, SEA, { x: 20.65, z: 8.3 }, 0.3),
 ];
 
 const lounger = (id: string, x: number): Obstacle => ({ id, kind: "lounger", rect: rect(x - 0.35, 7.5, x + 0.35, 9.4), height: 0.35 });
