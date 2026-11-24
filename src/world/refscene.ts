@@ -1,0 +1,39 @@
+import * as THREE from "three";
+import { type RefPlacement } from "../app/probes";
+import { PALETTE } from "../env/palette";
+import { toonMaterial, twoStepRamp } from "../env/toon";
+
+function checker(): THREE.CanvasTexture {
+  const size = 256;
+  const cells = 4;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext("2d")!;
+  for (let j = 0; j < cells; j++)
+    for (let i = 0; i < cells; i++) {
+      ctx.fillStyle = (i + j) % 2 ? "#5a5a5a" : "#f2f2f2";
+      ctx.fillRect((i * size) / cells, (j * size) / cells, size / cells, size / cells);
+    }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** 灯光参考物：0.5 m 中灰球（读形体和明暗）+ 1 m 棋盘格方块（读尺度和投影）。只在 ?ref=1 下出现。 */
+export function buildRefScene(ref: RefPlacement): THREE.Group {
+  const group = new THREE.Group();
+  group.name = "refscene";
+  const sphere = new THREE.Mesh(new THREE.SphereGeometry(ref.sphere.radius, 48, 32), toonMaterial(PALETTE.refGrey));
+  sphere.name = "ref-sphere";
+  sphere.position.set(ref.sphere.center.x, ref.sphere.center.y, ref.sphere.center.z);
+  const s = ref.cube.size;
+  const cube = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), new THREE.MeshToonMaterial({ map: checker(), gradientMap: twoStepRamp() }));
+  cube.name = "ref-cube";
+  cube.position.set(ref.cube.center.x, ref.cube.center.y, ref.cube.center.z);
+  for (const m of [sphere, cube]) {
+    m.castShadow = true;
+    m.receiveShadow = true;
+  }
+  group.add(sphere, cube);
+  return group;
+}
