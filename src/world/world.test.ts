@@ -5,7 +5,7 @@ import { SHORELINE_Z } from "../env/backdrop";
 import { shellSolidAt } from "../env/sun";
 import { buildGraybox, chairGeometries, hoverRingAnchor } from "./graybox";
 import { Picker, seatPickRadius } from "./picking";
-import { buildShell, wallBoxes } from "./shell";
+import { buildShell, wallBoxes, wallSurface } from "./shell";
 
 const wall = (id: string) => LAYOUT.walls.find((w) => w.id === id)!;
 
@@ -203,6 +203,96 @@ describe("shell vs analytic model", () => {
       expect(shellSolidAt(LAYOUT, { x: p[0]!, y: p[1]!, z: p[2]! }), `point ${p.join(", ")}`).toBe(shrunk);
     }
     expect(checked).toBeGreaterThan(3500);
+  });
+});
+
+describe("wallSurface (exterior faces only)", () => {
+  type B = { min: number[]; max: number[] };
+  const inBox = (b: B, p: number[]) => p.every((v, i) => v > b.min[i]! && v < b.max[i]!);
+  const mulberry = (seed: number) => () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const tris = (g: THREE.BufferGeometry) => {
+    const p = g.getAttribute("position");
+    const n = g.getAttribute("normal");
+    const out: Array<{ a: THREE.Vector3; b: THREE.Vector3; c: THREE.Vector3; stored: THREE.Vector3 }> = [];
+    for (let i = 0; i < p.count; i += 3)
+      out.push({
+        a: new THREE.Vector3().fromBufferAttribute(p, i),
+        b: new THREE.Vector3().fromBufferAttribute(p, i + 1),
+        c: new THREE.Vector3().fromBufferAttribute(p, i + 2),
+        stored: new THREE.Vector3().fromBufferAttribute(n, i),
+      });
+    return out;
+  };
+
+  test("every triangle separates solid from air, with the normal pointing into the air", () => {
+    for (const w of LAYOUT.walls) {
+      const boxes = wallBoxes(w);
+      for (const t of tris(wallSurface(w))) {
+        const n = new THREE.Vector3().subVectors(t.b, t.a).cross(new THREE.Vector3().subVectors(t.c, t.a)).normalize();
+        expect(n.dot(t.stored), `${w.id} winding vs stored normal`).toBeGreaterThan(0.999);
+        const c = new THREE.Vector3().add(t.a).add(t.b).add(t.c).divideScalar(3);
+        const out = c.clone().addScaledVector(n, 0.002).toArray();
+        const inn = c.clone().addScaledVector(n, -0.002).toArray();
+        expect(boxes.some((b) => inBox(b, out)), `${w.id} air side at ${c.toArray()}`).toBe(false);
+        expect(boxes.some((b) => inBox(b, inn)), `${w.id} solid side at ${c.toArray()}`).toBe(true);
+      }
+    }
+  });
+
+  test("ray parity equals the box model (the surface is closed and encloses the same solid)", () => {
+    const dir = new THREE.Vector3(0.5377, 0.6113, 0.5806).normalize();
+    const crossings = (o: THREE.Vector3, ts: ReturnType<typeof tris>) => {
+      let n = 0;
+      const e1 = new THREE.Vector3();
+      const e2 = new THREE.Vector3();
+      const pv = new THREE.Vector3();
+      const tv = new THREE.Vector3();
+      const qv = new THREE.Vector3();
+      for (const t of ts) {
+        e1.subVectors(t.b, t.a);
+        e2.subVectors(t.c, t.a);
+        pv.crossVectors(dir, e2);
+        const det = e1.dot(pv);
+        if (Math.abs(det) < 1e-12) continue;
+        tv.subVectors(o, t.a);
+        const u = tv.dot(pv) / det;
+        if (u < 0 || u > 1) continue;
+        qv.crossVectors(tv, e1);
+        const v = dir.dot(qv) / det;
+        if (v < 0 || u + v > 1) continue;
+        if (e2.dot(qv) / det > 0) n++;
+      }
+      return n;
+    };
+    const rnd = mulberry(777);
+    let checked = 0;
+    for (const w of LAYOUT.walls) {
+      const boxes = wallBoxes(w);
+      const ts = tris(wallSurface(w));
+      const lo = [Math.min(...boxes.map((b) => b.min[0]!)) - 0.3, -0.3, Math.min(...boxes.map((b) => b.min[2]!)) - 0.3];
+      const hi = [Math.max(...boxes.map((b) => b.max[0]!)) + 0.3, w.height + 0.3, Math.max(...boxes.map((b) => b.max[2]!)) + 0.3];
+      for (let i = 0; i < 3000; i++) {
+        const p = lo.map((l, k) => l + rnd() * (hi[k]! - l));
+        const nearFace = boxes.some((b) => p.every((v, k) => v > b.min[k]! - 0.001 && v < b.max[k]! + 0.001) && !p.every((v, k) => v > b.min[k]! + 0.001 && v < b.max[k]! - 0.001));
+        if (nearFace) continue;
+        const odd = crossings(new THREE.Vector3(...(p as [number, number, number])), ts) % 2 === 1;
+        expect(odd, `${w.id} point ${p.join(", ")}`).toBe(boxes.some((b) => inBox(b, p)));
+        checked++;
+      }
+    }
+    expect(checked).toBeGreaterThan(LAYOUT.walls.length * 2000);
+  });
+
+  test("the wall mesh has fewer triangles than the old merged boxes (468)", () => {
+    const geo = buildShell(LAYOUT).walls.geometry;
+    const count = (geo.index ? geo.index.count : geo.getAttribute("position").count) / 3;
+    console.log("wall mesh triangles:", count);
+    expect(count).toBeLessThan(468);
   });
 });
 

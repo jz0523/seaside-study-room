@@ -6,7 +6,7 @@ import { toonMaterial } from "../env/toon";
 
 export type Box = { min: [number, number, number]; max: [number, number, number] };
 
-/** 把一面墙切成若干盒子：开口两侧是整高实墙，窗下是窗台，开口上方是楣；开口规格一致的墙改切成连续的窗台带 / 楣带加立柱。 */
+/** 墙的解析模型（测试和 shellSolidAt 用；渲染的墙网格是 wallSurface，只含外表面）。把一面墙切成若干盒子：开口两侧是整高实墙，窗下是窗台，开口上方是楣；开口规格一致的墙改切成连续的窗台带 / 楣带加立柱。 */
 export function wallBoxes(wall: Wall): Box[] {
   const half = DIMS.wallThickness / 2;
   const out: Box[] = [];
@@ -43,6 +43,92 @@ export function wallBoxes(wall: Wall): Box[] {
   return out;
 }
 
+/**
+ * 一面墙单独看时，只输出"实体与空气之间"的面：两侧长面（开口处挖空）、顶面、两端面、
+ * 开口的两个侧壁 / 窗台顶面 / 楣底面，以及只在实心段下方的底面（门槛下不放底面）。
+ * 墙内部没有任何重合面或内部面：阴影通道渲染背面且带正偏移，阳光面下方若有内部面，
+ * 会在 4–10 mm 的条带里给自己投影，出现虚线接缝（见 env/lights.ts 的美术规则）。
+ * 所有面的法线都从实体指向空气（拾取只射前向面）。包围的实体与 wallBoxes 的并集完全相同（测试逐点核对）。
+ * 只有 position 与 normal 两个属性（toonMaterial 不用 uv）。
+ */
+export function wallSurface(wall: Wall): THREE.BufferGeometry {
+  const half = DIMS.wallThickness / 2;
+  const pos: number[] = [];
+  const nor: number[] = [];
+  type V = [number, number, number];
+  // 局部坐标 (u 沿墙, y 向上, n 垂直墙面) → 世界坐标 / 世界方向
+  const w = (u: number, y: number, n: number): V => (wall.axis === "x" ? [u, y, wall.at + n] : [wall.at + n, y, u]);
+  const dir = (u: number, y: number, n: number): V => (wall.axis === "x" ? [u, y, n] : [n, y, u]);
+  const quad = (a: V, b: V, c: V, d: V, want: V) => {
+    const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]] as V;
+    const e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]] as V;
+    const g = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+    const flip = g[0]! * want[0] + g[1]! * want[1] + g[2]! * want[2] < 0; // 按期望法线决定绕向
+    const tris = flip ? [a, c, b, a, d, c] : [a, b, c, a, c, d];
+    for (const v of tris) {
+      pos.push(...v);
+      nor.push(...want);
+    }
+  };
+  // 两个长侧面上的 u×y 矩形
+  const side = (u0: number, u1: number, y0: number, y1: number) => {
+    if (u1 - u0 < 1e-6 || y1 - y0 < 1e-6) return;
+    quad(w(u0, y0, half), w(u1, y0, half), w(u1, y1, half), w(u0, y1, half), dir(0, 0, 1));
+    quad(w(u0, y0, -half), w(u1, y0, -half), w(u1, y1, -half), w(u0, y1, -half), dir(0, 0, -1));
+  };
+  // 水平面（顶 / 底 / 窗台 / 楣底）
+  const flat = (u0: number, u1: number, y: number, up: boolean) => {
+    if (u1 - u0 < 1e-6) return;
+    quad(w(u0, y, -half), w(u1, y, -half), w(u1, y, half), w(u0, y, half), dir(0, up ? 1 : -1, 0));
+  };
+  // 垂直于墙长的面（端面 / 侧壁）
+  const cap = (u: number, y0: number, y1: number, sign: 1 | -1) => {
+    if (y1 - y0 < 1e-6) return;
+    quad(w(u, y0, -half), w(u, y0, half), w(u, y1, half), w(u, y1, -half), dir(sign, 0, 0));
+  };
+
+  const ops = [...wall.openings].sort((a, b) => a.from - b.from);
+  // 按高度分层：每层里被开口占据的区间挖掉，剩下的是实心区间；
+  // 相邻层区间相同的矩形再竖向合并（均匀窗洞的墙因此是连续的窗台带 / 楣带加立柱）。
+  const ys = [...new Set([0, wall.height, ...ops.flatMap((o) => [o.sill, o.head])])].sort((x, y) => x - y);
+  const rects: Array<{ u0: number; u1: number; y0: number; y1: number }> = [];
+  let ground: Array<[number, number]> = []; // 贴地（y = 0）为实心的区间
+  for (let i = 0; i + 1 < ys.length; i++) {
+    const ya = ys[i]!;
+    const yb = ys[i + 1]!;
+    let cursor = wall.from;
+    const solid: Array<[number, number]> = [];
+    for (const o of ops) {
+      if (o.sill > ya + 1e-6 || o.head < yb - 1e-6) continue; // 这个开口没有贯穿本层
+      if (o.from - cursor > 1e-6) solid.push([cursor, o.from]);
+      cursor = Math.max(cursor, o.to);
+    }
+    if (wall.to - cursor > 1e-6) solid.push([cursor, wall.to]);
+    if (i === 0) ground = solid;
+    for (const [u0, u1] of solid) {
+      const prev = rects.find((r) => r.u0 === u0 && r.u1 === u1 && Math.abs(r.y1 - ya) < 1e-6);
+      if (prev) prev.y1 = yb;
+      else rects.push({ u0, u1, y0: ya, y1: yb });
+    }
+  }
+  for (const r of rects) side(r.u0, r.u1, r.y0, r.y1);
+  for (const o of ops) {
+    if (o.sill > 1e-6) flat(o.from, o.to, o.sill, true); // 窗台顶面
+    if (o.head < wall.height - 1e-6) flat(o.from, o.to, o.head, false); // 楣底面
+    cap(o.from, o.sill, o.head, 1); // 侧壁，法线朝开口内
+    cap(o.to, o.sill, o.head, -1);
+  }
+  for (const [u0, u1] of ground) flat(u0, u1, 0, false);
+  flat(wall.from, wall.to, wall.height, true);
+  cap(wall.from, 0, wall.height, -1);
+  cap(wall.to, 0, wall.height, 1);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
+  return geo;
+}
+
 export function boxGeometry(b: Box): THREE.BufferGeometry {
   const [x0, y0, z0] = b.min;
   const [x1, y1, z1] = b.max;
@@ -54,7 +140,7 @@ export type Shell = { group: THREE.Group; floors: THREE.Mesh[]; walls: THREE.Mes
 export function buildShell(layout: Layout): Shell {
   const group = new THREE.Group();
   group.name = "shell";
-  const wallGeo = mergeGeometries(layout.walls.flatMap(wallBoxes).map(boxGeometry));
+  const wallGeo = mergeGeometries(layout.walls.map(wallSurface));
   if (!wallGeo) throw new Error("shell: mergeGeometries failed for walls (incompatible attributes)");
   const walls = new THREE.Mesh(wallGeo, toonMaterial(PALETTE.wall));
   walls.name = "walls";
