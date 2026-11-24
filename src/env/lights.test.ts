@@ -101,6 +101,18 @@ describe("fitSunShadow", () => {
     expect(fit.texel).toBeLessThan(0.0075); // 约 6 mm；改之前是 ±14.5 m 的正方形配 2048，约 14 mm
   });
 
+  test("a smaller GPU limit (maxMapSize 2048) gives a 2048-long map, square texels, and texels twice as large", () => {
+    const big = fitSunShadow(bounds, sunDir());
+    const fit = fitSunShadow(bounds, sunDir(), { maxMapSize: 2048 });
+    const { width, height } = fit.mapSize;
+    expect(Math.max(width, height)).toBe(2048);
+    expect(Math.min(width, height) % 16).toBe(0);
+    expect((fit.right - fit.left) / width).toBeCloseTo(fit.texel, 9);
+    expect((fit.top - fit.bottom) / height).toBeCloseTo(fit.texel, 9);
+    expect(fit.texel / big.texel).toBeCloseTo(2, 9);
+    expect(() => fitSunShadow(bounds, sunDir(), { maxMapSize: 0 })).toThrow("maxMapSize");
+  });
+
   test("edges along world x (sills, lintels, the window counter) run along the shadow map's texel rows", () => {
     const fit = fitSunShadow(bounds, sunDir());
     const [a, b] = viewCoords(fit, [
@@ -128,6 +140,30 @@ describe("createLights", () => {
     const fit = fitSunShadow(bounds, sunDir());
     expect(lights.sun.shadow.mapSize.x).toBe(fit.mapSize.width);
     expect(lights.sun.shadow.mapSize.y).toBe(fit.mapSize.height);
+  });
+
+  /** 太阳阴影偏移换算回米（沿光线）。 */
+  const biasMetres = (l: ReturnType<typeof createLights>) => l.sun.shadow.bias * (l.sun.shadow.camera.far - l.sun.shadow.camera.near);
+
+  test("shadow bias leans to shadow and covers the PCF footprint: at least 2 texels x depth slope 1.1; normalBias 0, radius 1", () => {
+    // 墙与天花板交线的漏光要靠它压住：取样圈约 2 个像素，天花板底面沿光线的深度坡度约 1.1（见 lights.ts）。
+    const lights = createLights(new THREE.Scene(), bounds);
+    const fit = fitSunShadow(bounds, sunDir());
+    expect(lights.sun.shadow.camera.far - lights.sun.shadow.camera.near).toBeCloseTo(fit.far - fit.near, 9);
+    const b = biasMetres(lights);
+    expect(b).toBeGreaterThan(0);
+    expect(b).toBeGreaterThanOrEqual(2 * 1.1 * fit.texel);
+    expect(b).toBeLessThan(0.02); // 再大，阳光下的薄物体和凸棱暗边就明显了（见 lights.ts 的规则）
+    expect(lights.sun.shadow.normalBias).toBe(0);
+    expect(lights.sun.shadow.radius).toBe(1);
+  });
+
+  test("with a 2048 map the bias in metres doubles with the texel, and the map follows maxMapSize", () => {
+    const big = createLights(new THREE.Scene(), bounds);
+    const small = createLights(new THREE.Scene(), bounds, { maxMapSize: 2048 });
+    expect(Math.max(small.sun.shadow.mapSize.x, small.sun.shadow.mapSize.y)).toBe(2048);
+    expect(biasMetres(small) / biasMetres(big)).toBeCloseTo(2, 9);
+    expect(biasMetres(small)).toBeGreaterThanOrEqual(2 * 1.1 * fitSunShadow(bounds, sunDir(), { maxMapSize: 2048 }).texel);
   });
 
   test("exactly three lights, named sun / hemi / fill; only the sun casts shadows; scale(k) is relative to the base value", () => {

@@ -55,7 +55,7 @@ export function buildShell(layout: Layout): Shell {
       : [
           boxGeometry({
             min: [r.rect.x0, r.ceiling, r.rect.z0],
-            max: [r.rect.x1, r.ceiling + 0.2, r.rect.z1],
+            max: [r.rect.x1, r.ceiling + DIMS.ceilingSlab, r.rect.z1],
           }),
         ],
   );

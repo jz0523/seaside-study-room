@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { DIMS, LAYOUT } from "../layout";
+import { DIMS, LAYOUT, type Layout, type Opening } from "../layout";
 import type { Pose, V3 } from "../camera/math";
 import { shellSolidAt, sunDir, sunlit } from "../env/sun";
 import { buildNav } from "../nav/nav";
@@ -562,5 +562,62 @@ describe("sceneProbes (library-overview)", () => {
         expect(sunlit(LAYOUT, { ...h.point, [axis]: plane + sign * 0.005 }), `${where}: should be in shade`).toBe(false);
       }
     expect(count, `${name} ray count`).toBeGreaterThan(60);
+  });
+});
+
+describe("sceneProbes on other layouts", () => {
+  /** LAYOUT 的深拷贝，把某面墙的开口换掉。 */
+  const withOpenings = (wallId: string, f: (os: Opening[]) => Opening[]): Layout => {
+    const copy: Layout = structuredClone(LAYOUT);
+    const w = copy.walls.find((x) => x.id === wallId)!;
+    w.openings = f(w.openings);
+    return copy;
+  };
+
+  test("does not depend on the order the openings are written in", () => {
+    const shuffled = withOpenings("lib-s", (os) => [...os].reverse());
+    const shuffled2: Layout = structuredClone(shuffled);
+    const mid = shuffled2.walls.find((x) => x.id === "mid")!;
+    mid.openings = [...mid.openings].reverse();
+    expect(sceneProbes(shuffled2)).toEqual(sceneProbes(LAYOUT));
+  });
+
+  test("a south wall with fewer than three windows: a clear error naming southPier", () => {
+    const two = withOpenings("lib-s", (os) => os.slice(0, 2));
+    expect(() => sceneProbes(two)).toThrow(/cannot place southPier: wall "lib-s" has 2 window/);
+  });
+
+  test("a mid wall without a door: a clear error naming midWall", () => {
+    const noDoor = withOpenings("mid", (os) => os.filter((o) => o.kind !== "door"));
+    expect(() => sceneProbes(noDoor)).toThrow(/cannot place midWall: wall "mid" has no door/);
+  });
+});
+
+describe("sun on the reference objects above the floor", () => {
+  test("the sphere is sunlit over its whole height: top and the sun-facing half, also moved 0.12 m in +-x and +-z", () => {
+    const c = ref.sphere.center;
+    const r = ref.sphere.radius;
+    const pts: [string, P3][] = [["sphere top", { x: c.x, y: c.y + r, z: c.z }]];
+    // 朝太阳那半球上的一圈点（N·L > 0.1），阴影只会从这一侧落上来
+    for (let i = 0; i < 24; i++)
+      for (const ny of [-0.6, 0, 0.6]) {
+        const a = (i / 24) * 2 * Math.PI;
+        const h = Math.sqrt(1 - ny * ny);
+        const n = { x: h * Math.cos(a), y: ny, z: h * Math.sin(a) };
+        if (dot(n, L) > 0.1) pts.push([`sphere n=(${n.x.toFixed(2)},${n.y},${n.z.toFixed(2)})`, { x: c.x + n.x * r, y: c.y + n.y * r, z: c.z + n.z * r }]);
+      }
+    for (const [name, p] of pts) {
+      expect(sunlit(LAYOUT, p), name).toBe(true);
+      for (const q of around(p, 0.12)) expect(sunlit(LAYOUT, q), `${name} moved to ${q.x.toFixed(2)},${q.z.toFixed(2)}`).toBe(true);
+    }
+  });
+
+  test("the cube's top is crossed by the lintel's shadow (real, not a shadow-map artefact): its north part is shaded, its south part lit", () => {
+    // 见 refPlacement 的说明：1 m 方块放不进让顶面整个受光、同时四个落地角也受光的位置。
+    const k = ref.cube.center;
+    const h = ref.cube.size / 2;
+    const top = ref.cube.size + 0.001;
+    expect(sunlit(LAYOUT, { x: k.x, y: top, z: k.z - h + 0.05 }), "north edge of the top").toBe(false);
+    expect(sunlit(LAYOUT, { x: k.x, y: top, z: k.z + h - 0.05 }), "south edge of the top").toBe(true);
   });
 });

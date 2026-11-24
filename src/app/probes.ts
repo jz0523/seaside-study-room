@@ -65,6 +65,11 @@ export function patchZRange(wall: Wall, o: Opening): { lo: number; hi: number } 
  * floorSun 在第 2 扇窗光斑的中心；floorShade 在光斑北边的阴影地面；
  * cubeShadow 在方块北面与光斑北缘之间那条地面带的正中，太阳射线从那里穿过方块北面的中点；wallShade 在西墙内侧。
  * 相机在参考物的东北上方朝西南看；光斑的精确边界由 patchXAt / patchZRange 给出。
+ *
+ * 方块顶面北半和东面左上的斜三角是真实的窗楣阴影，不是阴影贴图的瑕疵：离地 y 处的光斑北缘
+ * 比地面光斑北缘往南移 y / K（K = tan 仰角 / cos 方位角 ≈ 0.99），在 1 m 高处移了约 1.0 m（z ≈ 8.09，方块北面在 7.58）。
+ * 1 m 方块无法让顶面整个受光：顶角要受光（留 0.12 m）北面须在 z ≥ 8.21，而四个落地角要受光（留 0.12 m）北面须在 z ≤ 7.87；
+ * 地面光斑只有 1.91 m 深，容得下的方块边长最多约 0.83 m。保留 1 m 是为了读尺度；球（0.5 m 高）整个在阳光里。
  */
 export function refPlacement(layout: Layout): RefPlacement {
   const south = layout.walls.find((w) => w.id === "lib-s")!;
@@ -119,15 +124,39 @@ const SCENE_WALL_Y = 1.8; // 两个墙面探针的高度（m）：高过所有�
  * 三个点都不会被太阳直射，从 library-overview 机位看都在画面里、视线不被家具挡住（见测试）。
  */
 export function sceneProbes(layout: Layout): SceneProbes {
-  const lib = layout.rooms.find((r) => r.id === "library")!;
-  const south = layout.walls.find((w) => w.id === "lib-s")!;
-  const mid = layout.walls.find((w) => w.id === "mid")!;
-  const [, w2, w3] = south.openings;
+  const fail = (probe: keyof SceneProbes, why: string): never => {
+    throw new Error(`sceneProbes: cannot place ${probe}: ${why}`);
+  };
   const half = DIMS.wallThickness / 2;
+  const sorted = (w: Wall) => [...w.openings].sort((a, b) => a.from - b.from); // 不依赖布局里开口的书写顺序
+
+  const lib = layout.rooms.find((r) => r.id === "library");
+  if (!lib) fail("ceiling", 'the layout has no "library" room');
+  if (lib!.ceiling === null) fail("ceiling", 'the "library" room has no ceiling');
+
+  const south = layout.walls.find((w) => w.id === "lib-s");
+  if (!south) fail("southPier", 'the layout has no wall "lib-s"');
+  const southOpenings = sorted(south!);
+  const windows = southOpenings.filter((o) => o.kind === "window");
+  if (windows.length < 3) fail("southPier", `wall "lib-s" has ${windows.length} window(s); the pier between the 2nd and 3rd window needs at least 3`);
+  const [, w2, w3] = windows as [Opening, Opening, Opening];
+  if (southOpenings.some((o) => o.from < w3.from && o.to > w2.to))
+    fail("southPier", `wall "lib-s" has another opening between the 2nd and 3rd window (${w2.to}–${w3.from})`);
+
+  const mid = layout.walls.find((w) => w.id === "mid");
+  if (!mid) fail("midWall", 'the layout has no wall "mid"');
+  const midOpenings = sorted(mid!);
+  const door = midOpenings.find((o) => o.kind === "door");
+  if (!door) fail("midWall", 'wall "mid" has no door; the probe sits on the solid wall just north of it');
+  // 门北侧那段实墙：从前一个开口（没有就是墙的起点）到门
+  const before = midOpenings.filter((o) => o.to <= door!.from).at(-1);
+  const segFrom = before ? before.to : mid!.from;
+  if (door!.from - segFrom < 0.8) fail("midWall", `the solid wall north of the door on "mid" is only ${(door!.from - segFrom).toFixed(2)} m long`);
+
   return {
-    ceiling: { x: (lib.rect.x0 + lib.rect.x1) / 2, y: lib.ceiling! - SCENE_PROBE_SKIN, z: (lib.rect.z0 + lib.rect.z1) / 2 },
-    southPier: { x: (w2!.to + w3!.from) / 2, y: SCENE_WALL_Y, z: south.at - half - SCENE_PROBE_SKIN },
-    midWall: { x: mid.at - half - SCENE_PROBE_SKIN, y: SCENE_WALL_Y, z: (mid.from + mid.openings[0]!.from) / 2 },
+    ceiling: { x: (lib!.rect.x0 + lib!.rect.x1) / 2, y: lib!.ceiling! - SCENE_PROBE_SKIN, z: (lib!.rect.z0 + lib!.rect.z1) / 2 },
+    southPier: { x: (w2.to + w3.from) / 2, y: SCENE_WALL_Y, z: south!.at - half - SCENE_PROBE_SKIN },
+    midWall: { x: mid!.at - half - SCENE_PROBE_SKIN, y: SCENE_WALL_Y, z: (segFrom + door!.from) / 2 },
   };
 }
 

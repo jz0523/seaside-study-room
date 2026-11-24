@@ -1,5 +1,5 @@
 {
-  "notes": "M1 初次锁灯的目标值。区间只允许在计划的 Task 12 里修改，并在 changelog 里写明日期和原因；之后任何里程碑都不得为了让门变绿而放宽。2026-11-24 起各区间编码 Task 12 的目标 A–E：以锁定时的读数为中心约 ±13，但任何一端都不比目标宽（A 室内明亮、B 蜂蜜色地板、C 光斑清楚不过曝、D 球有形体且暗面偏暖、E 无过曝无死黑）。",
+  "notes": "灯光门与预算门。各区间编码 Task 12 的目标 A–E（A 室内明亮、B 蜂蜜色地板、C 光斑清楚不过曝、D 球有形体且暗面偏暖、E 无过曝无死黑），以锁定时的读数为中心约 ±13，但任何一端都不比目标宽。区间依赖色板，后面的里程碑换色板时可以改区间，但每次改动必须同时在 changelog 里写一条带日期的记录：改了哪个区间、它编码哪个目标、改动前后的读数；绝不能只为了让门变绿而放宽区间。",
   "changelog": [
     {
       "date": "2026-11-24",
@@ -50,6 +50,16 @@
       "date": "2026-11-24",
       "what": "library-overview.frame.meanMin 140→168; perLightTable on",
       "why": "goal A: library-overview mean luma ≥ 165 (locked 182.0, min 14 below it and above the goal); the per-light table is diagnostic only"
+    },
+    {
+      "date": "2026-11-24",
+      "what": "new frame.pctChannelOver253Max: ref 2.4, library-overview 1.1 (__frameStats now also returns pctAnyChannelOver253)",
+      "why": "goal E: the luma ≥ 253 check cannot see a clipped red channel on warm surfaces. Readings when added: ref 1.36 %, library-overview 0.11 % (sunlit cream sills and rail tops already have R at 255); limits are the reading + ~1 percentage point. Measured by scaling all three lights: +1 %, +2 %, +4 % leave the readings at 1.36 / 1.73 / 1.74 % (ref) and 0.11 % (library-overview) because whole flat surfaces cross 253 at once; +5 % gives 9.27 % and 1.62 % and trips both limits, while the luma check still passes (0.10 % / 0.00 %). A lighter sunlit palette trips them the same way"
+    },
+    {
+      "date": "2026-11-24",
+      "what": "notes: band policy reworded",
+      "why": "bands are ±13 around palette-dependent readings and the art milestone will change the palette; a band may now change only with a dated changelog entry naming the goal and the before/after readings, never just to make the gate green"
     }
   ],
   "maxProbeSd": 10,
@@ -78,7 +88,7 @@
         { "probe": "floorShade", "min": 35, "max": 85 }
       ],
       "channels": [{ "probe": "floorSun", "channel": "r", "max": 250 }],
-      "frame": { "pctOver253Max": 1.0, "pctUnder40Max": 0.5 },
+      "frame": { "pctOver253Max": 1.0, "pctUnder40Max": 0.5, "pctChannelOver253Max": 2.4 },
       "perLightTable": true
     },
     "library-overview": {
@@ -90,7 +100,7 @@
         "midWall": [190, 216]
       },
       "ladders": [{ "a": "ceiling", "b": "southPier", "min": -25, "max": 25 }],
-      "frame": { "meanMin": 168, "pctOver253Max": 1.0, "pctUnder40Max": 0.5 },
+      "frame": { "meanMin": 168, "pctOver253Max": 1.0, "pctUnder40Max": 0.5, "pctChannelOver253Max": 1.1 },
       "budget": { "callsMax": 60, "trianglesMax": 150000 },
       "perLightTable": true
     }

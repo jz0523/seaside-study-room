@@ -24,7 +24,7 @@ export function shellSolidAt(layout: Layout, p: V3): boolean {
   }
   for (const r of layout.rooms) {
     if (r.ceiling === null) continue;
-    if (p.y >= r.ceiling && p.y <= r.ceiling + 0.2 && p.x >= r.rect.x0 && p.x <= r.rect.x1 && p.z >= r.rect.z0 && p.z <= r.rect.z1) return true;
+    if (p.y >= r.ceiling && p.y <= r.ceiling + DIMS.ceilingSlab && p.x >= r.rect.x0 && p.x <= r.rect.x1 && p.z >= r.rect.z0 && p.z <= r.rect.z1) return true;
   }
   return false;
 }

@@ -29,7 +29,8 @@ export function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boolean }
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(60, 1, 0.05, 600);
   createBackdrop(scene);
-  const lights = createLights(scene, buildingBounds(LAYOUT));
+  // 阴影贴图长边 4096，但不超过这块 GPU 的纹理上限（超了 three 会悄悄裁掉一边，像素不再是正方形）。
+  const lights = createLights(scene, buildingBounds(LAYOUT), { maxMapSize: Math.min(4096, renderer.capabilities.maxTextureSize) });
 
   // ── 内容层 ──
   const shell = buildShell(LAYOUT);

@@ -43,6 +43,8 @@ export const DIMS = {
   eyeSeatOffset: 0.62,
   seatHeight: 0.4,
   tableHeight: 0.66,
+  /** 天花板板的厚度（m）：板从 room.ceiling 向上延伸这么多。外壳网格、shellSolidAt 和阴影包围盒共用。 */
+  ceilingSlab: 0.2,
 } as const;
 
 export const forward = (yaw: number): Vec2 => ({ x: Math.sin(yaw), z: Math.cos(yaw) });

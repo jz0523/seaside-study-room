@@ -24,7 +24,8 @@ declare global {
     __measure(points: Record<string, Point>, radius?: number): Record<string, Sample>;
     /** 场景背景色（画布上没画东西的地方显示的清屏色），sRGB 字节 0–255。 */
     __background(): [number, number, number];
-    __frameStats(): { mean: number; pctOver253: number; pctUnder40: number };
+    /** 当前机位一帧的统计：平均亮度、亮度 ≥ 253 / < 40 的像素百分比、任一通道（R、G 或 B）≥ 253 的像素百分比。 */
+    __frameStats(): { mean: number; pctOver253: number; pctUnder40: number; pctAnyChannelOver253: number };
     __info(): { calls: number; triangles: number };
     __state(): { phase: Phase; seatId: string | null; mode: CamMode; x: number; z: number };
     __setLight(name: LightName, k: number): void;
@@ -153,14 +154,19 @@ export function installHooks(ctx: HookContext): () => void {
     let sum = 0;
     let over = 0;
     let under = 0;
+    let channelOver = 0; // 暖色表面先顶格的是 R：亮度门槛看不到它
     for (let i = 0; i < buf.length; i += 4) {
-      const l = luma(buf[i]!, buf[i + 1]!, buf[i + 2]!);
+      const r = buf[i]!;
+      const g = buf[i + 1]!;
+      const b = buf[i + 2]!;
+      const l = luma(r, g, b);
       sum += l;
       if (l >= 253) over++;
       if (l < 40) under++;
+      if (r >= 253 || g >= 253 || b >= 253) channelOver++;
     }
     const n = w * h;
-    return { mean: sum / n, pctOver253: (over / n) * 100, pctUnder40: (under / n) * 100 };
+    return { mean: sum / n, pctOver253: (over / n) * 100, pctUnder40: (under / n) * 100, pctAnyChannelOver253: (channelOver / n) * 100 };
   };
   window.__info = () => {
     ctx.render();

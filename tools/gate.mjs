@@ -16,7 +16,7 @@ const SHOT_KEYS = new Set(["url", "probeSource", "probes", "ladders", "equal", "
 const CHANNELS = { r: "R", g: "G", b: "B" };
 // 子对象的键：required 必须是数字，optional 可省略（给了就必须是数字），其他键一律报错（例如把 callsMax 拼成 callsmax）。
 const SUB_KEYS = {
-  frame: { required: ["pctOver253Max", "pctUnder40Max"], optional: ["meanMin"] },
+  frame: { required: ["pctOver253Max", "pctUnder40Max"], optional: ["meanMin", "pctChannelOver253Max"] },
   budget: { required: ["callsMax", "trianglesMax"], optional: [] },
 };
 function validate(g) {
@@ -31,34 +31,47 @@ function validate(g) {
   if (!g.shots || typeof g.shots !== "object" || !Object.keys(g.shots).length) errs.push("shots: must be a non-empty object");
   for (const [name, s] of Object.entries(g.shots ?? {})) {
     const at = `shots.${name}`;
+    if (!isObj(s)) {
+      errs.push(`${at}: must be an object`);
+      continue;
+    }
     for (const k of Object.keys(s)) if (!SHOT_KEYS.has(k)) errs.push(`${at}: unknown key "${k}"`);
+    // ladders / equal / warmth / channels：必须是数组，每一项必须是对象（否则报配置错误，而不是在下面抛 TypeError）
+    const list = (key) => {
+      if (s[key] === undefined) return [];
+      if (!Array.isArray(s[key])) {
+        errs.push(`${at}.${key}: must be an array`);
+        return [];
+      }
+      return s[key].flatMap((l, i) => (isObj(l) ? [[l, i]] : (errs.push(`${at}.${key}[${i}]: must be an object`), [])));
+    };
     if (typeof s.url !== "string") errs.push(`${at}.url: must be a string`);
     const probes = s.probes ?? {};
     if (typeof probes !== "object" || Array.isArray(probes)) errs.push(`${at}.probes: must be an object`);
     for (const [p, b] of Object.entries(probes)) if (!band(b)) errs.push(`${at}.probes.${p}: band must be [lo, hi] with numbers and lo < hi`);
     if (s.probeSource !== undefined && !Object.keys(probes).length) errs.push(`${at}: probeSource set but no probes`);
     const has = (p) => Object.prototype.hasOwnProperty.call(probes, p);
-    (s.ladders ?? []).forEach((l, i) => {
+    for (const [l, i] of list("ladders")) {
       for (const k of ["a", "b"]) if (!has(l[k])) errs.push(`${at}.ladders[${i}].${k}: unknown probe "${l[k]}"`);
       if (!isNum(l.min) || !isNum(l.max) || l.min >= l.max) errs.push(`${at}.ladders[${i}]: min/max must be numbers with min < max`);
-    });
-    (s.equal ?? []).forEach((l, i) => {
+    }
+    for (const [l, i] of list("equal")) {
       for (const k of ["a", "b"]) if (!has(l[k])) errs.push(`${at}.equal[${i}].${k}: unknown probe "${l[k]}"`);
       if (!isNum(l.maxDiff) || l.maxDiff < 0) errs.push(`${at}.equal[${i}].maxDiff: must be a number >= 0`);
-    });
-    (s.warmth ?? []).forEach((l, i) => {
+    }
+    for (const [l, i] of list("warmth")) {
       if (!has(l.probe)) errs.push(`${at}.warmth[${i}].probe: unknown probe "${l.probe}"`);
       if (!isNum(l.min) || !isNum(l.max) || l.min >= l.max) errs.push(`${at}.warmth[${i}]: min/max must be numbers with min < max`);
-    });
+    }
     // channels：单个颜色通道的上 / 下限（例如阳光地面的 R 不得顶到 255）。min、max 至少给一个。
-    (s.channels ?? []).forEach((l, i) => {
+    for (const [l, i] of list("channels")) {
       if (!has(l.probe)) errs.push(`${at}.channels[${i}].probe: unknown probe "${l.probe}"`);
       if (!Object.hasOwn(CHANNELS, l.channel)) errs.push(`${at}.channels[${i}].channel: must be "r", "g" or "b"`);
       for (const k of Object.keys(l)) if (!["probe", "channel", "min", "max"].includes(k)) errs.push(`${at}.channels[${i}]: unknown key "${k}"`);
       if (l.min === undefined && l.max === undefined) errs.push(`${at}.channels[${i}]: needs min and/or max`);
       for (const k of ["min", "max"]) if (l[k] !== undefined && !isNum(l[k])) errs.push(`${at}.channels[${i}].${k}: must be a number`);
       if (isNum(l.min) && isNum(l.max) && l.min >= l.max) errs.push(`${at}.channels[${i}]: min must be < max`);
-    });
+    }
     if (s.perLightTable && !s.probeSource) errs.push(`${at}.perLightTable: requires probeSource`);
     for (const [sub, { required, optional }] of Object.entries(SUB_KEYS)) {
       if (s[sub] === undefined) continue;
@@ -93,6 +106,13 @@ function checkFrame(name, g, stats) {
   if (g.meanMin !== undefined) check(stats.mean >= g.meanMin, `${name}: mean luma ${f1(stats.mean)} ≥ ${g.meanMin}`);
   check(stats.pctOver253 <= g.pctOver253Max, `${name}: ${stats.pctOver253.toFixed(2)}% pixels ≥ 253 (max ${g.pctOver253Max}%)`);
   check(stats.pctUnder40 <= g.pctUnder40Max, `${name}: ${stats.pctUnder40.toFixed(2)}% pixels < 40 (max ${g.pctUnder40Max}%)`);
+  // 暖色表面先截断的是 R：亮度 ≥ 253 看不到它，所以另看"任一通道 ≥ 253"
+  if (g.pctChannelOver253Max !== undefined)
+    check(
+      stats.pctAnyChannelOver253 <= g.pctChannelOver253Max,
+      `${name}: ${stats.pctAnyChannelOver253.toFixed(2)}% pixels with a channel ≥ 253 (max ${g.pctChannelOver253Max}%)`,
+    );
+  else console.log(`  info ${name}: ${stats.pctAnyChannelOver253.toFixed(2)}% pixels with a channel ≥ 253 (no limit set)`);
 }
 
 async function runShot(page, name, s) {
