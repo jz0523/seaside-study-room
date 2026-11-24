@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { describe, expect, test } from "vitest";
 import { LAYOUT } from "../layout";
 import type { V3 } from "../camera/math";
-import { buildingBounds, createLights, fitSunShadow, type Aabb } from "./lights";
+import { LIGHT, buildingBounds, createLights, fitSunShadow, type Aabb } from "./lights";
 import { sunDir } from "./sun";
 
 const bounds = buildingBounds(LAYOUT);
@@ -177,5 +177,24 @@ describe("createLights", () => {
     expect(lights.hemi.intensity).toBe(0);
     lights.scale("hemi", 1);
     expect(lights.hemi.intensity).toBe(base);
+  });
+});
+
+describe("locked lighting (M1)", () => {
+  // 改动下面任何一个数之前：必须重跑 npm run gate、在 tools/gate.json 的 changelog 里加一条、并重新看一遍 shots。
+  // gate 的区间只是目标范围，不是锁；这个测试才是锁。
+  test("intensities, colours and the fill direction are exactly the locked values", () => {
+    expect(LIGHT).toEqual({ sun: 1.5, hemi: 1.9, fill: 0.3 });
+    const l = createLights(new THREE.Scene(), bounds);
+    expect(l.sun.intensity).toBe(1.5);
+    expect(l.hemi.intensity).toBe(1.9);
+    expect(l.fill.intensity).toBe(0.3);
+    expect(l.sun.color.getHex()).toBe(0xfff1d6);
+    expect(l.hemi.color.getHex()).toBe(0xfffcf0);
+    expect(l.hemi.groundColor.getHex()).toBe(0xfff6e6);
+    expect(l.fill.color.getHex()).toBe(0xfff4e0);
+    // 补光从西北上方来：位置 − 目标 = (−20, 30, −20)
+    const d = l.fill.position.clone().sub(l.fill.target.position);
+    expect([d.x, d.y, d.z]).toEqual([-20, 30, -20]);
   });
 });
