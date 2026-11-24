@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { LAYOUT } from "../layout";
-import { buildNav } from "../nav/nav";
-import { thirdPersonPose } from "./math";
+import { buildNav, isFree } from "../nav/nav";
+import { CEILING_CLEARANCE, MIN_CAMERA_DISTANCE, SEATED_YAW_RANGE, distance, lookDir, thirdPersonPose, wrapAngle } from "./math";
 import { CameraRig } from "./rig";
 
 const wallNav = buildNav(LAYOUT, { radius: 0.2, wallsOnly: true });
@@ -75,5 +75,190 @@ describe("CameraRig", () => {
     expect(last.pose.pos.y).toBeCloseTo(1.25, 2);
     expect(last.pose.pos.z).toBeCloseTo(7, 2);
     expect(last.hideAvatar).toBe(true);
+  });
+});
+
+const at = (x: number, z: number) => ({ pos: { x, z }, eyeY: 1.25 });
+const focusOf = (x: number, z: number) => ({ x, y: 1.25 - 0.15, z });
+const finite = (p: { pos: object; target: object }) =>
+  [...Object.values(p.pos), ...Object.values(p.target)].every((v) => Number.isFinite(v as number));
+
+function settled(mode: "third" | "first" = "third", x = 7, z = 7): CameraRig {
+  const rig = new CameraRig();
+  if (mode === "first") rig.toggle();
+  rig.snap();
+  for (let i = 0; i < 240; i++) rig.update(1 / 60, at(x, z), wallNav);
+  return rig;
+}
+
+describe("CameraRig robustness", () => {
+  test("bad time steps leave the pose untouched and finite", () => {
+    const rig = new CameraRig();
+    const base = rig.update(1 / 60, player, wallNav).pose;
+    for (const dt of [NaN, -1, 0, Infinity]) {
+      const r = rig.update(dt, player, wallNav);
+      expect(finite(r.pose)).toBe(true);
+      expect(r.pose).toEqual(base);
+    }
+    const next = rig.update(1 / 60, player, wallNav);
+    expect(finite(next.pose)).toBe(true);
+  });
+
+  test("first-person look follows the drag immediately", () => {
+    const rig = settled("first");
+    rig.drag(300, 40);
+    const { pose } = rig.update(1 / 60, player, wallNav);
+    const d = lookDir(rig.yaw, rig.pitch);
+    expect(Math.abs(pose.target.x - pose.pos.x - d.x)).toBeLessThan(1e-9);
+    expect(Math.abs(pose.target.y - pose.pos.y - d.y)).toBeLessThan(1e-9);
+    expect(Math.abs(pose.target.z - pose.pos.z - d.z)).toBeLessThan(1e-9);
+  });
+
+  test("third person follows the player rigidly", () => {
+    const rig = settled("third");
+    const a = rig.update(1 / 60, at(7, 7), wallNav).pose;
+    const f0 = focusOf(7, 7);
+    const b = rig.update(1 / 60, at(7, 7.5), wallNav).pose;
+    const f1 = focusOf(7, 7.5);
+    expect(Math.abs(b.pos.x - f1.x - (a.pos.x - f0.x))).toBeLessThan(1e-9);
+    expect(Math.abs(b.pos.y - f1.y - (a.pos.y - f0.y))).toBeLessThan(1e-9);
+    expect(Math.abs(b.pos.z - f1.z - (a.pos.z - f0.z))).toBeLessThan(1e-9);
+  });
+
+  test("a wall pulls the camera in at once; leaving it releases gradually", () => {
+    const rig = settled("third");
+    const pulled = rig.update(1 / 60, at(7, 0.6), wallNav).pose;
+    const dPulled = distance(pulled.pos, focusOf(7, 0.6));
+    expect(isFree(wallNav, pulled.pos.x, pulled.pos.z) || Math.abs(dPulled - MIN_CAMERA_DISTANCE) < 1e-9).toBe(true);
+    expect(dPulled).toBeLessThan(1);
+
+    let prev = distance(rig.update(1 / 60, at(7, 7), wallNav).pose.pos, focusOf(7, 7));
+    expect(prev).toBeLessThan(3.6);
+    expect(prev).toBeGreaterThan(dPulled);
+    for (let i = 0; i < 180; i++) {
+      const d = distance(rig.update(1 / 60, at(7, 7), wallNav).pose.pos, focusOf(7, 7));
+      expect(d).toBeGreaterThanOrEqual(prev - 1e-12);
+      prev = d;
+    }
+    expect(Math.abs(prev - 3.6)).toBeLessThan(0.01);
+  });
+
+  test("transitions are frame-rate independent", () => {
+    const run = (n: number, dt: number) => {
+      const rig = settled("third");
+      rig.toggle();
+      let r = rig.update(0, player, wallNav);
+      for (let i = 0; i < n; i++) r = rig.update(dt, player, wallNav);
+      return r.pose;
+    };
+    const a = run(9, 1 / 30);
+    const b = run(36, 1 / 120);
+    for (const k of ["x", "y", "z"] as const) {
+      expect(Math.abs(a.pos[k] - b.pos[k])).toBeLessThan(1e-6);
+      expect(Math.abs(a.target[k] - b.target[k])).toBeLessThan(1e-6);
+    }
+  });
+
+  test("hideAvatar has hysteresis between 0.9 and 1.05", () => {
+    const eye = { x: 7, y: 1.25, z: 7 };
+    const rig = settled("third");
+    rig.toggle();
+    let inBandDown = 0;
+    for (let i = 0; i < 4000; i++) {
+      const r = rig.update(0.002, player, wallNav);
+      const d = distance(r.pose.pos, eye);
+      if (d < 0.9) expect(r.hideAvatar).toBe(true);
+      if (d > 1.05) expect(r.hideAvatar).toBe(false);
+      if (d >= 0.9 && d <= 1.05) {
+        inBandDown++;
+        expect(r.hideAvatar).toBe(false); // 还没越过 0.9，保持显示
+      }
+    }
+    expect(inBandDown).toBeGreaterThan(0);
+    expect(rig.update(0.002, player, wallNav).hideAvatar).toBe(true);
+
+    rig.toggle();
+    let inBandUp = 0;
+    for (let i = 0; i < 4000; i++) {
+      const r = rig.update(0.002, player, wallNav);
+      const d = distance(r.pose.pos, eye);
+      if (d < 0.9) expect(r.hideAvatar).toBe(true);
+      if (d >= 0.9 && d <= 1.05) {
+        inBandUp++;
+        expect(r.hideAvatar).toBe(true); // 回程在带内保持隐藏
+      }
+      if (d > 1.05) expect(r.hideAvatar).toBe(false);
+    }
+    expect(inBandUp).toBeGreaterThan(0);
+  });
+
+  test("seated: free orbit then toggle back to first re-clamps the look", () => {
+    const rig = new CameraRig();
+    rig.enterSeat(0);
+    expect(rig.toggle()).toBe("third");
+    rig.drag(2000, 0);
+    expect(Math.abs(wrapAngle(rig.yaw))).toBeGreaterThan(SEATED_YAW_RANGE);
+    expect(rig.toggle()).toBe("first");
+    expect(Math.abs(wrapAngle(rig.yaw))).toBeLessThanOrEqual(SEATED_YAW_RANGE + 1e-9);
+    expect(rig.pitch).toBeCloseTo(-0.12);
+  });
+
+  test("leaveSeat clears the seat clamp", () => {
+    const rig = new CameraRig();
+    rig.enterSeat(0);
+    rig.leaveSeat();
+    rig.toggle();
+    const before = rig.yaw;
+    rig.drag(1000, 0);
+    expect(rig.yaw - before).toBeCloseTo(5);
+  });
+
+  test("toggling does not make the camera pop", () => {
+    const rig = settled("third");
+    rig.drag(0, 90);
+    expect(rig.pitch).toBeCloseTo(-0.8);
+    const before = rig.update(1 / 60, player, wallNav).pose.pos;
+    rig.toggle();
+    const after = rig.update(1 / 60, player, wallNav).pose.pos;
+    expect(distance(before, after)).toBeLessThan(0.7);
+  });
+
+  test("sweep: the third-person camera stays inside the building, under the ceiling, and off the walls", () => {
+    const grid = buildNav(LAYOUT);
+    let n = 0;
+    let checked = 0;
+    for (let j = 0; j < grid.rows; j++) {
+      for (let i = 0; i < grid.cols; i++) {
+        if (grid.blocked[j * grid.cols + i]) continue;
+        if (n++ % 7 !== 0) continue;
+        const x = (i + 0.5) * grid.cell;
+        const z = (j + 0.5) * grid.cell;
+        for (let k = 0; k < 8; k++) {
+          for (const pitch of [-0.35, -1.0]) {
+            const rig = new CameraRig();
+            rig.yaw = (k / 8) * Math.PI * 2;
+            rig.pitch = pitch;
+            const { pose } = rig.update(1 / 60, at(x, z), wallNav);
+            checked++;
+            const inside = LAYOUT.rooms.some(
+              (r) => pose.pos.x >= r.rect.x0 && pose.pos.x <= r.rect.x1 && pose.pos.z >= r.rect.z0 && pose.pos.z <= r.rect.z1,
+            );
+            if (!inside) throw new Error(`outside rooms: ${x},${z} yaw${k} pitch${pitch} -> ${pose.pos.x},${pose.pos.z}`);
+            expect(pose.pos.y).toBeLessThanOrEqual(CEILING_CLEARANCE + 1e-9);
+            const f = focusOf(x, z);
+            const len = Math.hypot(pose.pos.x - f.x, pose.pos.z - f.z);
+            const steps = Math.ceil(len / 0.05);
+            for (let s = 1; s <= steps; s++) {
+              const dd = Math.min(s * 0.05, len);
+              if (dd <= MIN_CAMERA_DISTANCE) continue;
+              const px = f.x + ((pose.pos.x - f.x) * dd) / len;
+              const pz = f.z + ((pose.pos.z - f.z) * dd) / len;
+              if (!isFree(wallNav, px, pz)) throw new Error(`blocked sample: ${x},${z} yaw${k} pitch${pitch} at ${dd}`);
+            }
+          }
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(1000);
   });
 });

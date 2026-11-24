@@ -14,13 +14,20 @@ export function lookDir(yaw: number, pitch: number): V3 {
   return { x: Math.sin(yaw) * c, y: Math.sin(pitch), z: Math.cos(yaw) * c };
 }
 
-/** 从 from 沿水平方向 dir 走多远会撞到全高墙（上限 max）。 */
+export const MARCH_STEP = 0.05;
+/** 相机与墙之间留的余量。 */
+export const WALL_MARGIN = 0.1;
+export const MIN_CAMERA_DISTANCE = 0.3;
+
+/** 从 from 沿水平方向 dir 走多远会撞到全高墙（上限 max）。终点 max 本身也会被采样。 */
 export function clearDistance(wallNav: Nav, from: Vec2, dir: Vec2, max: number): number {
-  const step = 0.05;
-  for (let d = step; d <= max; d += step) {
-    if (!isFree(wallNav, from.x + dir.x * d, from.z + dir.z * d)) return d - step;
+  let lastClear = 0;
+  for (let i = 1; ; i++) {
+    const d = Math.min(i * MARCH_STEP, max);
+    if (!isFree(wallNav, from.x + dir.x * d, from.z + dir.z * d)) return lastClear;
+    lastClear = d;
+    if (d >= max) return max;
   }
-  return max;
 }
 
 /** 相机最高只能到这个高度（层高 3.6，留出余量）。 */
@@ -34,10 +41,10 @@ export function thirdPersonPose(focus: V3, yaw: number, pitch: number, dist: num
   if (h > 1e-4) {
     const reach = dist * h;
     const clear = clearDistance(wallNav, { x: focus.x, z: focus.z }, { x: -d.x / h, z: -d.z / h }, reach);
-    if (clear < reach) actual = Math.max(0, clear - 0.1) / h;
+    if (clear < reach) actual = Math.max(0, clear - WALL_MARGIN) / h;
   }
   if (d.y < -1e-4) actual = Math.min(actual, (CEILING_CLEARANCE - focus.y) / -d.y);
-  actual = Math.max(0.3, actual);
+  actual = Math.max(MIN_CAMERA_DISTANCE, actual);
   return {
     pos: { x: focus.x - d.x * actual, y: focus.y - d.y * actual, z: focus.z - d.z * actual },
     target: focus,

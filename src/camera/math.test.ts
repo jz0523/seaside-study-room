@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { LAYOUT } from "../layout";
 import { buildNav, isFree } from "../nav/nav";
-import { CEILING_CLEARANCE, clampSeatedLook, firstPersonPose, lookDir, thirdPersonPose } from "./math";
+import { CEILING_CLEARANCE, clampSeatedLook, clearDistance, firstPersonPose, lookDir, thirdPersonPose } from "./math";
 
 const wallNav = buildNav(LAYOUT, { radius: 0.2, wallsOnly: true });
 
@@ -58,5 +58,43 @@ describe("clampSeatedLook", () => {
   test("handles wrap-around at ±180°", () => {
     const r = clampSeatedLook(-Math.PI + 0.2, 0, Math.PI);
     expect(r.yaw).toBeCloseTo(Math.PI + 0.2);
+  });
+});
+
+describe("clearDistance", () => {
+  test("samples the end point, not just the 0.05 steps", () => {
+    // 西墙把 x < 0.4 的格子封住（半墙厚 0.05 + 半径 0.2 + 半格 0.05 + 半格宽余量）。
+    // 从 x=0.9 向西：x=0.4 可走（d=0.5），x=0.38（d=0.52）已被封。max=0.52 落在最后一个整步之后。
+    expect(isFree(wallNav, 0.4, 5)).toBe(true);
+    expect(isFree(wallNav, 0.38, 5)).toBe(false);
+    const d = clearDistance(wallNav, { x: 0.9, z: 5 }, { x: -1, z: 0 }, 0.52);
+    expect(d).toBeLessThan(0.52);
+    expect(d).toBeCloseTo(0.5);
+  });
+});
+
+describe("terrace sweep", () => {
+  test("the third-person camera never leaves the terrace rails", () => {
+    const player = buildNav(LAYOUT);
+    const t = LAYOUT.rooms.find((r) => r.id === "terrace")!.rect;
+    const bad: string[] = [];
+    for (let j = 0; j < player.rows; j += 3) {
+      for (let i = 0; i < player.cols; i += 3) {
+        const x = (i + 0.5) * player.cell;
+        const z = (j + 0.5) * player.cell;
+        if (x < t.x0 || x > t.x1 || z < t.z0 || z > t.z1) continue;
+        if (!isFree(player, x, z)) continue;
+        for (let k = 0; k < 16; k++) {
+          const yaw = (k / 16) * Math.PI * 2;
+          for (const pitch of [-0.05, -0.35]) {
+            for (const dist of [1.6, 3.6]) {
+              const p = thirdPersonPose({ x, y: 1.1, z }, yaw, pitch, dist, wallNav);
+              if (p.pos.x > 23 || p.pos.z > 10) bad.push(`${x.toFixed(2)},${z.toFixed(2)} yaw${k} p${pitch} d${dist} -> ${p.pos.x.toFixed(3)},${p.pos.z.toFixed(3)}`);
+            }
+          }
+        }
+      }
+    }
+    expect(bad.slice(0, 5)).toEqual([]);
   });
 });
