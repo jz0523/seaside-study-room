@@ -40,23 +40,28 @@ export type Shell = { group: THREE.Group; floors: THREE.Mesh[]; walls: THREE.Mes
 export function buildShell(layout: Layout): Shell {
   const group = new THREE.Group();
   group.name = "shell";
-  const half = DIMS.wallThickness / 2;
-
-  const walls = new THREE.Mesh(mergeGeometries(layout.walls.flatMap(wallBoxes).map(boxGeometry)), toonMaterial(PALETTE.wall));
+  const wallGeo = mergeGeometries(layout.walls.flatMap(wallBoxes).map(boxGeometry));
+  if (!wallGeo) throw new Error("shell: mergeGeometries failed for walls (incompatible attributes)");
+  const walls = new THREE.Mesh(wallGeo, toonMaterial(PALETTE.wall));
   walls.name = "walls";
   // 室内场景：墙和天花板必须投影，阳光才只能从门窗进来，窗格光斑才会出现。
   walls.castShadow = true;
   walls.receiveShadow = true;
 
-  const slabs = layout.rooms
-    .filter((r) => r.ceiling !== null)
-    .map((r) =>
-      boxGeometry({
-        min: [r.rect.x0 - half, r.ceiling!, r.rect.z0 - half],
-        max: [r.rect.x1 + half, r.ceiling! + 0.2, r.rect.z1 + half],
-      }),
-    );
-  const ceilings = new THREE.Mesh(mergeGeometries(slabs), toonMaterial(PALETTE.ceiling));
+  // 天花板板精确等于房间矩形（与 shellSolidAt 一致，灯光探针依赖它），不向墙外悬出。
+  const slabs = layout.rooms.flatMap((r) =>
+    r.ceiling === null
+      ? []
+      : [
+          boxGeometry({
+            min: [r.rect.x0, r.ceiling, r.rect.z0],
+            max: [r.rect.x1, r.ceiling + 0.2, r.rect.z1],
+          }),
+        ],
+  );
+  const ceilingGeo = mergeGeometries(slabs);
+  if (!ceilingGeo) throw new Error("shell: mergeGeometries failed for ceilings (incompatible attributes)");
+  const ceilings = new THREE.Mesh(ceilingGeo, toonMaterial(PALETTE.ceiling));
   ceilings.name = "ceilings";
   ceilings.castShadow = true;
   ceilings.receiveShadow = true;

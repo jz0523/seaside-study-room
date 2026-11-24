@@ -36,30 +36,11 @@ export function buildGraybox(layout: Layout): THREE.Mesh {
   return mesh;
 }
 
-/**
- * 每个座位一个看不见的拾取盒（比椅子略大，把椅子包在里面）。
- * 这个 Group 不加入场景，只给射线用，所以不产生绘制调用。
- */
-export function buildSeatProxies(layout: Layout): THREE.Group {
-  const group = new THREE.Group();
-  group.name = "seat-proxies";
-  const geo = new THREE.BoxGeometry(0.62, 1.25, 0.62);
-  const mat = new THREE.MeshBasicMaterial();
-  for (const s of layout.seats) {
-    const m = new THREE.Mesh(geo, mat);
-    m.position.set(s.pos.x, 0.625, s.pos.z);
-    m.userData.seatId = s.id;
-    group.add(m);
-  }
-  group.updateMatrixWorld(true);
-  return group;
-}
-
 /** 悬停在可入座的座位上时显示的地面圆环。 */
 export function createHoverRing(): THREE.Mesh {
   const ring = new THREE.Mesh(
     new THREE.RingGeometry(0.34, 0.42, 32).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85, depthTest: false }),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85, depthTest: true, depthWrite: false }),
   );
   ring.name = "hover-ring";
   ring.position.y = 0.02;

@@ -20,6 +20,8 @@ export function createPlaceholderAvatar(): PlaceholderAvatar {
   head.position.y = DIMS.avatarHeight - 0.3;
   const nose = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.12), toonMaterial(PALETTE.outline));
   nose.position.set(0, DIMS.avatarHeight - 0.3, 0.32);
+  // 阴影图只烘一次：小人不投影，但要接收阴影，否则在室内阴影里也像被阳光直射。
+  for (const m of [body, head, nose]) m.receiveShadow = true;
   group.add(body, head, nose);
   return {
     group,

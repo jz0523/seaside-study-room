@@ -1,8 +1,9 @@
 import * as THREE from "three";
 import { describe, expect, test } from "vitest";
-import { LAYOUT } from "../layout";
-import { buildGraybox, buildSeatProxies } from "./graybox";
-import { Picker } from "./picking";
+import { LAYOUT, seatById } from "../layout";
+import { shellSolidAt } from "../env/sun";
+import { buildGraybox } from "./graybox";
+import { Picker, seatPickRadius } from "./picking";
 import { buildShell, wallBoxes } from "./shell";
 
 const wall = (id: string) => LAYOUT.walls.find((w) => w.id === id)!;
@@ -49,9 +50,8 @@ describe("buildShell", () => {
 describe("Picker", () => {
   const shell = buildShell(LAYOUT);
   const graybox = buildGraybox(LAYOUT);
-  const proxies = buildSeatProxies(LAYOUT);
   const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.05, 100);
-  const picker = new Picker(camera, shell.floors, [shell.walls, shell.ceilings, graybox], proxies.children);
+  const picker = new Picker(camera, { floors: shell.floors, walls: [shell.walls, shell.ceilings], furniture: [graybox], seats: LAYOUT.seats });
 
   const look = (from: [number, number, number], to: [number, number, number], up: [number, number, number] = [0, 1, 0]) => {
     camera.up.set(...up);
@@ -82,5 +82,111 @@ describe("Picker", () => {
   test("a seat hidden behind a wall is not picked", () => {
     // 从休息室隔着中墙的实心段（门洞南侧）看向自习室长桌 B 的座位
     expect(look([15.5, 1.0, 6.0], [10.6, 0.6, 5.95])).toBeNull();
+  });
+
+  const down = (x: number, z: number, y = 3) => look([x, y, z], [x, 0, z], [0, 0, -1]);
+  const slabCentre = (id: string): [number, number, number] => {
+    const s = seatById(id);
+    return [s.pos.x, s.seatHeight - 0.03, s.pos.z];
+  };
+
+  test("an oblique ray through a chair's empty air picks the floor, not the seat", () => {
+    const p = look([0.2, 1.5, 8.85], [2.7, 0, 8.85]);
+    expect(p?.kind).toBe("floor");
+    if (p?.kind === "floor") expect(p.point.x).toBeCloseTo(2.7);
+  });
+
+  test("dense seats: each ray at a long-table chair picks that chair, never a neighbour", () => {
+    for (const id of ["tblA-n-1", "tblA-n-2", "tblA-n-3"]) {
+      expect(look([4.6, 2.2, 1.8], slabCentre(id))).toEqual({ kind: "seat", seatId: id });
+    }
+  });
+
+  test("every chair-type seat is pickable from straight above", () => {
+    const chairs = LAYOUT.seats.filter((s) => ["win", "tblA", "tblB", "read", "stool"].includes(s.group));
+    expect(chairs).toHaveLength(27); // 8 win + 6 tblA + 6 tblB + 4 read + 3 stool
+    for (const s of chairs) {
+      const [x, y, z] = slabCentre(s.id);
+      expect(look([x, y + 2, z], [x, y, z], [0, 0, -1])).toEqual({ kind: "seat", seatId: s.id });
+    }
+  });
+
+  test("sofas, bean bags and loungers pick their seat from above", () => {
+    for (const s of LAYOUT.seats.filter((q) => ["sofaA", "sofaB", "bean", "lounger"].includes(q.group))) {
+      expect(down(s.pos.x, s.pos.z)).toEqual({ kind: "seat", seatId: s.id });
+    }
+    for (const id of ["lounger-1", "lounger-2", "lounger-3"]) {
+      const s = seatById(id);
+      expect(down(s.pos.x, s.pos.z + 0.8)).toEqual({ kind: "seat", seatId: id });
+    }
+    const a = down(20.0, 0.75);
+    expect(a?.kind === "seat" && ["sofaA-1", "sofaA-2"].includes(a.seatId)).toBe(true);
+    const b = down(14.65, 2.2);
+    expect(b?.kind === "seat" && ["sofaB-1", "sofaB-2"].includes(b.seatId)).toBe(true);
+  });
+
+  test("table tops never pick a chair", () => {
+    // 长桌 A：x 2.8–6.4，z 4.45–5.55；椅子在 x = 3.4 / 4.6 / 5.8，桌子两侧
+    for (const x of [3.4, 4.6, 5.8])
+      for (const z of [4.5, 5.5]) expect(down(x, z)).toBeNull();
+  });
+
+  test("floor beside a chair is a floor pick", () => {
+    const s = seatById("win-1");
+    const p = down(s.pos.x + 0.45, s.pos.z);
+    expect(p?.kind).toBe("floor");
+  });
+});
+
+describe("seatPickRadius", () => {
+  test("documented values per group", () => {
+    expect(seatPickRadius(seatById("win-1"))).toBe(0.35);
+    expect(seatPickRadius(seatById("tblA-n-1"))).toBe(0.35);
+    expect(seatPickRadius(seatById("tblB-s-2"))).toBe(0.35);
+    expect(seatPickRadius(seatById("read-w"))).toBe(0.35);
+    expect(seatPickRadius(seatById("stool-1"))).toBe(0.35);
+    expect(seatPickRadius(seatById("bean-1"))).toBe(0.5);
+    expect(seatPickRadius(seatById("sofaA-1"))).toBe(0.75);
+    expect(seatPickRadius(seatById("sofaB-1"))).toBe(0.75);
+    expect(seatPickRadius(seatById("lounger-1"))).toBe(1.15);
+  });
+});
+
+describe("shell vs analytic model", () => {
+  test("rendered wall boxes and ceiling slabs agree with shellSolidAt", () => {
+    const boxes = LAYOUT.walls.flatMap(wallBoxes);
+    for (const r of LAYOUT.rooms)
+      if (r.ceiling !== null)
+        boxes.push({ min: [r.rect.x0, r.ceiling, r.rect.z0], max: [r.rect.x1, r.ceiling + 0.2, r.rect.z1] });
+    const EPS = 0.002;
+    const inside = (b: { min: number[]; max: number[] }, p: number[], e: number) => p.every((v, i) => v > b.min[i]! - e && v < b.max[i]! + e);
+    let seed = 12345;
+    const rnd = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    let checked = 0;
+    for (let n = 0; n < 4000; n++) {
+      const p = [-0.3 + rnd() * 23.6, 0.05 + rnd() * 3.85, -0.3 + rnd() * 10.6];
+      const grown = boxes.some((b) => inside(b, p, EPS));
+      const shrunk = boxes.some((b) => inside(b, p, -EPS));
+      if (grown !== shrunk) continue; // 离某个面 2 mm 以内
+      checked++;
+      expect(shellSolidAt(LAYOUT, { x: p[0]!, y: p[1]!, z: p[2]! }), `point ${p.join(", ")}`).toBe(shrunk);
+    }
+    expect(checked).toBeGreaterThan(3500);
+  });
+});
+
+describe("budget guard", () => {
+  test("shell is 5 meshes, graybox 1, under 5000 triangles", () => {
+    const shell = buildShell(LAYOUT);
+    const gray = buildGraybox(LAYOUT);
+    expect(shell.group.children).toHaveLength(5);
+    const meshes = [...(shell.group.children as THREE.Mesh[]), gray];
+    const tris = meshes.reduce((a, m) => a + (m.geometry.index ? m.geometry.index.count : m.geometry.getAttribute("position").count) / 3, 0);
+    expect(tris).toBeLessThan(5000);
   });
 });
