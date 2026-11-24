@@ -1,0 +1,23 @@
+{
+  "notes": "M1 初次锁灯的目标值。区间只允许在计划的 Task 12 里修改，并在这里写明原因；之后任何里程碑都不得为了让门变绿而放宽。 球面两个探针的区间按参考灰 0x808080 的线性反射率约 0.216 推算（计划原稿误按 0.5 估算）。",
+  "maxProbeSd": 10,
+  "probes": {
+    "floorSun": [175, 225],
+    "floorShade": [120, 165],
+    "cubeShadow": [110, 170],
+    "wallShade": [150, 205],
+    "sphereLit": [115, 165],
+    "sphereDark": [75, 120]
+  },
+  "ladders": [
+    ["floorSun", "floorShade", 35, 80],
+    ["floorSun", "cubeShadow", 35, 90],
+    ["sphereLit", "sphereDark", 25, 60]
+  ],
+  "warmth": [["sphereDark", -4, 40]],
+  "frames": {
+    "ref": { "pctOver253Max": 1.0, "pctUnder40Max": 0.5 },
+    "library-overview": { "meanMin": 140, "pctOver253Max": 1.0, "pctUnder40Max": 0.5 }
+  },
+  "budget": { "shot": "library-overview", "callsMax": 60, "trianglesMax": 150000 }
+}
