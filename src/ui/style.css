@@ -1,0 +1,66 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #bfe6f5;
+  font-family: "Nunito", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+}
+
+#scene {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  display: block;
+  touch-action: none;
+}
+
+/* UI 层本身不拦截指针，只有按钮拦截，这样拖拽和点击能落到画布上。 */
+#ui {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+.hud .btn {
+  pointer-events: auto;
+  position: absolute;
+  border: 0;
+  border-radius: 999px;
+  padding: 10px 18px;
+  font: inherit;
+  font-size: 14px;
+  color: #4a3426;
+  background: rgba(255, 250, 240, 0.92);
+  box-shadow: 0 2px 8px rgba(74, 52, 38, 0.18);
+  cursor: pointer;
+}
+
+.hud .btn:hover {
+  background: #fffaf0;
+}
+
+.hud .view {
+  top: 16px;
+  right: 16px;
+}
+
+.hud .stand {
+  bottom: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.hud .hint {
+  position: absolute;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  color: #4a3426;
+  background: rgba(255, 250, 240, 0.8);
+  white-space: nowrap;
+}

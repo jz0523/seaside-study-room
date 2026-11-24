@@ -1,0 +1,62 @@
+import { DIMS, seatById, type Layout, type RoomId } from "../layout";
+import { firstPersonPose, thirdPersonPose, type Pose } from "../camera/math";
+import { type Nav } from "../nav/nav";
+
+/** 固定复审机位。全部由布局推出：布局改了，机位跟着走。（参考场景的机位在 probes.ts 里。） */
+export const SHOT_NAMES = [
+  "library-overview",
+  "seated-window",
+  "seated-longtable",
+  "reading-corner",
+  "lounge-window",
+  "terrace",
+  "wall",
+  "third-person",
+] as const;
+export type ShotName = (typeof SHOT_NAMES)[number];
+
+export const isShotName = (name: string): name is ShotName => (SHOT_NAMES as readonly string[]).includes(name);
+
+function seated(seatId: string): Pose {
+  const s = seatById(seatId);
+  return firstPersonPose({ x: s.pos.x, y: s.seatHeight + DIMS.eyeSeatOffset, z: s.pos.z }, s.yaw, -0.08);
+}
+
+export function shotPose(name: ShotName, layout: Layout, wallNav: Nav): Pose {
+  const room = (id: RoomId) => layout.rooms.find((r) => r.id === id)!.rect;
+  switch (name) {
+    case "library-overview": {
+      const r = room("library");
+      return {
+        pos: { x: r.x0 + 0.7, y: 2.5, z: r.z0 + 0.8 },
+        target: { x: r.x0 + (r.x1 - r.x0) * 0.68, y: 0.6, z: r.z0 + (r.z1 - r.z0) * 0.8 },
+      };
+    }
+    case "seated-window":
+      return seated("win-4");
+    case "seated-longtable":
+      return seated("tblA-n-2");
+    case "reading-corner": {
+      const seats = layout.seats.filter((s) => s.group === "read");
+      const cx = seats.reduce((a, s) => a + s.pos.x, 0) / seats.length;
+      const cz = seats.reduce((a, s) => a + s.pos.z, 0) / seats.length;
+      return { pos: { x: cx + 2.4, y: 1.6, z: cz + 1.6 }, target: { x: cx, y: 0.6, z: cz } };
+    }
+    case "lounge-window": {
+      const r = room("lounge");
+      return { pos: { x: r.x0 + 0.8, y: 1.5, z: r.z0 + 0.8 }, target: { x: r.x0 + (r.x1 - r.x0) * 0.7, y: 0.9, z: r.z1 } };
+    }
+    case "terrace": {
+      const r = room("terrace");
+      return { pos: { x: r.x0 + 0.6, y: 1.5, z: r.z0 + 0.5 }, target: { x: r.x1 - 1.5, y: 0.6, z: r.z1 - 0.6 } };
+    }
+    case "wall": {
+      const s = layout.spots.find((p) => p.id === "wall")!;
+      return { pos: { x: s.stand.x - 1.6, y: 1.4, z: s.stand.z }, target: { x: s.stand.x + 0.7, y: 1.4, z: s.stand.z } };
+    }
+    case "third-person": {
+      const { pos, yaw } = layout.spawn;
+      return thirdPersonPose({ x: pos.x, y: DIMS.eyeStand - 0.15, z: pos.z }, yaw, -0.35, 3.6, wallNav);
+    }
+  }
+}
