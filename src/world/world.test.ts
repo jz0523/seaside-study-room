@@ -152,9 +152,16 @@ describe("Picker", () => {
   });
 
   test("table tops never pick a chair", () => {
-    // 长桌 A：x 2.8–6.4，z 4.45–5.55；椅子在 x = 3.4 / 4.6 / 5.8，桌子两侧
-    for (const x of [3.4, 4.6, 5.8])
-      for (const z of [4.5, 5.5]) expect(down(x, z)).toBeNull();
+    // 每把桌边的椅子：取离它最近的那条桌沿内侧 1 cm 的点（最容易落进拾取半径的地方），从正上方拾取必须是空
+    const tables = LAYOUT.obstacles.filter((o) => o.kind === "table" && o.id.startsWith("table-"));
+    const chairs = LAYOUT.seats.filter((q) => q.group === "tblA" || q.group === "tblB");
+    expect(chairs.length).toBeGreaterThan(0);
+    for (const c of chairs) {
+      const t = tables.find((o) => c.pos.x > o.rect.x0 && c.pos.x < o.rect.x1)!;
+      const x = Math.min(Math.max(c.pos.x, t.rect.x0 + 0.01), t.rect.x1 - 0.01);
+      const z = Math.min(Math.max(c.pos.z, t.rect.z0 + 0.01), t.rect.z1 - 0.01);
+      expect(down(x, z), `${c.id} vs ${t.id} edge at (${x.toFixed(2)}, ${z.toFixed(2)})`).toBeNull();
+    }
   });
 
   test("floor beside a chair is a floor pick", () => {

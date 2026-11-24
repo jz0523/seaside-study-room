@@ -24,7 +24,7 @@ import { sunDir } from "./sun";
  *
  * 锁定于 M1（2026-11-24）：sun 1.5 / hemi 1.9 / fill 0.3；颜色 sun 0xfff1d6、hemi 天 0xfffcf0 地 0xfff6e6、fill 0xfff4e0
  * 读数（ref）：floorSun 213.1，floorShade 171.6，cubeShadow 171.6，wallShade 190.5，sphereLit 133.3，sphereDark 105.9
- * 读数（library-overview）：ceiling 193.9，southPier 202.7，midWall 202.7，画面平均亮度 182.0
+ * 读数（library-overview）：ceiling 193.9，southPier 202.7，midWall 202.7，画面平均亮度 180.1
  */
 export const LIGHT: Readonly<Record<"sun" | "hemi" | "fill", number>> = { sun: 1.5, hemi: 1.9, fill: 0.3 };
 export type LightName = keyof typeof LIGHT;
@@ -188,6 +188,9 @@ export function fitSunShadow(bounds: Aabb, toSun: V3, opts: ShadowFitOptions = {
  * 规则：薄道具（地毯、书、纸、叶子、窗帘）要么做成至少 2 cm 厚的封闭体，
  * 要么设 castShadow = false；若仍然发暗（贴着别的投影体），再设 receiveShadow = false。
  * 不要用 shadowSide = THREE.DoubleSide 让单面薄片投影：在正偏移下它会给自己投上影。
+ * 规则：受阳光照射的表面下方 1.5 cm 内不能有重合或内部面：要么焊成一个封闭体，要么互相插入至少 2 cm。
+ * 原因：阴影通道渲染背面且带正偏移，表面下方 1.5 cm 内的内部面会被当成遮挡物，在表面上投出 4–10 mm 的虚线接缝
+ * （墙体曾因相邻盒子的重合端面出现这种接缝，现在墙网格只有外表面，见 world/shell.ts 的 wallSurface）。
  */
 const SHADOW_BIAS_TEXELS = 2.4;
 const SHADOW_NORMAL_BIAS_M = 0;

@@ -6,7 +6,10 @@ export type UiActions = { onStand(): void; onToggleView(): void };
 
 export function App({ store, actions }: { store: Store<UiState>; actions: UiActions }) {
   const [s, setS] = useState(store.get());
-  useEffect(() => store.subscribe(setS), [store]);
+  useEffect(() => {
+    setS(store.get()); // 渲染到订阅之间 store 可能已经变过
+    return store.subscribe(setS);
+  }, [store]);
   const tr = (key: StringKey) => t(s.lang, key);
   // 点完按钮立刻失焦，否则之后按空格 / 回车会再次触发这个按钮。
   const press = (fn: () => void) => (e: MouseEvent) => {

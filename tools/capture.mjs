@@ -9,7 +9,6 @@ setTimeout(() => {
   process.exit(2);
 }, 120_000).unref();
 
-const SHOTS = ["library-overview", "seated-window", "seated-longtable", "seated-sofa", "seated-lounger", "reading-corner", "lounge-window", "terrace", "wall", "third-person"];
 const out = path.join(ROOT, "shots");
 fs.mkdirSync(out, { recursive: true });
 
@@ -20,7 +19,9 @@ try {
   await withPage(server.url + "/", async ({ page, gpu }) => {
     console.log("GPU:", gpu);
     if (/swiftshader|llvmpipe|software/i.test(gpu)) console.warn("WARNING: software rendering; shots are still valid but slow");
-    for (const name of SHOTS) {
+    const names = await page.evaluate(() => window.__shotNames()); // 机位名单只在 src/app/shots.ts 定义一份
+    if (names.length === 0) throw new Error("no shot names reported by the page");
+    for (const name of names) {
       if (!(await page.evaluate((n) => window.__shot(n), name))) throw new Error("unknown shot: " + name);
       await page.screenshot({ path: path.join(out, name + ".png") });
       console.log("shot", name);

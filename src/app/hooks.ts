@@ -11,7 +11,7 @@ import { t, type StringKey } from "../i18n/strings";
 import { type PlaceholderAvatar } from "../avatar/placeholder";
 import { sceneProbes, sphereProbes, type RefPlacement } from "./probes";
 import { type Store, type UiState } from "./store";
-import { isShotName, shotPose } from "./shots";
+import { SHOT_NAMES, isShotName, shotPose } from "./shots";
 
 type Sample = { r: number; g: number; b: number; luma: number; sd: number; onScreen: boolean };
 type Point = [number, number, number];
@@ -28,6 +28,8 @@ declare global {
     __background(): [number, number, number];
     /** 当前机位一帧的统计：平均亮度、亮度 ≥ 253 / < 40 的像素百分比、任一通道（R、G 或 B）≥ 253 的像素百分比。 */
     __frameStats(): { mean: number; pctOver253: number; pctUnder40: number; pctAnyChannelOver253: number };
+    /** 全部命名机位（来自 shots.ts 的 SHOT_NAMES），截图工具据此遍历，新机位不会被漏掉。 */
+    __shotNames(): string[];
     __info(): { calls: number; triangles: number };
     /** yaw：玩家朝向；camYaw：镜头 yaw（rig.yaw）。 */
     __state(): {
@@ -99,6 +101,7 @@ const HOOK_NAMES = [
   "__background",
   "__frameStats",
   "__info",
+  "__shotNames",
   "__state",
   "__setLight",
   "__refProbes",
@@ -201,6 +204,7 @@ export function installHooks(ctx: HookContext): () => void {
     const n = w * h;
     return { mean: sum / n, pctOver253: (over / n) * 100, pctUnder40: (under / n) * 100, pctAnyChannelOver253: (channelOver / n) * 100 };
   };
+  window.__shotNames = () => [...SHOT_NAMES];
   window.__info = () => {
     ctx.render();
     return { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles };

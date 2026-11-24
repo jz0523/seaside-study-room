@@ -67,8 +67,3 @@ export function clampSeatedLook(yaw: number, pitch: number, seatYaw: number): { 
   return { yaw: seatYaw + off, pitch: clamp(pitch, SEATED_PITCH_MIN, SEATED_PITCH_MAX) };
 }
 
-const mix3 = (a: V3, b: V3, k: number): V3 => ({ x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, z: a.z + (b.z - a.z) * k });
-
-export function mixPose(a: Pose, b: Pose, k: number): Pose {
-  return { pos: mix3(a.pos, b.pos, k), target: mix3(a.target, b.target, k) };
-}

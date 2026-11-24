@@ -9,6 +9,7 @@ import { Picker } from "../world/picking";
 import { detectLang, t } from "../i18n/strings";
 import { mountUi, unmountUi } from "../ui/mount";
 import { installHooks, type Sim } from "./hooks";
+import { pixelRatio } from "../env/renderer";
 import { buildScene } from "./scene";
 import { createStore, type UiState } from "./store";
 
@@ -73,6 +74,7 @@ function boot(): App {
     renderer.render(scene, camera);
   };
   const resize = () => {
+    renderer.setPixelRatio(pixelRatio()); // 窗口拖到另一块屏幕时 devicePixelRatio 会变
     renderer.setSize(window.innerWidth, window.innerHeight, false);
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();

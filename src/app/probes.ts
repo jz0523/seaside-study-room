@@ -114,7 +114,7 @@ export function refPlacement(layout: Layout): RefPlacement {
 export type SceneProbes = { ceiling: V3; southPier: V3; midWall: V3 };
 
 const SCENE_PROBE_SKIN = 0.005; // 探针离表面多远（m），在表面的受光一侧
-const SCENE_WALL_Y = 1.8; // 两个墙面探针的高度（m）：高过所有占位家具（最高的吧台 0.95 m），又在窗楣以下
+const SCENE_WALL_Y = 1.8; // 两个墙面探针的高度（m），在窗楣以下。占位家具里最高的是 3.5 m 的书架，但它们贴着北墙和西墙，不在这两个探针前面；是否被挡由 probes.test.ts 的视线检查把关
 
 /**
  * library-overview 机位的场景探针，全部由布局推出：
