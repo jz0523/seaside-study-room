@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { LAYOUT, seatById } from "../layout";
+import { DIMS, LAYOUT, seatById } from "../layout";
 import { type Nav } from "../nav/nav";
 import { type Phase, type PlayerController } from "../player/controller";
 import { type CamMode, type CameraRig } from "../camera/rig";
@@ -30,7 +30,19 @@ declare global {
     __frameStats(): { mean: number; pctOver253: number; pctUnder40: number; pctAnyChannelOver253: number };
     __info(): { calls: number; triangles: number };
     /** yaw：玩家朝向；camYaw：镜头 yaw（rig.yaw）。 */
-    __state(): { phase: Phase; seatId: string | null; mode: CamMode; x: number; z: number; yaw: number; camYaw: number };
+    __state(): {
+      phase: Phase;
+      seatId: string | null;
+      mode: CamMode;
+      x: number;
+      z: number;
+      yaw: number;
+      camYaw: number;
+      /** 真实 THREE 相机的世界坐标，以及镜头当前的 pitch。 */
+      cam: { x: number; y: number; z: number; pitch: number };
+      /** 占位小人当前是否可见（第一人称入座时应为 false）。 */
+      avatarVisible: boolean;
+    };
     __setLight(name: LightName, k: number): void;
     /** 仅 ?ref=1：灯光探针的世界坐标（球面探针按参考相机位置计算）。 */
     __refProbes(): Record<string, Point>;
@@ -43,6 +55,8 @@ declare global {
     /** 静态布局事实（只读，给测试用）。 */
     __world(): {
       spawn: { x: number; z: number; yaw: number };
+      /** 坐姿眼睛比座面高多少（DIMS.eyeSeatOffset）：座位眼高 = seatHeight + eyeSeatOffset。 */
+      eyeSeatOffset: number;
       seats: Array<{ id: string; kind: string; group: string; pos: { x: number; z: number }; approach: { x: number; z: number }; yaw: number; seatHeight: number }>;
     };
     /** 世界点在页面上的坐标（CSS 像素，当前相机）；onScreen 表示在画面内且在相机前方。 */
@@ -199,6 +213,8 @@ export function installHooks(ctx: HookContext): () => void {
     z: player.state.pos.z,
     yaw: player.state.yaw,
     camYaw: rig.yaw,
+    cam: { x: camera.position.x, y: camera.position.y, z: camera.position.z, pitch: rig.pitch },
+    avatarVisible: ctx.avatar.group.visible,
   });
   window.__setLight = (name, k) => ctx.lights.scale(name, k);
   window.__refProbes = () => {
@@ -219,6 +235,7 @@ export function installHooks(ctx: HookContext): () => void {
   };
   window.__world = () => ({
     spawn: { x: LAYOUT.spawn.pos.x, z: LAYOUT.spawn.pos.z, yaw: LAYOUT.spawn.yaw },
+    eyeSeatOffset: DIMS.eyeSeatOffset,
     seats: LAYOUT.seats.map((s) => ({
       id: s.id,
       kind: s.kind,

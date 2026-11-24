@@ -269,6 +269,14 @@ async function stepSit(c) {
   const s = await c.state();
   check(s.phase === "seated" && s.seatId === seat.id, `seated at ${seat.id} after ${samples.at(-1).t} ms (phase ${s.phase}, seat ${s.seatId})`);
   check(await c.standBtn.isVisible(), "the stand button is visible");
+  // 入座后真实相机：朝向座位、眼睛在座面之上 eyeSeatOffset、自己的小人隐藏（等镜头过渡 0.7 s 走完）。
+  await c.page.waitForTimeout(500);
+  const q = await c.state();
+  const dy = Math.abs(adiff(q.camYaw, seat.yaw));
+  check(dy < 0.05, `seated: the camera faces the seat's direction (camYaw ${f2(q.camYaw)} vs seat yaw ${f2(seat.yaw)}, off by ${f2(dy)} rad)`);
+  const wantEye = seat.seatHeight + c.world.eyeSeatOffset;
+  check(Math.abs(q.cam.y - wantEye) <= 0.03, `seated: the camera is at eye height ${f2(q.cam.y)} m (expected ${f2(wantEye)} ±0.03)`);
+  check(q.avatarVisible === false, `seated in first person: the own avatar is hidden (avatarVisible ${q.avatarVisible})`);
 }
 
 async function stepSeated(c) {
@@ -330,6 +338,9 @@ async function stepStand(c) {
   check(!(await c.standBtn.isVisible()), "the stand button is hidden again");
   const off = Math.hypot(free.x - seat.approach.x, free.z - seat.approach.z);
   check(off < 0.1, `stood up at ${seat.id}'s approach point (${f2(free.x)}, ${f2(free.z)}; ${f2(off)} m from (${f2(seat.approach.x)}, ${f2(seat.approach.z)}))`);
+  await c.page.waitForTimeout(800); // 镜头拉回第三人称
+  const back = await c.state();
+  check(back.mode === "third" && back.avatarVisible === true, `back in third person the avatar is visible again (mode ${back.mode}, avatarVisible ${back.avatarVisible})`);
 }
 
 async function stepHud(c) {

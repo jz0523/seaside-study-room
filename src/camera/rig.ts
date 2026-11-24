@@ -9,8 +9,10 @@ const THIRD_PITCH: [number, number] = [-1.1, -0.05];
 const FIRST_PITCH: [number, number] = [-1.2, 1.2];
 const DIST: [number, number] = [1.6, 5];
 export const THIRD_DEFAULT_PITCH = -0.25;
+/** 第三人称默认镜头距离（米）。 */
+export const THIRD_DEFAULT_DIST = 3.6;
 const FIRST_DEFAULT_PITCH = -0.1;
-const SEATED_DEFAULT_PITCH = -0.12;
+export const SEATED_DEFAULT_PITCH = -0.12;
 /** 第三 / 第一人称过渡（以及入座时视线转向）用的时间，秒。比入座动画（0.8 s）略短。 */
 export const BLEND_TIME = 0.7;
 const smoothstep = (t: number) => t * t * (3 - 2 * t);
@@ -19,13 +21,13 @@ const SHOW_AVATAR_BEYOND = 1.05;
 /** 单帧时间步上限（秒），防止切后台回来后一步跳过头。 */
 export const MAX_DT = 0.1;
 /** 第三人称注视点比眼睛低多少。 */
-const FOCUS_DROP = 0.15;
+export const FOCUS_DROP = 0.15;
 /** 相机被墙推近后，退回原距离的速度（越大越快）。 */
 const RELEASE_RATE = 4;
 
 export class CameraRig {
   mode: CamMode = "third";
-  dist = 3.6;
+  dist = THIRD_DEFAULT_DIST;
   private _yaw = 0;
   private thirdYaw = 0;
   private offset0 = { yaw: 0, pitch: 0 };

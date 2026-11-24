@@ -1,6 +1,6 @@
 import { DIMS, seatById, type Layout, type RoomId } from "../layout";
 import { firstPersonPose, thirdPersonPose, type Pose } from "../camera/math";
-import { THIRD_DEFAULT_PITCH } from "../camera/rig";
+import { FOCUS_DROP, SEATED_DEFAULT_PITCH, THIRD_DEFAULT_DIST, THIRD_DEFAULT_PITCH } from "../camera/rig";
 import { type Nav } from "../nav/nav";
 
 /** 固定复审机位。全部由布局推出：布局改了，机位跟着走。（参考场景的机位在 probes.ts 里。） */
@@ -22,7 +22,7 @@ export const isShotName = (name: string): name is ShotName => (SHOT_NAMES as rea
 
 function seated(seatId: string): Pose {
   const s = seatById(seatId);
-  return firstPersonPose({ x: s.pos.x, y: s.seatHeight + DIMS.eyeSeatOffset, z: s.pos.z }, s.yaw, -0.08);
+  return firstPersonPose({ x: s.pos.x, y: s.seatHeight + DIMS.eyeSeatOffset, z: s.pos.z }, s.yaw, SEATED_DEFAULT_PITCH);
 }
 
 export function shotPose(name: ShotName, layout: Layout, wallNav: Nav): Pose {
@@ -64,7 +64,7 @@ export function shotPose(name: ShotName, layout: Layout, wallNav: Nav): Pose {
     }
     case "third-person": {
       const { pos, yaw } = layout.spawn;
-      return thirdPersonPose({ x: pos.x, y: DIMS.eyeStand - 0.15, z: pos.z }, yaw, THIRD_DEFAULT_PITCH, 3.6, wallNav);
+      return thirdPersonPose({ x: pos.x, y: DIMS.eyeStand - FOCUS_DROP, z: pos.z }, yaw, THIRD_DEFAULT_PITCH, THIRD_DEFAULT_DIST, wallNav);
     }
   }
 }
