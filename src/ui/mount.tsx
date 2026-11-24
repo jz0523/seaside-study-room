@@ -6,3 +6,7 @@ import "./style.css";
 export function mountUi(root: HTMLElement, store: Store<UiState>, actions: UiActions): void {
   render(<App store={store} actions={actions} />, root);
 }
+
+export function unmountUi(root: HTMLElement): void {
+  render(null, root);
+}

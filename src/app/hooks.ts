@@ -1,0 +1,171 @@
+import * as THREE from "three";
+import { LAYOUT, seatById } from "../layout";
+import { type Nav } from "../nav/nav";
+import { type Phase, type PlayerController } from "../player/controller";
+import { type CamMode, type CameraRig } from "../camera/rig";
+import { type Pose } from "../camera/math";
+import { type LightName, type Lights } from "../env/lights";
+import { sunDir } from "../env/sun";
+import { type Pick } from "../world/picking";
+import { type PlaceholderAvatar } from "../avatar/placeholder";
+import { sphereProbes, type RefPlacement } from "./probes";
+import { isShotName, shotPose } from "./shots";
+
+type Sample = { r: number; g: number; b: number; luma: number; sd: number; onScreen: boolean };
+type Point = [number, number, number];
+
+declare global {
+  interface Window {
+    /** 启动完成（第一帧已渲染）后 resolve；启动抛错则 reject。 */
+    __ready: Promise<void>;
+    /** 切到命名机位并冻结模拟。返回 false 表示机位名无效。 */
+    __shot(name: string): boolean;
+    /** 在当前机位渲染一帧，读取各世界点投影处半径 radius 像素圆盘内的平均颜色。 */
+    __measure(points: Record<string, Point>, radius?: number): Record<string, Sample>;
+    __frameStats(): { mean: number; pctOver253: number; pctUnder40: number };
+    __info(): { calls: number; triangles: number };
+    __state(): { phase: Phase; seatId: string | null; mode: CamMode; x: number; z: number };
+    __setLight(name: LightName, k: number): void;
+    /** 仅 ?ref=1：灯光探针的世界坐标（球面探针按参考相机位置计算）。 */
+    __refProbes(): Record<string, Point>;
+    /** 座位（椅面中心）在页面上的坐标（CSS 像素），给端到端测试点击用。 */
+    __seatScreen(seatId: string): { x: number; y: number };
+    /** 页面坐标处会拾取到什么："seat:<id>" / "floor" / "none"。 */
+    __pickAt(x: number, y: number): string;
+  }
+}
+
+/** 模拟是否被 `__shot` 冻结。主循环和输入处理都读它，所以放在共享对象里。 */
+export type Sim = { frozen: boolean };
+
+export type HookContext = {
+  renderer: THREE.WebGLRenderer;
+  camera: THREE.PerspectiveCamera;
+  canvas: HTMLCanvasElement;
+  lights: Lights;
+  player: PlayerController;
+  rig: CameraRig;
+  avatar: PlaceholderAvatar;
+  ring: THREE.Mesh;
+  uiRoot: HTMLElement;
+  ref: RefPlacement;
+  refMode: boolean;
+  wallNav: Nav;
+  sim: Sim;
+  render(): void;
+  applyPose(pose: Pose): void;
+  eyeY(): number;
+  pickAt(clientX: number, clientY: number): Pick;
+};
+
+const HOOK_NAMES = ["__shot", "__measure", "__frameStats", "__info", "__state", "__setLight", "__refProbes", "__seatScreen", "__pickAt"] as const;
+
+const luma = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+
+/** 安装全部 window.__* 测量 / 测试钩子（`__ready` 除外），返回卸载函数。 */
+export function installHooks(ctx: HookContext): () => void {
+  const { renderer, camera, canvas, player, rig, sim } = ctx;
+
+  const readFrame = () => {
+    const gl = renderer.getContext();
+    const w = gl.drawingBufferWidth;
+    const h = gl.drawingBufferHeight;
+    const buf = new Uint8Array(w * h * 4);
+    ctx.render();
+    gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, buf); // 必须紧跟 render，同一个任务内缓冲区还在
+    return { buf, w, h };
+  };
+
+  window.__shot = (name) => {
+    const pose = name === "ref" && ctx.refMode ? ctx.ref.camera : isShotName(name) ? shotPose(name, LAYOUT, ctx.wallNav) : null;
+    if (!pose) return false;
+    sim.frozen = true;
+    ctx.uiRoot.style.display = "none";
+    ctx.ring.visible = false;
+    ctx.avatar.update(player.state, ctx.eyeY(), true);
+    ctx.applyPose(pose);
+    ctx.render();
+    return true;
+  };
+  window.__measure = (points, radius = 3) => {
+    const { buf, w, h } = readFrame();
+    const out: Record<string, Sample> = {};
+    for (const [name, p] of Object.entries(points)) {
+      const v = new THREE.Vector3(p[0], p[1], p[2]).project(camera);
+      const onScreen = Math.abs(v.x) < 1 && Math.abs(v.y) < 1 && v.z > -1 && v.z < 1;
+      const cx = Math.round((v.x * 0.5 + 0.5) * w);
+      const cy = Math.round((v.y * 0.5 + 0.5) * h);
+      let n = 0;
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let l1 = 0;
+      let l2 = 0;
+      for (let dy = -radius; dy <= radius; dy++)
+        for (let dx = -radius; dx <= radius; dx++) {
+          const px = cx + dx;
+          const py = cy + dy;
+          if (dx * dx + dy * dy > radius * radius || px < 0 || py < 0 || px >= w || py >= h) continue;
+          const i = (py * w + px) * 4;
+          const l = luma(buf[i]!, buf[i + 1]!, buf[i + 2]!);
+          r += buf[i]!;
+          g += buf[i + 1]!;
+          b += buf[i + 2]!;
+          l1 += l;
+          l2 += l * l;
+          n++;
+        }
+      const m = n ? l1 / n : 0;
+      out[name] = n
+        ? { r: r / n, g: g / n, b: b / n, luma: m, sd: Math.sqrt(Math.max(0, l2 / n - m * m)), onScreen }
+        : { r: 0, g: 0, b: 0, luma: 0, sd: 0, onScreen: false };
+    }
+    return out;
+  };
+  window.__frameStats = () => {
+    const { buf, w, h } = readFrame();
+    let sum = 0;
+    let over = 0;
+    let under = 0;
+    for (let i = 0; i < buf.length; i += 4) {
+      const l = luma(buf[i]!, buf[i + 1]!, buf[i + 2]!);
+      sum += l;
+      if (l >= 253) over++;
+      if (l < 40) under++;
+    }
+    const n = w * h;
+    return { mean: sum / n, pctOver253: (over / n) * 100, pctUnder40: (under / n) * 100 };
+  };
+  window.__info = () => {
+    ctx.render();
+    return { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles };
+  };
+  window.__state = () => ({
+    phase: player.state.phase,
+    seatId: player.state.seatId,
+    mode: rig.mode,
+    x: player.state.pos.x,
+    z: player.state.pos.z,
+  });
+  window.__setLight = (name, k) => ctx.lights.scale(name, k);
+  window.__refProbes = () => {
+    // 球面探针只对参考相机有意义：用参考相机位置，而不是当前相机。
+    const sp = sphereProbes(ctx.ref.sphere.center, ctx.ref.sphere.radius, ctx.ref.camera.pos, sunDir());
+    const all = { ...ctx.ref.probes, ...sp };
+    return Object.fromEntries(Object.entries(all).map(([k, v]) => [k, [v.x, v.y, v.z] as Point]));
+  };
+  window.__seatScreen = (seatId) => {
+    const s = seatById(seatId);
+    const v = new THREE.Vector3(s.pos.x, s.seatHeight, s.pos.z).project(camera);
+    const r = canvas.getBoundingClientRect();
+    return { x: r.left + (v.x * 0.5 + 0.5) * r.width, y: r.top + (-v.y * 0.5 + 0.5) * r.height };
+  };
+  window.__pickAt = (x, y) => {
+    const p = ctx.pickAt(x, y);
+    return !p ? "none" : p.kind === "seat" ? `seat:${p.seatId}` : "floor";
+  };
+
+  return () => {
+    for (const name of HOOK_NAMES) delete (window as unknown as Record<string, unknown>)[name];
+  };
+}

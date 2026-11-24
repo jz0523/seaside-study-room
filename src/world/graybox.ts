@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { type Layout, type Seat } from "../layout";
+import { type Layout, type Seat, type Vec2 } from "../layout";
 import { PALETTE } from "../env/palette";
 import { toonMaterial } from "../env/toon";
 import { boxGeometry } from "./shell";
@@ -47,4 +47,12 @@ export function createHoverRing(): THREE.Mesh {
   ring.renderOrder = 10;
   ring.visible = false;
   return ring;
+}
+
+/** 这些分组的座位在占位家具"体积"里（沙发、豆袋、躺椅）：悬停圈若放在座位上会埋进占位盒，改放入座接近点。 */
+const RING_AT_APPROACH = new Set(["sofaA", "sofaB", "bean", "lounger"]);
+
+/** 悬停圈在地面上的位置（x、z）。 */
+export function hoverRingAnchor(seat: Seat): Vec2 {
+  return RING_AT_APPROACH.has(seat.group) ? seat.approach : seat.pos;
 }

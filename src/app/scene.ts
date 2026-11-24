@@ -1,0 +1,51 @@
+import * as THREE from "three";
+import { LAYOUT } from "../layout";
+import { createBackdrop } from "../env/backdrop";
+import { createLights, type Lights } from "../env/lights";
+import { createRenderer } from "../env/renderer";
+import { buildGraybox, createHoverRing } from "../world/graybox";
+import { buildRefScene } from "../world/refscene";
+import { buildShell, type Shell } from "../world/shell";
+import { createPlaceholderAvatar, type PlaceholderAvatar } from "../avatar/placeholder";
+import { refPlacement, type RefPlacement } from "./probes";
+
+export type SceneHandles = {
+  renderer: THREE.WebGLRenderer;
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+  lights: Lights;
+  shell: Shell;
+  /** 参考模式下为 null（只有参考物，没有家具）。 */
+  graybox: THREE.Mesh | null;
+  avatar: PlaceholderAvatar;
+  ring: THREE.Mesh;
+  ref: RefPlacement;
+};
+
+/** 创建渲染器、场景、相机、灯光和全部内容。静态场景加完之后只触发一次阴影渲染。 */
+export function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boolean }): SceneHandles {
+  // ── 环境层 ──
+  const renderer = createRenderer(canvas);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.05, 600);
+  createBackdrop(scene);
+  const xs = LAYOUT.rooms.flatMap((r) => [r.rect.x0, r.rect.x1]);
+  const zs = LAYOUT.rooms.flatMap((r) => [r.rect.z0, r.rect.z1]);
+  const [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
+  const lights = createLights(scene, { cx: (x0 + x1) / 2, cz: (z0 + z1) / 2, half: Math.max(x1 - x0, z1 - z0) / 2 + 3 });
+
+  // ── 内容层 ──
+  const shell = buildShell(LAYOUT);
+  scene.add(shell.group);
+  const ref = refPlacement(LAYOUT);
+  const graybox = opts.refMode ? null : buildGraybox(LAYOUT);
+  if (graybox) scene.add(graybox);
+  if (opts.refMode) scene.add(buildRefScene(ref));
+  const avatar = createPlaceholderAvatar();
+  if (!opts.refMode) scene.add(avatar.group);
+  const ring = createHoverRing();
+  scene.add(ring);
+  renderer.shadowMap.needsUpdate = true; // 静态场景：阴影只算这一次（整个静态场景都加完之后）
+
+  return { renderer, scene, camera, lights, shell, graybox, avatar, ring, ref };
+}

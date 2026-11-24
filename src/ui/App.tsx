@@ -24,9 +24,11 @@ export function App({ store, actions }: { store: Store<UiState>; actions: UiActi
           {tr("stand")}
         </button>
       )}
-      <div class="hint" data-testid="hint">
-        {tr(hint)}
-      </div>
+      {(s.phase === "free" || s.phase === "seated") && (
+        <div class="hint" data-testid="hint">
+          {tr(hint)}
+        </div>
+      )}
     </div>
   );
 }

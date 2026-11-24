@@ -21,3 +21,35 @@ test("seated shots sit at the seat's eye point and look where the seat faces", (
   expect(p.pos).toEqual({ x: seat.pos.x, y: seat.seatHeight + DIMS.eyeSeatOffset, z: seat.pos.z });
   expect(p.target.z).toBeGreaterThan(p.pos.z); // win-4 面朝 +z（海）
 });
+
+test("each room shot looks at its subject from where it should", () => {
+  const rect = (id: "library" | "lounge" | "terrace") => LAYOUT.rooms.find((r) => r.id === id)!.rect;
+  const inside = (r: { x0: number; x1: number; z0: number; z1: number }, p: { x: number; z: number }) =>
+    p.x > r.x0 && p.x < r.x1 && p.z > r.z0 && p.z < r.z1;
+
+  const overview = shotPose("library-overview", LAYOUT, wallNav);
+  expect(inside(rect("library"), overview.target), "overview target").toBe(true);
+
+  const lounge = shotPose("lounge-window", LAYOUT, wallNav);
+  const loungeSouth = LAYOUT.walls.find((w) => w.id === "lounge-s")!;
+  expect(inside(rect("lounge"), lounge.pos), "lounge pos").toBe(true);
+  expect(lounge.target.z).toBeCloseTo(loungeSouth.at, 6);
+
+  const terrace = shotPose("terrace", LAYOUT, wallNav);
+  expect(inside(rect("terrace"), terrace.pos), "terrace pos").toBe(true);
+  expect(inside(rect("terrace"), terrace.target), "terrace target").toBe(true);
+
+  const read = LAYOUT.seats.filter((s) => s.group === "read");
+  const cx = read.reduce((a, s) => a + s.pos.x, 0) / read.length;
+  const cz = read.reduce((a, s) => a + s.pos.z, 0) / read.length;
+  const corner = shotPose("reading-corner", LAYOUT, wallNav);
+  expect(Math.hypot(corner.target.x - cx, corner.target.z - cz)).toBeLessThan(0.5);
+
+  const wall = shotPose("wall", LAYOUT, wallNav);
+  expect(wall.target.x).toBeGreaterThanOrEqual(22.9);
+  expect(inside(rect("lounge"), wall.pos), "wall pos").toBe(true);
+
+  const seat = seatById("tblA-n-2");
+  const long = shotPose("seated-longtable", LAYOUT, wallNav);
+  expect(long.pos).toEqual({ x: seat.pos.x, y: seat.seatHeight + DIMS.eyeSeatOffset, z: seat.pos.z });
+});

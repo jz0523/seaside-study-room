@@ -4,7 +4,8 @@ body {
   height: 100%;
   overflow: hidden;
   background: #bfe6f5;
-  font-family: "Nunito", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  user-select: none;
+  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
 }
 
 #scene {
@@ -37,6 +38,11 @@ body {
   cursor: pointer;
 }
 
+.hud .btn:focus-visible {
+  outline: 3px solid #4a3426;
+  outline-offset: 2px;
+}
+
 .hud .btn:hover {
   background: #fffaf0;
 }
@@ -63,4 +69,15 @@ body {
   color: #4a3426;
   background: rgba(255, 250, 240, 0.8);
   white-space: nowrap;
+}
+
+#ui.boot-failed {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+  font-size: 16px;
+  color: #4a3426;
 }

@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { describe, expect, test } from "vitest";
 import { LAYOUT, seatById } from "../layout";
 import { shellSolidAt } from "../env/sun";
-import { buildGraybox } from "./graybox";
+import { buildGraybox, hoverRingAnchor } from "./graybox";
 import { Picker, seatPickRadius } from "./picking";
 import { buildShell, wallBoxes } from "./shell";
 
@@ -188,5 +188,20 @@ describe("budget guard", () => {
     const meshes = [...(shell.group.children as THREE.Mesh[]), gray];
     const tris = meshes.reduce((a, m) => a + (m.geometry.index ? m.geometry.index.count : m.geometry.getAttribute("position").count) / 3, 0);
     expect(tris).toBeLessThan(5000);
+  });
+});
+
+describe("hoverRingAnchor", () => {
+  test("sofa, bean and lounger seats anchor at the approach point; chairs at the seat", () => {
+    for (const group of ["sofaA", "sofaB", "bean", "lounger"]) {
+      const s = LAYOUT.seats.find((x) => x.group === group)!;
+      expect(s, group).toBeDefined();
+      expect(hoverRingAnchor(s), group).toEqual(s.approach);
+    }
+    for (const group of ["win", "tblA", "read", "stool"]) {
+      const s = LAYOUT.seats.find((x) => x.group === group);
+      if (s) expect(hoverRingAnchor(s), group).toEqual(s.pos);
+    }
+    expect(hoverRingAnchor(seatById("win-4"))).toEqual(seatById("win-4").pos);
   });
 });
