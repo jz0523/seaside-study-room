@@ -19,7 +19,11 @@ export function twoStepRamp(): THREE.DataTexture {
 
 const cache = new Map<number, THREE.MeshToonMaterial>();
 
-/** 按颜色缓存的两级卡通材质。相同颜色共用一个材质实例。 */
+/**
+ * 按颜色缓存的两级卡通材质。相同颜色共用一个材质实例。
+ * 返回的材质被所有同色调用者共享，不要修改它；需要变体（贴图、side、透明）时，
+ * 请新建 `MeshToonMaterial` 并设 `gradientMap: twoStepRamp()`。
+ */
 export function toonMaterial(color: number): THREE.MeshToonMaterial {
   let m = cache.get(color);
   if (!m) {

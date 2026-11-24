@@ -8,14 +8,14 @@ import { sunDir } from "./sun";
  *   hemi —— 天光 + 地面反光，负责室内整体亮度
  *   fill —— 从西北上方来的无影补光，模拟房间内的反弹光，让背阴处仍有形体
  */
-export const LIGHT = { sun: 1.9, hemi: 1.3, fill: 0.57 };
+export const LIGHT: Readonly<Record<"sun" | "hemi" | "fill", number>> = { sun: 1.9, hemi: 1.3, fill: 0.57 };
 export type LightName = keyof typeof LIGHT;
 
 export type Lights = {
   sun: THREE.DirectionalLight;
   hemi: THREE.HemisphereLight;
   fill: THREE.DirectionalLight;
-  /** 把某盏灯设为它基准强度的 k 倍（测量用，k = 0 即关掉）。 */
+  /** 把某盏灯设为它基准强度的 k 倍（测量用，k = 0 即关掉）。k 是相对 `LIGHT` 里的基准值而言。 */
   scale(name: LightName, k: number): void;
 };
 
@@ -36,8 +36,11 @@ export function createLights(scene: THREE.Scene, bounds: { cx: number; cz: numbe
   cam.near = 1;
   cam.far = 90;
   cam.updateProjectionMatrix();
-  sun.shadow.bias = -0.0005;
-  sun.shadow.normalBias = 0.02;
+  // 阴影通道渲染背面，所以封闭实体几乎不需要偏移。bias 以 NDC 深度计，
+  // 沿光线约 bias × (far − near) 米（此处约 0.9 cm）。最终值看灯光门截图再定：
+  // 只有东向墙（N·L = 0.31）上出现阴影斑纹时才调大。
+  sun.shadow.bias = -0.0001;
+  sun.shadow.normalBias = 0.01;
 
   const hemi = new THREE.HemisphereLight(0xfdf6e8, 0xf3e6cf, LIGHT.hemi);
   hemi.name = "hemi";
