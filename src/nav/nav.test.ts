@@ -218,6 +218,9 @@ describe("cell indexing", () => {
 
 describe("more coverage", () => {
   test("windows block the player grid", () => {
+    // 下面两点周围没有家具，只有窗在挡路
+    expect(isFree(nav, 14.0, 8.3)).toBe(false); // mid 墙窗中央
+    expect(isFree(nav, 15.5, 6.5)).toBe(false); // lounge-s 落地玻璃中央
     expect(isFree(nav, 5.3, 9.95)).toBe(false);
     expect(findPath(nav, spawn, { x: 5.3, z: 11.5 })).toBeNull();
   });
