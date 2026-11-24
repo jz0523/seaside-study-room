@@ -1,0 +1,154 @@
+// 场景唯一数据源。坐标：x 向东，z 向南（朝海），y 向上，单位米。
+// yaw 的前方向量是 (sin yaw, cos yaw)；yaw = 0 面朝 +z（朝海）。
+
+export type Vec2 = { x: number; z: number };
+export type Rect = { x0: number; z0: number; x1: number; z1: number };
+export type RoomId = "library" | "lounge" | "terrace";
+export type Room = { id: RoomId; rect: Rect; ceiling: number | null };
+/** from / to 是沿墙走向的绝对坐标（axis 为 "x" 时是 x 坐标，为 "z" 时是 z 坐标）。 */
+export type Opening = { kind: "door" | "window"; from: number; to: number; sill: number; head: number };
+/** axis "x"：墙沿 x 方向延伸，位于 z = at；axis "z"：墙沿 z 方向延伸，位于 x = at。 */
+export type Wall = { id: string; axis: "x" | "z"; at: number; from: number; to: number; height: number; openings: Opening[] };
+export type ObstacleKind = "table" | "counter" | "shelf" | "sofa" | "lounger" | "planter";
+export type Obstacle = { id: string; kind: ObstacleKind; rect: Rect; height: number };
+export type Seat = {
+  id: string;
+  kind: "study" | "rest";
+  group: string;
+  pos: Vec2;
+  yaw: number;
+  /** 入座前站立的可行走点，也是起身后回到的点。 */
+  approach: Vec2;
+  seatHeight: number;
+};
+export type Spot = { id: "tea" | "wall"; stand: Vec2; yaw: number };
+export type Layout = {
+  rooms: Room[];
+  walls: Wall[];
+  obstacles: Obstacle[];
+  seats: Seat[];
+  spots: Spot[];
+  spawn: { pos: Vec2; yaw: number };
+};
+
+export const DIMS = {
+  wallThickness: 0.2,
+  playerRadius: 0.25,
+  avatarHeight: 1.4,
+  eyeStand: 1.25,
+  /** 入座时眼睛高度 = 座面高度 + 这个值 */
+  eyeSeatOffset: 0.62,
+  seatHeight: 0.4,
+  tableHeight: 0.66,
+} as const;
+
+export const forward = (yaw: number): Vec2 => ({ x: Math.sin(yaw), z: Math.cos(yaw) });
+
+const SEA = 0; // 面朝 +z
+const LAND = Math.PI; // 面朝 -z
+const EAST = Math.PI / 2; // 面朝 +x
+const WEST = -Math.PI / 2; // 面朝 -x
+
+const r2 = (v: number) => Math.round(v * 100) / 100;
+const rect = (x0: number, z0: number, x1: number, z1: number): Rect => ({ x0, z0, x1, z1 });
+const win = (from: number, to: number): Opening => ({ kind: "window", from, to, sill: 0.9, head: 3.0 });
+const glass = (from: number, to: number): Opening => ({ kind: "window", from, to, sill: 0.05, head: 3.2 });
+const door = (from: number, to: number, head: number): Opening => ({ kind: "door", from, to, sill: 0, head });
+
+/** approach 为数字时：站在座位"身后"这么远（负数表示站在身前，用于靠墙的沙发）。 */
+function seat(
+  id: string,
+  kind: Seat["kind"],
+  group: string,
+  x: number,
+  z: number,
+  yaw: number,
+  approach: number | Vec2,
+  seatHeight: number = DIMS.seatHeight,
+): Seat {
+  const f = forward(yaw);
+  const a = typeof approach === "number" ? { x: r2(x - f.x * approach), z: r2(z - f.z * approach) } : approach;
+  return { id, kind, group, pos: { x: r2(x), z: r2(z) }, yaw, approach: a, seatHeight };
+}
+
+const windowSeats = Array.from({ length: 8 }, (_, i) =>
+  seat(`win-${i + 1}`, "study", "win", 1.6 + (i * 10.8) / 7, 8.85, SEA, 0.65),
+);
+
+const tableSeats = (id: string, cx: number): Seat[] =>
+  [-1.2, 0, 1.2].flatMap((dx, i) => [
+    seat(`${id}-n-${i + 1}`, "study", id, cx + dx, 4.05, SEA, 0.6),
+    seat(`${id}-s-${i + 1}`, "study", id, cx + dx, 5.95, LAND, 0.6),
+  ]);
+
+const readingSeats = [
+  seat("read-w", "study", "read", 1.2, 2.2, EAST, 0.6),
+  seat("read-e", "study", "read", 3.2, 2.2, WEST, 0.6),
+  seat("read-n", "study", "read", 2.2, 1.2, SEA, 0.6),
+  seat("read-s", "study", "read", 2.2, 3.2, LAND, 0.6),
+];
+
+const restSeats = [
+  seat("sofaA-1", "rest", "sofaA", 19.5, 0.75, SEA, -0.8, 0.38),
+  seat("sofaA-2", "rest", "sofaA", 20.5, 0.75, SEA, -0.8, 0.38),
+  seat("sofaB-1", "rest", "sofaB", 14.65, 1.7, EAST, -0.8, 0.38),
+  seat("sofaB-2", "rest", "sofaB", 14.65, 2.7, EAST, -0.8, 0.38),
+  seat("bean-1", "rest", "bean", 19.5, 3.4, SEA, 0.6, 0.25),
+  seat("bean-2", "rest", "bean", 20.9, 3.6, SEA, 0.6, 0.25),
+  seat("stool-1", "rest", "stool", 20.4, 5.55, SEA, 0.6, 0.62),
+  seat("stool-2", "rest", "stool", 21.25, 5.55, SEA, 0.6, 0.62),
+  seat("stool-3", "rest", "stool", 22.1, 5.55, SEA, 0.6, 0.62),
+  seat("lounger-1", "rest", "lounger", 15.2, 8.3, SEA, { x: 15.95, z: 8.3 }, 0.3),
+  seat("lounger-2", "rest", "lounger", 16.9, 8.3, SEA, { x: 17.65, z: 8.3 }, 0.3),
+  seat("lounger-3", "rest", "lounger", 21.4, 8.3, SEA, { x: 22.15, z: 8.3 }, 0.3),
+];
+
+const lounger = (id: string, x: number): Obstacle => ({ id, kind: "lounger", rect: rect(x - 0.35, 7.5, x + 0.35, 9.4), height: 0.35 });
+
+export const LAYOUT: Layout = {
+  rooms: [
+    { id: "library", rect: rect(0, 0, 14, 10), ceiling: 3.6 },
+    { id: "lounge", rect: rect(14, 0, 23, 6.5), ceiling: 3.6 },
+    { id: "terrace", rect: rect(14, 6.5, 23, 10), ceiling: null },
+  ],
+  walls: [
+    { id: "lib-n", axis: "x", at: 0, from: 0, to: 14, height: 3.6, openings: [] },
+    { id: "lib-w", axis: "z", at: 0, from: 0, to: 10, height: 3.6, openings: [] },
+    { id: "lib-s", axis: "x", at: 10, from: 0, to: 14, height: 3.6, openings: [win(0.7, 3.3), win(4.0, 6.6), win(7.4, 10.0), win(10.7, 13.3)] },
+    { id: "mid", axis: "z", at: 14, from: 0, to: 10, height: 3.6, openings: [door(3.5, 5.9, 2.4), win(7.2, 9.4)] },
+    { id: "lounge-n", axis: "x", at: 0, from: 14, to: 23, height: 3.6, openings: [] },
+    { id: "lounge-e", axis: "z", at: 23, from: 0, to: 6.5, height: 3.6, openings: [] },
+    { id: "lounge-s", axis: "x", at: 6.5, from: 14, to: 23, height: 3.6, openings: [glass(14.3, 17.4), door(17.5, 19.5, 2.6), glass(19.6, 22.7)] },
+    { id: "rail-s", axis: "x", at: 10, from: 14, to: 23, height: 1.0, openings: [] },
+    { id: "rail-e", axis: "z", at: 23, from: 6.5, to: 10, height: 1.0, openings: [] },
+  ],
+  obstacles: [
+    { id: "counter-window", kind: "counter", rect: rect(0.8, 9.25, 13.2, 9.8), height: DIMS.tableHeight },
+    { id: "table-a", kind: "table", rect: rect(2.8, 4.45, 6.4, 5.55), height: DIMS.tableHeight },
+    { id: "table-b", kind: "table", rect: rect(7.6, 4.45, 11.2, 5.55), height: DIMS.tableHeight },
+    { id: "side-table", kind: "table", rect: rect(1.9, 1.9, 2.5, 2.5), height: 0.5 },
+    { id: "bookshelf", kind: "shelf", rect: rect(4.6, 0.1, 13.6, 0.55), height: 3.0 },
+    { id: "tea-counter", kind: "counter", rect: rect(15, 0.1, 18, 0.7), height: 0.9 },
+    { id: "sofa-a", kind: "sofa", rect: rect(19.0, 0.2, 21.0, 1.1), height: 0.75 },
+    { id: "sofa-b", kind: "sofa", rect: rect(14.2, 1.2, 15.1, 3.2), height: 0.75 },
+    { id: "bar-counter", kind: "counter", rect: rect(19.9, 5.95, 22.6, 6.3), height: 0.95 },
+    lounger("lounger-1", 15.2),
+    lounger("lounger-2", 16.9),
+    lounger("lounger-3", 21.4),
+    { id: "planter", kind: "planter", rect: rect(22.2, 6.8, 22.7, 7.3), height: 0.9 },
+  ],
+  seats: [...windowSeats, ...tableSeats("tblA", 4.6), ...tableSeats("tblB", 9.4), ...readingSeats, ...restSeats],
+  spots: [
+    { id: "tea", stand: { x: 16.5, z: 1.25 }, yaw: LAND },
+    { id: "wall", stand: { x: 22.3, z: 3.25 }, yaw: EAST },
+  ],
+  spawn: { pos: { x: 1.2, z: 5.0 }, yaw: EAST },
+};
+
+const SEAT_INDEX = new Map(LAYOUT.seats.map((s) => [s.id, s]));
+
+export function seatById(id: string): Seat {
+  const s = SEAT_INDEX.get(id);
+  if (!s) throw new Error(`unknown seat: ${id}`);
+  return s;
+}
