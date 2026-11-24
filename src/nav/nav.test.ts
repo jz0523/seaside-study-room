@@ -168,6 +168,19 @@ describe("sealed pockets", () => {
     expect(isFree(nav, end.x, end.z)).toBe(true);
   });
 
+  test("the see-through terrace rails still block", () => {
+    for (const id of ["rail-s", "rail-e"]) {
+      const w = LAYOUT.walls.find((q) => q.id === id)!;
+      const o = w.openings[Math.floor(w.openings.length / 2)]!;
+      const mid = (o.from + o.to) / 2;
+      const [x, z] = w.axis === "x" ? [mid, w.at - 0.05] : [w.at - 0.05, mid];
+      expect(isFree(nav, x, z), id).toBe(false);
+    }
+    const w = LAYOUT.walls.find((q) => q.id === "rail-s")!;
+    const o = w.openings[Math.floor(w.openings.length / 2)]!;
+    expect(findPath(nav, spawn, { x: (o.from + o.to) / 2, z: 11 })).toBeNull();
+  });
+
   test("a blocked spawn throws", () => {
     const bad = { ...LAYOUT, spawn: { ...LAYOUT.spawn, pos: { x: 4.6, z: 5.0 } } };
     expect(() => buildNav(bad)).toThrow("spawn is not walkable");

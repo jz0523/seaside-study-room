@@ -15,7 +15,22 @@ describe("wallBoxes", () => {
   });
 
   test("a wall along z swaps the axes", () => {
-    expect(wallBoxes(wall("rail-e"))).toEqual([{ min: [22.9, 0, 6.5], max: [23.1, wall("rail-e").height, 10] }]);
+    // rail-e now has openings (see-through rail), so the solid z-axis wall under test is lounge-e
+    expect(wallBoxes(wall("lounge-e"))).toEqual([{ min: [22.9, 0, 0], max: [23.1, wall("lounge-e").height, 6.5] }]);
+  });
+
+  test("the see-through terrace rail is a kerb plus a handrail per opening, and nothing enters an opening", () => {
+    const w = wall("rail-s");
+    const boxes = wallBoxes(w);
+    for (const o of w.openings) {
+      expect(boxes.some((b) => b.min[0] === o.from && b.max[0] === o.to && b.min[1] === 0 && b.max[1] === o.sill), "kerb").toBe(true);
+      expect(boxes.some((b) => b.min[0] === o.from && b.max[0] === o.to && b.min[1] === o.head && b.max[1] === w.height), "handrail").toBe(true);
+      for (const b of boxes) {
+        const overlapsAlong = b.min[0] < o.to - 1e-6 && b.max[0] > o.from + 1e-6;
+        const overlapsHeight = b.min[1] < o.head - 1e-6 && b.max[1] > o.sill + 1e-6;
+        expect(overlapsAlong && overlapsHeight).toBe(false);
+      }
+    }
   });
 
   test("windows leave a sill box and a lintel box; no box enters an opening", () => {

@@ -184,6 +184,42 @@ describe("critic round 1 decisions", () => {
   });
 });
 
+describe("critic acceptance", () => {
+  const rails = () => ["rail-s", "rail-e"].map((id) => LAYOUT.walls.find((w) => w.id === id)!);
+
+  test("terrace rails stay 0.6 m high but are see-through: window openings over a kerb, under a handrail", () => {
+    for (const w of rails()) {
+      expect(w.height, w.id).toBe(0.6);
+      expect(w.openings.length, w.id).toBeGreaterThanOrEqual(1);
+      for (const o of w.openings) {
+        expect(o.kind, w.id).toBe("window");
+        expect(o.sill, w.id).toBeLessThanOrEqual(0.06);
+        expect(o.head, w.id).toBeGreaterThanOrEqual(0.5);
+        expect(o.head, w.id).toBeLessThanOrEqual(0.56);
+      }
+      const open = w.openings.reduce((s, o) => s + (o.to - o.from), 0);
+      expect(open / (w.to - w.from), w.id).toBeGreaterThanOrEqual(0.85);
+    }
+  });
+
+  test("no rail-s post (or end post) stands within 0.6 m of a lounger seat in x", () => {
+    const w = rails()[0];
+    const posts: [number, number][] = [[w.from, w.openings[0].from]];
+    for (let i = 1; i < w.openings.length; i++) posts.push([w.openings[i - 1].to, w.openings[i].from]);
+    posts.push([w.openings[w.openings.length - 1].to, w.to]);
+    for (const s of LAYOUT.seats.filter((q) => q.group === "lounger"))
+      for (const [a, b] of posts) {
+        const d = s.pos.x < a ? a - s.pos.x : s.pos.x > b ? s.pos.x - b : 0;
+        expect(d, `${s.id} vs post ${a}-${b}`).toBeGreaterThanOrEqual(0.6);
+      }
+  });
+
+  test("posts between openings are at most 0.08 m wide", () => {
+    for (const w of rails())
+      for (let i = 1; i < w.openings.length; i++) expect(w.openings[i].from - w.openings[i - 1].to, w.id).toBeLessThanOrEqual(0.08 + 1e-9);
+  });
+});
+
 function rectOf(x0: number, z0: number, x1: number, z1: number): Rect {
   return { x0, z0, x1, z1 };
 }

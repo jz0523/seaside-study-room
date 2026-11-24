@@ -60,6 +60,22 @@ const win = (from: number, to: number, sill = 0.9): Opening => ({ kind: "window"
 /** 自习室南墙的窗台：比窗边台面（DIMS.tableHeight）高 4 cm，低于入座眼高，坐下就能看到海。 */
 const LIB_SILL = 0.7;
 const glass = (from: number, to: number): Opening => ({ kind: "window", from, to, sill: 0.05, head: 3.2 });
+/**
+ * 通透栏杆：矮墙（0.6 m）里开一排 window 洞，剩下 5 cm 地脚 + 0.52–0.60 m 扶手 + 立柱。
+ * posts 为立柱中心坐标（数组），或立柱个数（等分）；两端各留 endPost 的实心段。
+ * window 洞不可通行，相机格网又忽略 2 m 以下的墙，所以导航与相机行为不变。
+ */
+function railBays(from: number, to: number, posts: number | number[], { post = 0.06, endPost = 0.13 } = {}): Opening[] {
+  const a = from + endPost;
+  const b = to - endPost;
+  const centers = Array.isArray(posts)
+    ? posts
+    : Array.from({ length: posts }, (_, i) => a + ((i + 1) * (b - a)) / (posts + 1));
+  const edges = [a, ...centers.flatMap((c) => [c - post / 2, c + post / 2]), b];
+  const out: Opening[] = [];
+  for (let i = 0; i < edges.length; i += 2) out.push({ kind: "window", from: r2(edges[i]), to: r2(edges[i + 1]), sill: 0.05, head: 0.52 });
+  return out;
+}
 const door = (from: number, to: number, head: number): Opening => ({ kind: "door", from, to, sill: 0, head });
 
 /** approach 为数字时：站在座位"身后"这么远（负数表示站在身前，用于靠墙的沙发）。 */
@@ -129,8 +145,8 @@ export const LAYOUT: Layout = {
     { id: "lounge-n", axis: "x", at: 0, from: 14, to: 23, height: 3.6, openings: [] },
     { id: "lounge-e", axis: "z", at: 23, from: 0, to: 6.5, height: 3.6, openings: [] },
     { id: "lounge-s", axis: "x", at: 6.5, from: 14, to: 23, height: 3.6, openings: [glass(14.3, 17.4), door(17.5, 19.5, 2.6), glass(19.6, 22.7)] },
-    { id: "rail-s", axis: "x", at: 10, from: 14, to: 23, height: 0.6, openings: [] },
-    { id: "rail-e", axis: "z", at: 23, from: 6.5, to: 10, height: 0.6, openings: [] },
+    { id: "rail-s", axis: "x", at: 10, from: 14, to: 23, height: 0.6, openings: railBays(14, 23, [15.9, 17.7, 19.5, 20.7]) }, // 立柱避开躺椅 x = 15.2 / 16.9 / 21.4 至少 0.6 m
+    { id: "rail-e", axis: "z", at: 23, from: 6.5, to: 10, height: 0.6, openings: railBays(6.5, 10, 1) },
   ],
   // 椅子、凳子、豆袋故意不算障碍物：玩家走到 seat.approach，可以穿过空椅子。
   obstacles: [
