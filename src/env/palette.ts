@@ -79,8 +79,8 @@ export const FLAT = {
   seaNear: 0xa6d6e4,
   /** 离岸 3–15 m 的浅水往这个青绿混（参考图 2 浪头升起处的绿松石色）。 */
   seaGreen: 0x56ccc7,
-  /** 每道浪峰紧靠海一侧的深色一笔。 */
-  seaStroke: 0x3aa0dc,
+  /** 每道浪峰紧靠海一侧的深色一笔（偏青绿，不是紫蓝）。 */
+  seaStroke: 0x3fb4d8,
   foam: 0xf6faf8,
   foamSoft: 0xd4f2f0,
   glint: 0xfaf6e0,

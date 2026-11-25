@@ -574,15 +574,22 @@ describe("sand and sea", () => {
       expect(src).toContain("#include <colorspace_fragment>");
       expect(src).not.toMatch(/sin\s*\(dot/);
     }
-    expect(SAND_FRAG).toContain("step(shoreFloor(vWorld.xz), uLevel + SHORE_WET_MARGIN)");
+    // 湿沙到干沙是 0.5 m 宽的柔和过渡（smoothstep），不是 step 的硬线
+    expect(SAND_FRAG).toContain("1.0 - smoothstep(SHORE_WET_MARGIN, SHORE_WET_MARGIN + SHORE_WET_SOFT, shoreFloor(vWorld.xz) - uLevel)");
+    expect(SAND_FRAG).not.toMatch(/step\(shoreFloor/);
     expect(SEA_FRAG).toContain("float depth = uLevel - shoreFloor(vWorld.xz);");
-    expect(SEA_FRAG).toContain("if (depth < 0.0) discard;");
+    // 水线外侧多留一个像素，和湿沙做抗锯齿混合（不再是硬 discard 的 1 像素台阶）
+    expect(SEA_FRAG).toContain("if (depth < -fwD) discard;");
+    expect(SEA_FRAG).toContain("smoothstep(-fwD * 0.5, fwD * 0.5, depth)");
+    expect(SEA_FRAG.match(/float fwD = /g)).toHaveLength(1);
   });
   it("the sea edges are anti-aliased with screen-space derivatives: foam bands, crests, dark strokes and glints have no hard step()", () => {
     // 水边的两条沫带：smoothstep over fwidth(depth)；宽度 = 原宽（0.045 / 0.018）× 0 到 1.5 的沿岸噪声，有断口，比一像素窄时淡出
     expect(SEA_FRAG).toContain("float fwD = max(fwidth(depth), 0.00001);");
-    expect(SEA_FRAG).toContain("1.0 - smoothstep(0.045 - fwD * 0.5, 0.045 + fwD * 0.5, depth)");
-    expect(SEA_FRAG).toContain("1.0 - smoothstep(0.018 - fwD * 0.5, 0.018 + fwD * 0.5, depth)");
+    expect(SEA_FRAG).toContain("float wSoft = 0.045 * 1.5 * smoothstep(0.22, 0.75, foamNS);");
+    expect(SEA_FRAG).toContain("float wFoam = 0.018 * 1.5 * smoothstep(0.3, 0.8, foamNF);");
+    expect(SEA_FRAG).toContain("(1.0 - smoothstep(wSoft - fwD * 0.5, wSoft + fwD * 0.5, depth)) * clamp(wSoft / fwD, 0.0, 1.0)");
+    expect(SEA_FRAG).toContain("(1.0 - smoothstep(wFoam - fwD * 0.5, wFoam + fwD * 0.5, depth)) * clamp(wFoam / fwD, 0.0, 1.0)");
     expect(SEA_FRAG).not.toMatch(/step\(depth/);
     // 浪线：以浪峰为中心、宽 wPx 像素的盒子覆盖率，距离用 fwidth(cyc) 换算成像素；宽度 < 1 像素时整体淡出
     expect(SEA_FRAG).toContain("float fw = max(fwidth(cyc), 0.0001);");
@@ -597,15 +604,20 @@ describe("sand and sea", () => {
   it("the wave lines undulate (high-frequency along-shore phase noise), break into segments, thin out with distance, and have a dark stroke behind the crest", () => {
     expect(SEA_FRAG).toContain("float und = ");
     expect(SEA_FRAG).toContain("n * 4.0 + und");
-    expect(SEA_FRAG).toContain("float seg = smoothstep(0.33, 0.58, shoreNoise(");
+    // 浪线数量约两倍（空间频率 5.2 → 10.4），时间项同比缩放：传播速度不变
+    expect(SEA_FRAG).toContain("float cyc = (qy * 10.4 - uTime * 1.00 + n * 4.0 + und) / 6.2832;");
+    expect(SEA_FRAG).toContain("float seg = smoothstep(0.33, 0.58, segN);");
     expect(SEA_FRAG).toContain("float keep = step(shoreHash(vec2(waveId, 7.0)), mix(0.45, 1.0, thick));");
     expect(SEA_FRAG).toContain("float wPx = mix(1.4, 5.0, thick) * seg");
     expect(SEA_FRAG).toContain("* horizon;"); // 靠近地平线时在混叠之前就消失
-    expect(SEA_FRAG).toContain("col = mix(col, uStroke, dark * 0.55);");
+    expect(SEA_FRAG).toContain("col = mix(col, uStroke, dark * 0.70);");
+    // 深色一笔：同一个段噪声的更高门槛（落在白线之内、更短），紧贴白线（从白线边缘起，没有缝），软边（smoothstep，不是 clamp 的盒子）
+    expect(SEA_FRAG).toContain("float segDark = smoothstep(0.50, 0.64, segN);");
+    expect(SEA_FRAG).toContain("float dark = smoothstep(-0.5, 0.9, behind) * (1.0 - smoothstep(2.0, 4.5, behind))");
     // 深色一笔画在白线之前（白线盖在它上面）
     expect(SEA_FRAG.indexOf("uStroke, dark")).toBeLessThan(SEA_FRAG.indexOf("uFoam, crest"));
     // 深色一笔在海一侧（dpx 为负的一侧）
-    expect(SEA_FRAG).toContain("float behind = -dpx - (wPx * 0.5 + 0.5);");
+    expect(SEA_FRAG).toContain("float behind = -dpx - wPx * 0.5;");
   });
   it("the sea mixes toward the green-turquoise colour 3–15 m from the shore, from palette uniforms", () => {
     expect(SEA_FRAG).toContain("uGreen, 0.50 * smoothstep(2.0, 4.0, off) * (1.0 - smoothstep(12.0, 18.0, off))");

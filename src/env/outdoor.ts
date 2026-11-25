@@ -572,7 +572,11 @@ const SAND_START = -60;
 const SEA_GREEN_MIX = 0.5;
 /** 浪线最宽处（像素，近处）；深色一笔的浓度；水边两条沫带的宽（水深 m，坡度 0.045：0.045 ≈ 1.0 m、0.018 ≈ 0.4 m）；反光格子被点亮的概率。 */
 const WAVE_MAX_PX = 5;
-const STROKE_MIX = 0.55;
+/** 浪线的空间频率（相位 / qy）：原来 5.2，现在两倍，屏幕上两道浪线相隔约 12 像素；时间项按同样的比例缩放，传播速度不变。 */
+const WAVE_FREQ = 10.4;
+const STROKE_MIX = 0.7;
+/** 深色一笔的段门槛（同一个段噪声的 smoothstep 边）：比白线（0.33–0.58）高，长度约白线的 60 %。 */
+const DARK_SEG = [0.5, 0.64] as const;
 const FOAM_SOFT_W = 0.045;
 const FOAM_W = 0.018;
 const GLINT_DENSITY = 0.4;
@@ -625,8 +629,9 @@ varying vec3 vWorld;
 ${PAINT_GLSL}
 ${SHORE_GLSL}
 void main() {
-	// 湿沙：水位以上 SHORE_WET_MARGIN 以内（潮水刚退的那一带），边缘跟着扇贝形的水线走
-	float wet = step(shoreFloor(vWorld.xz), uLevel + SHORE_WET_MARGIN);
+	// 湿沙：水位以上 SHORE_WET_MARGIN 以内（潮水刚退的那一带），边缘跟着扇贝形的水线走；
+	// 往干沙一侧是 SHORE_WET_SOFT（约 0.5 m）宽的柔和过渡，不是一条硬线（也就没有 1 像素的台阶）
+	float wet = 1.0 - smoothstep(SHORE_WET_MARGIN, SHORE_WET_MARGIN + SHORE_WET_SOFT, shoreFloor(vWorld.xz) - uLevel);
 	vec3 col = mix(uDry, uWet, wet);
 	float sandMod = (paintWash(vWorld.xz * 0.6) * uPaintAmt.x + paintGrain(gl_FragCoord.xy) * uPaintAmt.y) * uPaint;
 	sandMod = min(sandMod, max(0.0, 0.97 / max(max(col.r, col.g), max(col.b, 0.004)) - 1.0)); // 干沙的 R 通道离 255 很近：只往暗处调
@@ -644,7 +649,7 @@ void main() {
 export const SEA_FRAG = /* glsl */ `
 #include <common>
 uniform vec3 uFar; uniform vec3 uMid; uniform vec3 uNear; uniform vec3 uGreen; uniform vec3 uStroke;
-uniform vec3 uFoam; uniform vec3 uFoamSoft; uniform vec3 uGlint;
+uniform vec3 uFoam; uniform vec3 uFoamSoft; uniform vec3 uGlint; uniform vec3 uWet;
 uniform float uLevel; uniform float uTime; uniform vec2 uSunXZ; // uSunXZ：指向太阳的水平单位向量
 varying vec3 vWorld;
 ${PAINT_GLSL}
@@ -652,7 +657,8 @@ ${SHORE_GLSL}
 void main() {
 	float dist = distance(cameraPosition.xz, vWorld.xz);
 	float depth = uLevel - shoreFloor(vWorld.xz);
-	if (depth < 0.0) discard;                                   // 沙面露出水的地方
+	float fwD = max(fwidth(depth), 0.00001);
+	if (depth < -fwD) discard;                                  // 沙面露出水的地方（水线外侧多留约一个像素，用来和湿沙做抗锯齿混合）
 	float off = max(0.0, vWorld.z - SHORE_Z);                   // 离静水线多远（m）
 	// 由近到远：近岸浅青 → 青蓝 → 远处天蓝（参考图实测的三个色）。平滑过渡，不是色带。
 	// 视线只有 1.25 m 高：离岸 60 m 的水面已经只比地平线低 1°（十几个像素），所以渐变要在最近的几十米里走完，
@@ -670,31 +676,39 @@ void main() {
 	float stroke2 = shoreNoise(vec2(qx * 0.22 + 11.0, qy * 1.3 + uTime * 0.07)) - 0.5;
 	col *= 1.0 + (stroke * 0.26 + stroke2 * 0.12) * uPaint;
 	// 向岸推进的白浪线：每一道浪是一段一段的、宽窄不一、两头收尖；近处粗、远处细而稀、靠近地平线时在混叠之前就消失
-	float horizon = smoothstep(0.10, 0.45, qy);
+	float horizon = smoothstep(0.25, 0.7, qy); // 线密度翻倍后，两道线只隔约 12 像素：离地平线 5 像素（qy 0.25）以内整体淡出，免得混叠
 	float thick = smoothstep(1.0, 5.0, qy);
 	// 沿岸方向的高频起伏叠在相位上：线是弯的，不是尺子线
 	float und = (shoreNoise(vec2(qx * 0.22 + 5.0, qy * 0.7 + 2.0)) - 0.5) * 2.0 + (shoreNoise(vec2(qx * 0.7 + 9.0, qy * 1.9)) - 0.5) * 0.8;
-	float cyc = (qy * 5.2 - uTime * 0.5 + n * 4.0 + und) / 6.2832;
+	float cyc = (qy * ${WAVE_FREQ.toFixed(1)} - uTime * ${(WAVE_FREQ * 0.096).toFixed(2)} + n * 4.0 + und) / 6.2832;
 	float waveId = floor(cyc + 0.5);
 	float dc = cyc - waveId;                                    // 到浪峰的周期数，负 = 海一侧
 	float fw = max(fwidth(cyc), 0.0001);                        // 一个像素对应的周期数
 	float dpx = dc / fw;                                        // 到浪峰的像素数（带符号）
 	// 线宽（像素）：段（40–150 像素长，边缘由 smoothstep 收尖）× 细变化 × 稀疏（远处有的浪整条不画）× 远近
-	float seg = smoothstep(0.33, 0.58, shoreNoise(vec2(qx * 0.16 + waveId * 13.7, waveId * 3.1)));
+	float segN = shoreNoise(vec2(qx * 0.16 + waveId * 13.7, waveId * 3.1));
+	float seg = smoothstep(0.33, 0.58, segN);
+	// 深色一笔只画在白线的一部分上（同一个噪声取更高的门槛，所以它一定落在白线之内，长度约白线的 60 %）
+	float segDark = smoothstep(${DARK_SEG[0].toFixed(2)}, ${DARK_SEG[1].toFixed(2)}, segN);
 	float fine = shoreNoise(vec2(qx * 0.55 + waveId * 5.3, waveId * 1.7 + 4.0));
 	float keep = step(shoreHash(vec2(waveId, 7.0)), mix(0.45, 1.0, thick));
 	float wPx = mix(1.4, ${WAVE_MAX_PX.toFixed(1)}, thick) * seg * (0.45 + 0.55 * fine) * keep * horizon;
 	// 抗锯齿：覆盖率 = 以浪峰为中心、宽 wPx 像素的盒子与当前像素的重叠；宽度不到 1 像素时整体淡出，所以线是从 0 渐渐长出来的
 	float crest = clamp(wPx * 0.5 + 0.5 - abs(dpx), 0.0, 1.0) * smoothstep(0.0, 1.0, wPx);
 	// 紧靠浪峰海一侧的深色一笔：浪峰边缘之后 0.5–5 像素
-	float behind = -dpx - (wPx * 0.5 + 0.5);
-	float dark = clamp(behind, 0.0, 1.0) * clamp(5.0 - behind, 0.0, 1.0) * smoothstep(0.0, 2.0, wPx);
+	// 紧贴白线（没有缝）：从白线海一侧的边缘起，软边渐入、约 3 像素后软边渐出；两头由 segDark 收尖
+	float behind = -dpx - wPx * 0.5;
+	float dark = smoothstep(-0.5, 0.9, behind) * (1.0 - smoothstep(2.0, 4.5, behind)) * smoothstep(0.0, 2.0, wPx) * segDark;
 	col = mix(col, uStroke, dark * ${STROKE_MIX.toFixed(2)});
 	col = mix(col, uFoam, crest * 0.9);
 	// 水边的沫：两个具名的值，边缘用屏幕空间导数做一像素的软边（不是 step 的台阶）
-	float fwD = max(fwidth(depth), 0.00001);
-	col = mix(col, uFoamSoft, 1.0 - smoothstep(${FOAM_SOFT_W.toFixed(3)} - fwD * 0.5, ${FOAM_SOFT_W.toFixed(3)} + fwD * 0.5, depth)); // 约 1.0 m 宽
-	col = mix(col, uFoam, 1.0 - smoothstep(${FOAM_W.toFixed(3)} - fwD * 0.5, ${FOAM_W.toFixed(3)} + fwD * 0.5, depth));                    // 约 0.4 m 宽
+	// 两条沫带的宽度沿岸被噪声调制：0 到 1.5 倍的原宽（有断口），两条带各用各的噪声；比一个像素还窄时整体淡出
+	float foamNS = shoreNoise(vec2(vWorld.x * 0.33 + 7.0, 1.0)) * 0.65 + shoreNoise(vec2(vWorld.x * 0.9 + 2.0, 4.0)) * 0.35;
+	float foamNF = shoreNoise(vec2(vWorld.x * 0.45 + 19.0, 9.0)) * 0.7 + shoreNoise(vec2(vWorld.x * 1.1 + 3.0, 2.0)) * 0.3;
+	float wSoft = ${FOAM_SOFT_W.toFixed(3)} * 1.5 * smoothstep(0.22, 0.75, foamNS); // 最宽约 1.5 m
+	float wFoam = ${FOAM_W.toFixed(3)} * 1.5 * smoothstep(0.3, 0.8, foamNF);       // 最宽约 0.6 m
+	col = mix(col, uFoamSoft, (1.0 - smoothstep(wSoft - fwD * 0.5, wSoft + fwD * 0.5, depth)) * clamp(wSoft / fwD, 0.0, 1.0));
+	col = mix(col, uFoam, (1.0 - smoothstep(wFoam - fwD * 0.5, wFoam + fwD * 0.5, depth)) * clamp(wFoam / fwD, 0.0, 1.0));
 	// 阳光反光：只在朝太阳方向的一条窄带里；每个格子（约 31 × 6.5 像素）里最多一个软边的小椭圆，不是平行四边形，也不是逐像素的雪花
 	vec2 toFrag = normalize(vWorld.xz - cameraPosition.xz);
 	float path = smoothstep(0.94, 0.995, dot(toFrag, uSunXZ));
@@ -709,7 +723,10 @@ void main() {
 	col = mix(col, uGlint, glint);
 	// 纸纹：白沫和反光的通道离 255 只有几级，纸纹在它们上面只许往暗处调（和 cel 材质同一个上限 0.97）
 	float seaMod = min(paintGrain(gl_FragCoord.xy) * uPaintAmt.y * uPaint, max(0.0, 0.97 / max(max(col.r, col.g), max(col.b, 0.004)) - 1.0));
-	gl_FragColor = vec4(col * (1.0 + seaMod), 1.0);
+	// 水线的抗锯齿：水线两侧各约半个像素，从海混到下面的湿沙（和沙着色器同一个颜色、同一层纸）；海面本身只留到水线外侧一个像素
+	float sandMod = (paintWash(vWorld.xz * 0.6) * uPaintAmt.x + paintGrain(gl_FragCoord.xy) * uPaintAmt.y) * uPaint;
+	sandMod = min(sandMod, max(0.0, 0.97 / max(max(uWet.r, uWet.g), max(uWet.b, 0.004)) - 1.0));
+	gl_FragColor = vec4(mix(uWet * (1.0 + sandMod), col * (1.0 + seaMod), smoothstep(-fwD * 0.5, fwD * 0.5, depth)), 1.0);
 	#include <colorspace_fragment>
 }
 `;
@@ -743,6 +760,7 @@ function seaMesh(water: WaterUniforms): THREE.Mesh {
       uFoam: { value: new THREE.Color(FLAT.foam) },
       uFoamSoft: { value: new THREE.Color(FLAT.foamSoft) },
       uGlint: { value: new THREE.Color(FLAT.glint) },
+      uWet: { value: new THREE.Color(FLAT.sandWet) },
       uSunXZ: { value: new THREE.Vector2(sun.x / h, sun.z / h) },
       uLevel: water.uLevel,
       uTime: water.uTime,

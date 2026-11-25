@@ -19,11 +19,17 @@ export function waterlineZ(wash: number): number {
 }
 /** 湿沙带：水位以上这么高（m）以内的沙是湿的（约 0.67 m 宽）。 */
 export const WET_MARGIN = 0.03;
-/** 判水线时加在海床上的起伏上限（m）：水线的扇贝边最多向海一侧退 0.67 m。 */
-export const SCALLOP = 0.03;
-/** 湿沙带最靠岸的边缘所在的 z（不计扇贝起伏——起伏只会让它更靠海）。 */
+/** 湿沙到干沙的柔和过渡带高度（m）：0.5 m 宽（0.0225 / 坡度 0.045）。过渡带在湿沙带的靠岸一侧，所以湿沙最靠岸的边缘还要再往岸边挪这么多。 */
+export const WET_SOFT = 0.5 * SHORE.slope;
+/**
+ * 判水线时加在海床上的起伏上限（m）：水线的扇贝边最多向海一侧退 2 m（原来 0.67 m 的 3 倍）。
+ * 起伏的波长沿岸约 6–12 m（SHORE_GLSL 里 x 方向的频率 0.16）；z 方向的频率只有 0.2，起伏沿 z 的最大坡度（约 (0.8 × 0.2 + 0.2 × 0.3) × 1.5 × 0.09 = 0.030）
+ * 小于海滩坡度 0.045，所以海床沿 z 仍然单调下降，水线只有一条，不会碎成岛。
+ */
+export const SCALLOP = 0.09;
+/** 湿沙带最靠岸的边缘所在的 z（含柔和过渡带；不计扇贝起伏——起伏只会让它更靠海）。 */
 export function wetEdgeZ(wash: number): number {
-  return waterlineZ(wash) - WET_MARGIN / SHORE.slope;
+  return waterlineZ(wash) - (WET_MARGIN + WET_SOFT) / SHORE.slope;
 }
 
 const f = (v: number) => v.toFixed(4);
@@ -47,11 +53,12 @@ float shoreNoise(vec2 p) {
 	vec2 u = f * f * (3.0 - 2.0 * f);
 	return mix(mix(shoreHash(i), shoreHash(i + vec2(1.0, 0.0)), u.x), mix(shoreHash(i + vec2(0.0, 1.0)), shoreHash(i + vec2(1.0, 1.0)), u.x), u.y);
 }
-// 判水线用的海床：在真实海床上加一个只增不减的起伏（0..SCALLOP），水线因此呈扇贝形。
+// 判水线用的海床：在真实海床上加一个只增不减的起伏（0..SCALLOP，两个倍频：沿岸约 6 m 一格为主、2 m 一格为辅），水线因此呈宽大的扇贝形。
 // 只增不减：水面永远不会"埋"在真实沙面下面被深度测试切成一条直线。
 float shoreFloor(vec2 xz) {
-	return shoreBeach(xz.y) + shoreNoise(xz * vec2(0.55, 0.9)) * ${f(SCALLOP)};
+	return shoreBeach(xz.y) + (shoreNoise(xz * vec2(0.16, 0.2)) * 0.8 + shoreNoise(xz * vec2(0.47, 0.3) + 5.0) * 0.2) * ${f(SCALLOP)};
 }
 const float SHORE_WET_MARGIN = ${f(WET_MARGIN)};
+const float SHORE_WET_SOFT = ${f(WET_SOFT)};
 const float SHORE_Z = ${f(SHORE.shorelineZ)};
 `;
