@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { CEL_AMBIENT, COUNTER_BOARD, PAINT_GLSL, PLANK_BOARD, SHEER_FOLD, SHEER_SOFT, VBOARD, PAINT_UNIFORMS, PLASTER_SLOTS, PLASTER_WASH_CUT, WOOD_GRAIN, celFor, celMaterial, injectFragment, injectVertex, setPaint } from "./cel";
+import { CEL_AMBIENT, COUNTER_BOARD, PAINT_GLSL, PLANK_BOARD, SHEER_FOLD, SHEER_SOFT, VBOARD, VBOARD_BACK, PAINT_UNIFORMS, PLASTER_SLOTS, PLASTER_WASH_CUT, WOOD_GRAIN, celFor, celMaterial, injectFragment, injectVertex, setPaint } from "./cel";
 import { BOARDS } from "../layout";
 import { SLOTS } from "./palette";
 
@@ -124,8 +124,8 @@ describe("cel material", () => {
     expect(PLANK_BOARD.tone).toBeGreaterThanOrEqual(0.12);
     expect(PLANK_BOARD.halfMax).toBeLessThan(0.2);
   });
-  it("the program cache key was bumped for the injected source (cel-v13)", () => {
-    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v13");
+  it("the program cache key was bumped for the injected source (cel-v14)", () => {
+    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v14");
   });
   it("separates the shadow fraction from N·L: shadow edge = smoothstep(0.15, 0.85, key / N·L), terminator = smoothstep(0.02, 0.12, N·L), never a threshold on the product", () => {
     const out = injectFragment(FRAG);
@@ -189,6 +189,20 @@ describe("cel material", () => {
     // 台面：只画朝上的面（前脸 / 倒角上的缝会闪）
     expect(out).toContain("celBU = smoothstep(0.55, 0.85, celA.y);");
     expect(out).toContain("float celSeam = step(fract(celZ / uPlank.x) * uPlank.x, uPlank.y) * celBU;");
+  });
+  it("back panel board tone (round 5): a golden-ratio scalar per board (neighbours always differ by 0.76 or 1.24 of the unit), gated by uPaint; the wainscot keeps the hash + lit / deep mix", () => {
+    const out = injectFragment(FRAG);
+    const vb = out.slice(out.indexOf("#ifdef CEL_VBOARDS"), out.indexOf("celMod += paintGrain(gl_FragCoord.xy) * uPaintAmt.y * 0.5"));
+    const elseAt = vb.indexOf("#else\n\t// 柜台背板");
+    const back = vb.slice(elseAt, vb.indexOf("#endif", elseAt));
+    expect(back).toContain("fract(celBI * " + VBOARD_BACK.golden.toFixed(6));
+    expect(back).toContain("* " + VBOARD_BACK.amp.toFixed(2) + " * uPaint");
+    expect(back).not.toContain("mix(celCol");
+    expect(vb).toContain("#ifdef CEL_VB_ATTR\n\tfloat celVT = (paintHash(celBd + 3.7) - 0.5) * 2.0;"); // 墙裙：原来的哈希
+    // 相邻两板（k, k + 1）的 vt 之差恒为 1.236 或 −0.764（黄金比例序列），不会碰巧一样：逐对核对 60 块板
+    const vt = (k: number) => ((k * VBOARD_BACK.golden + 0.31) % 1) * 2 - 1;
+    for (let k = 0; k < 60; k++) expect(Math.abs(vt(k + 1) - vt(k)), `board ${k}`).toBeGreaterThan(0.7);
+    expect(VBOARD_BACK.amp).toBeGreaterThanOrEqual(0.2); // 旧的只有约 ±0.03（相邻板 102–106）
   });
   it("the vertex shader carries the wainscot board attribute only under CEL_VB_ATTR", () => {
     const out = injectVertex(VERT);

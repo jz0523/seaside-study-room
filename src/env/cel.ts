@@ -94,6 +94,12 @@ export const COUNTER_BOARD = { boards: 3, joint: 2.5, seam: { line: 0.014, darke
  * tone = 每块板色调向 lit / deep 混合的最大比例；stroke = 笔触向下一色带混合的最大比例；halfMin / halfMax = 笔触半宽（m）；wave = 横向起伏（m）。
  */
 export const VBOARD = { tone: 0.3, stroke: 0.5, deepStroke: 0.14, halfMin: 0.012, halfMax: 0.022, wave: 0.004 } as const;
+/**
+ * 柜台背板（vboards）的逐板色调（第 5 轮）：背板在 deep 带里，向 deep 混合 = 没变化，向 lit 混合又只有一半的板有效，相邻板读成几乎一样（亮度 102–106）。
+ * 改成一个标量明暗：板序号走黄金比例序列 fract(k × 0.618…) 映射到 [−1, 1]（相邻两板的差恒为 0.76 或 1.24，不会碰巧相同），线性光里乘 (1 + vt × amp)；
+ * amp 0.24 在亮度约 103 处 ≈ 每单位约 ±10 级，相邻板差实测 7–13 级。墙裙（wainscot）不动，仍是哈希 + 向 lit / deep 混合。
+ */
+export const VBOARD_BACK = { amp: 0.24, golden: 0.618034 } as const;
 
 export type CelVariant = "plain" | "wood" | "planks" | "sheer" | "counter" | "vboards" | "wainscot";
 /** 木地板拼缝：板宽、缝宽、端缝间距（m）、缝的加深比例，以及缝从多远开始淡出、到多远消失（m）。 */
@@ -376,8 +382,13 @@ const FRAG_BODY = /* glsl */ `
 	float celBI = floor(celBX);
 	float celBV = fract(celBX);
 	vec2 celBd = vec2(celBI, celVB.y * 0.731);
+	#ifdef CEL_VB_ATTR
 	float celVT = (paintHash(celBd + 3.7) - 0.5) * 2.0;
 	celCol = mix(celCol, (celVT > 0.0 ? uLit : uDeep) * diffuseColor.rgb, abs(celVT) * ${VBOARD.tone.toFixed(2)} * uPaint);
+	#else
+	// 柜台背板：黄金比例序列的标量明暗，相邻板一定不同，见 VBOARD_BACK
+	celMod += (fract(celBI * ${VBOARD_BACK.golden.toFixed(6)} + 0.31) * 2.0 - 1.0) * ${VBOARD_BACK.amp.toFixed(2)} * uPaint;
+	#endif
 	float celVn = 1.0 + floor(paintHash(celBd + 9.1) * 3.0);
 	float celVS = 0.0;
 	for (int k = 0; k < 3; k++) {
@@ -469,7 +480,7 @@ function build(slot: SlotName, variant: CelVariant, map: THREE.Texture | null): 
     shader.fragmentShader = injectFragment(shader.fragmentShader);
   };
   // 注入的源码对所有水彩材质都一样（defines 已经在 three 自己的缓存键里）；改了注入内容要改这个版本号。
-  m.customProgramCacheKey = () => "cel-v13";
+  m.customProgramCacheKey = () => "cel-v14";
   return m;
 }
 
