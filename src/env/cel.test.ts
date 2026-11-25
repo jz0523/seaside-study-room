@@ -122,8 +122,8 @@ describe("cel material", () => {
     expect(PLANK_BOARD.tone).toBeGreaterThanOrEqual(0.12);
     expect(PLANK_BOARD.halfMax).toBeLessThan(0.2);
   });
-  it("the program cache key was bumped for the injected source (cel-v10)", () => {
-    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v10");
+  it("the program cache key was bumped for the injected source (cel-v12)", () => {
+    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v12");
   });
   it("separates the shadow fraction from N·L: shadow edge = smoothstep(0.15, 0.85, key / N·L), terminator = smoothstep(0.02, 0.12, N·L), never a threshold on the product", () => {
     const out = injectFragment(FRAG);

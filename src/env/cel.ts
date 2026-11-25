@@ -58,10 +58,10 @@ export const PLASTER_SLOTS: ReadonlySet<SlotName> = new Set(["wall", "ceiling"])
  * fold = smoothstep(lo, hi, flank + 低频噪声 × noise)：单条褶的明暗过渡约 1.2–2 cm（褶宽约 10 cm、振幅 1.2–3.2 cm，flank 在 hi − lo = 0.16 内变完）；
  * lo / hi 取在布面积的约 28 % 落在褶影里（实测 GLB 法线：flank 的 72 % 分位在杆段约 0.49、系带段约 0.63、下摆约 0.57）。
  * 褶影把选出的色带混向 fabricSheerFold 的同一色带（uFoldLit / uFoldShade / uFoldDeep）。
- * broad = 整块布上 0.3 m 量级的软斑（同样混向褶色）的最大混合比例：参考图的窗帘是"一整块亮布 + 几道细软的褶影 + 宽而慢的明暗"；wash = 纱槽位晕染幅度的倍数。
+ * broad = 整块布上 0.3 m 量级的软斑（同样混向褶色）的最大混合比例：参考图的窗帘是"一整块亮布 + 几道细软的褶影 + 宽而慢的明暗"；broadDark = 软斑处额外压暗的比例（第 3 轮第 2 版：0.16 → 0.06，布要重新成为房间里最亮的东西）；wash = 纱槽位晕染幅度的倍数（1.0 → 0.6，减少发脏的晕染）。注：布在室内大部分时候不受阳光直射，渲染出来的是 fabricSheer 的 shade 带（#f7e2be，亮度 232，正好是参考图的 229–233）；褶影混向 fabricSheerFold 的 shade（亮度约 198），所以均值 ≈ 232 − 34 × 褶影占比。
  * 假设：窗帘只挂在南墙（celQ 固定取 xy 平面；按法线主轴选平面会在褶的陡侧跳变）。
  */
-export const SHEER_FOLD = { lo: 0.10, hi: 0.55, noise: 0.12, wash: 1.0, broad: 1.0 } as const;
+export const SHEER_FOLD = { lo: 0.28, hi: 0.62, noise: 0.12, wash: 0.6, broad: 0.5, broadDark: 0.06 } as const;
 
 /**
  * 地板 / 露台板（planks 变体）的"每块板自己的色调 + 细木纹笔触"（第 3 轮评审：地板细 sd 2.8–3.4 / 粗 4.6–6.0，参考图 6.9 / 10–30）：
@@ -209,7 +209,7 @@ const FRAG_BODY = /* glsl */ `
 	#endif
 	float celMod = paintWash(celQ) * uPaintAmt.x * uWashK;
 	#ifdef CEL_SHEER
-	celMod -= celBroad * 0.16;
+	celMod -= celBroad * ${SHEER_FOLD.broadDark.toFixed(2)};
 	#endif
 	#if defined(CEL_WOOD) && !defined(CEL_PLANKS)
 	// 木纹：沿 celQ.x 方向拉长的笔触。变暗的那一半不是标量压暗（那会把 #fbe0b2 拉成灰褐色），而是向本槽位的下一个色带混合：
@@ -300,7 +300,7 @@ function build(slot: SlotName, variant: CelVariant, map: THREE.Texture | null): 
     shader.fragmentShader = injectFragment(shader.fragmentShader);
   };
   // 注入的源码对所有水彩材质都一样（defines 已经在 three 自己的缓存键里）；改了注入内容要改这个版本号。
-  m.customProgramCacheKey = () => "cel-v10";
+  m.customProgramCacheKey = () => "cel-v12";
   return m;
 }
 
