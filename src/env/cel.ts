@@ -6,7 +6,7 @@ import { SHEER_SLOTS, SLOTS, WOOD_SLOTS, type SlotName } from "./palette";
  *
  * 选带：
  *   key = N·L × shadow（太阳是白色、强度 π，所以 Lambert 的 directDiffuse 恰好等于它）
- *   key > CEL_AT            → lit
+ *   lit 权重 = smoothstep(0.15, 0.85, key / N·L) × smoothstep(0.02, 0.12, N·L)（阴影边缘与明暗终结线分开，见 FRAG_BODY）
  *   否则，法线·CEL_AMBIENT ≥ 0 → shade
  *   否则                      → deep
  * 第二次分带只看朝向、不看阴影贴图，所以阴影边缘的半影像素不会多渲染出一条中间色带。
@@ -136,7 +136,15 @@ const FRAG_SHEER = /* glsl */ `
 const FRAG_BODY = /* glsl */ `
 {
 	float celKey = reflectedLight.directDiffuse.r / max(diffuseColor.r, 0.004);
+	#if NUM_DIR_LIGHTS > 0
+	// 把 N·L 和阴影分数拆开：key = nl × 阴影分数。阴影边缘只看分数（PCF 的斜坡原样保留，约两个阴影像素宽），
+	// 明暗交界线只看 nl（曲面上是干净的终结线）；原先对乘积取阈值，会把 PCF 斜坡重新压硬，边缘位置还随表面朝向漂移。
+	float celNL = clamp(dot(normal, directionalLights[0].direction), 0.0, 1.0);
+	float celShadow = celKey / max(celNL, 1e-3);
+	float celSun = smoothstep(0.15, 0.85, celShadow) * smoothstep(0.02, 0.12, celNL);
+	#else
 	float celSun = smoothstep(uCelAt - uCelSoft, uCelAt + uCelSoft, celKey);
+	#endif
 	vec3 celN = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
 	float celAmb = step(0.0, dot(celN, uCelAmbient));
 	vec3 celCol = mix(mix(uDeep, uShade, celAmb), uLit, celSun) * diffuseColor.rgb;
@@ -197,7 +205,7 @@ function build(slot: SlotName, variant: CelVariant, map: THREE.Texture | null): 
     shader.fragmentShader = injectFragment(shader.fragmentShader);
   };
   // 注入的源码对所有水彩材质都一样（defines 已经在 three 自己的缓存键里）；改了注入内容要改这个版本号。
-  m.customProgramCacheKey = () => "cel-v6";
+  m.customProgramCacheKey = () => "cel-v7";
   return m;
 }
 

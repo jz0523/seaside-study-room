@@ -94,8 +94,16 @@ describe("cel material", () => {
     expect(celFor("fabricCream").defines ?? {}).not.toHaveProperty("CEL_SHEER");
     expect(celFor("woodHoney").defines).not.toHaveProperty("CEL_SHEER");
   });
-  it("the program cache key was bumped for the injected source (cel-v6)", () => {
-    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v6");
+  it("the program cache key was bumped for the injected source (cel-v7)", () => {
+    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v7");
+  });
+  it("separates the shadow fraction from N·L: shadow edge = smoothstep(0.15, 0.85, key / N·L), terminator = smoothstep(0.02, 0.12, N·L), never a threshold on the product", () => {
+    const out = injectFragment(FRAG);
+    expect(out).toContain("float celNL = clamp(dot(normal, directionalLights[0].direction), 0.0, 1.0);");
+    expect(out).toContain("float celShadow = celKey / max(celNL, 1e-3);");
+    expect(out).toContain("float celSun = smoothstep(0.15, 0.85, celShadow) * smoothstep(0.02, 0.12, celNL);");
+    // 受光权重不再对 key 本身取阈值（#else 分支是没有平行光时的退路）
+    expect(out.slice(0, out.indexOf("#else"))).not.toContain("smoothstep(uCelAt");
   });
   it("the shared noise hash has no sin() (large arguments gave hard straight edges on the GPU) and the wash can be called without screen derivatives", () => {
     expect(PAINT_GLSL).not.toMatch(/\bsin\s*\(/);
