@@ -32,6 +32,14 @@ try {
     await page.screenshot({ path: path.join(out, "ref.png") });
     console.log("shot ref");
   });
+  // 排排站视图（?lineup=1）：自己的页面，机位名单也由该页面报告（lineup = 全部资产，lineup-detail = 六件小资产）
+  await withPage(server.url + "/?lineup=1", async ({ page }) => {
+    for (const name of await page.evaluate(() => window.__shotNames())) {
+      if (!(await page.evaluate((n) => window.__shot(n), name))) throw new Error("lineup shot unavailable: " + name);
+      await page.screenshot({ path: path.join(out, name + ".png") });
+      console.log("shot", name);
+    }
+  });
 } catch (e) {
   console.error(e);
   code = 1;

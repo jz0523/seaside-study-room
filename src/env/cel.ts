@@ -197,6 +197,25 @@ export function celMaterial(slot: SlotName, variant: CelVariant = "plain"): THRE
   return m;
 }
 
+const decalCache = new Map<SlotName, THREE.MeshLambertMaterial>();
+
+/**
+ * 贴在地面上的"贴花"材质（接触贴片）：polygonOffset 把它往相机方向拉一点，不和地板 z-fight。
+ * 单独缓存的一份实例，不改 celMaterial 缓存里的共享材质。
+ */
+export function celDecalMaterial(slot: SlotName): THREE.MeshLambertMaterial {
+  let m = decalCache.get(slot);
+  if (!m) {
+    m = build(slot, "plain", null);
+    m.name = `cel.${slot}.decal`;
+    m.polygonOffset = true;
+    m.polygonOffsetFactor = -1;
+    m.polygonOffsetUnits = -1;
+    decalCache.set(slot, m);
+  }
+  return m;
+}
+
 /** 槽位的默认材质：木头槽位用木纹变体，其余用 plain。家具批次和建筑细部都用它。 */
 export function celFor(slot: SlotName): THREE.MeshLambertMaterial {
   return celMaterial(slot, WOOD_SLOTS.has(slot) ? "wood" : "plain");

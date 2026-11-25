@@ -6,6 +6,10 @@ import { NO_OUTDOOR, createOutdoor } from "../env/outdoor";
 import { buildingBounds, createLights, unionBounds, type Lights } from "../env/lights";
 import { createRenderer } from "../env/renderer";
 import { buildGraybox } from "../world/graybox";
+import { footprints, loadFurniture, type AssetLibrary } from "../world/assets";
+import { buildStaticBatch, type StaticBatch } from "../world/batch";
+import { contactPatches } from "../world/contact";
+import { furniturePlacements } from "../world/placements";
 import { createHoverRing } from "../world/hover";
 import { buildRefScene } from "../world/refscene";
 import { buildArchitecture } from "../world/architecture";
@@ -29,10 +33,21 @@ export type SceneHandles = {
   ref: RefPlacement;
   /** 天空、云、沙滩和海；参考模式下是空环境。 */
   outdoor: Animated;
+  /** 家具 GLB 按槽位合并后的批次；没加载（参考模式、加载失败）时为 null。拾取器的家具目标 = batch.meshes + graybox。 */
+  batch: StaticBatch | null;
+  /** 家具库是否加载成功（失败 = 全部灰盒）。 */
+  assetsLoaded: boolean;
+  /** 已加载进资产库的资产 id（排序）。不一定都摆进了场景：本任务只摆椅子和台面，其余五件只在排排站视图里看。 */
+  assetIds: string[];
 };
 
-/** 创建渲染器、场景、相机、灯光和全部内容。静态场景加完之后只触发一次阴影渲染。 */
-export function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boolean }): SceneHandles {
+export const FURNITURE_URL = import.meta.env.BASE_URL + "assets/models/furniture.glb";
+
+/**
+ * 创建渲染器、场景、相机、灯光和全部内容。静态场景（含异步加载的家具）全部加完之后才触发一次阴影渲染。
+ * forceAssetFail：?assets=fail，只供降级路径的端到端测试。
+ */
+export async function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boolean; forceAssetFail?: boolean }): Promise<SceneHandles> {
   // ── 环境层 ──
   const renderer = createRenderer(canvas);
   const scene = new THREE.Scene();
@@ -51,20 +66,42 @@ export function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boolean }
   const shell = buildShell(LAYOUT, { planks: !opts.refMode });
   scene.add(shell.group);
   const ref = refPlacement(LAYOUT);
-  const built = opts.refMode ? null : buildGraybox(LAYOUT);
-  const graybox = built?.mesh ?? null;
-  if (built) scene.add(built.mesh, built.outline);
   if (opts.refMode) scene.add(buildRefScene(ref));
   else scene.add(buildVines(LAYOUT));
   // 建筑细部：参考场景不加（竖梃的影子会穿过光斑）。必须在 shadowMap.needsUpdate 之前加完。
   const archGroup = opts.refMode ? null : buildArchitecture(LAYOUT);
   if (archGroup) scene.add(archGroup);
   const architecture = archGroup ? (archGroup.children as THREE.Mesh[]) : [];
+  // 家具：参考模式不加载。加载失败（重试一次后）→ 一条警告，整个场景退回灰盒，和没有 GLB 时完全一样。
+  let lib: AssetLibrary | null = null;
+  if (!opts.refMode) {
+    try {
+      lib = await loadFurniture(FURNITURE_URL, { forceFail: opts.forceAssetFail });
+    } catch (e) {
+      console.warn("furniture failed to load; falling back to graybox boxes:", e instanceof Error ? e.message : e);
+    }
+  }
+  let batch: StaticBatch | null = null;
+  if (lib) {
+    const placements = furniturePlacements(LAYOUT);
+    batch = buildStaticBatch(lib, placements);
+    scene.add(batch.group);
+    const patches = contactPatches(
+      placements.filter((p) => lib.has(p.asset)),
+      footprints(lib),
+    );
+    if (patches) scene.add(patches);
+  }
+  // 灰盒只画批次没有真正覆盖到的座位 / 障碍物（逐件降级）
+  const built = opts.refMode ? null : buildGraybox(LAYOUT, { skip: batch?.covered });
+  const graybox = built?.mesh ?? null;
+  if (built) scene.add(built.mesh, built.outline);
   const avatar = createPlaceholderAvatar();
   if (!opts.refMode) scene.add(avatar.group);
   const ring = createHoverRing();
   scene.add(ring);
   renderer.shadowMap.needsUpdate = true; // 静态场景：阴影只算这一次（整个静态场景都加完之后）
 
-  return { renderer, scene, camera, lights, shell, architecture, graybox, avatar, ring, ref, outdoor };
+  const assetIds = lib ? [...lib.keys()].sort() : [];
+  return { renderer, scene, camera, lights, shell, architecture, graybox, avatar, ring, ref, outdoor, batch, assetsLoaded: lib !== null, assetIds };
 }

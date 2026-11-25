@@ -4,7 +4,7 @@
 // 脚本不写死任何布局：出生点、座位、站位点都从 __world() 读，座位在运行时挑第一个从当前视角点得到的。任何一条不过，退出码为 1。
 import fs from "node:fs";
 import path from "node:path";
-import { ROOT, serveDist, withPage } from "./lib/harness.mjs";
+import { ROOT, openPage, serveDist, withPage } from "./lib/harness.mjs";
 
 setTimeout(() => {
   console.error("tool timed out after 120 s");
@@ -175,6 +175,16 @@ async function stepStart(c) {
   check(s.phase === "free" && s.mode === "third" && s.seatId === null, `start: free, third person, no seat (phase ${s.phase}, mode ${s.mode}, seat ${s.seatId})`);
   check(Math.hypot(s.x - sp.x, s.z - sp.z) < 0.05, `start: at the spawn (${f2(s.x)}, ${f2(s.z)}) vs (${f2(sp.x)}, ${f2(sp.z)})`);
   check(Math.abs(adiff(s.yaw, sp.yaw)) < 0.02 && Math.abs(adiff(s.camYaw, sp.yaw)) < 0.02, `start: player yaw ${f2(s.yaw)} and camera yaw ${f2(s.camYaw)} equal the spawn yaw ${f2(sp.yaw)}`);
+}
+
+// 家具库的资产 id 以 manifest 为准（src/world/assets.test.ts 保证它与 ASSET_SPECS 的键集合相同）
+const ASSET_IDS = Object.keys(JSON.parse(fs.readFileSync(path.join(ROOT, "public/assets/models/furniture.manifest.json"), "utf8")));
+
+async function stepAssets(c) {
+  const a = await c.page.evaluate(() => window.__assets());
+  check(a.loaded === true, `the furniture GLB is loaded (loaded ${a.loaded})`);
+  const missing = ASSET_IDS.filter((id) => !a.ids.includes(id));
+  check(ASSET_IDS.length === 7 && missing.length === 0, `all ${ASSET_IDS.length} assets are in the library (missing: ${missing.join(", ") || "none"})`);
 }
 
 async function stepKeyboardWalk(c) {
@@ -443,6 +453,7 @@ try {
       const world = await page.evaluate(() => window.__world());
       const c = makeContext(page, world);
       await runStep(c, "Start", stepStart);
+      await runStep(c, "Assets", stepAssets);
       await runStep(c, "Keyboard walking", stepKeyboardWalk);
       await runStep(c, "Camera drag vs click", stepDrag);
       await runStep(c, "Hover", stepHover);
@@ -485,6 +496,42 @@ try {
       check(d <= 3, `the shaded floor keeps its luma after a context restore (${before.floorShade.luma.toFixed(1)} -> ${after.floorShade.luma.toFixed(1)})`);
       check(Math.abs(after.floorSun.luma - before.floorSun.luma) <= 3, `the sunlit floor keeps its luma after a context restore (${before.floorSun.luma.toFixed(1)} -> ${after.floorSun.luma.toFixed(1)})`);
     });
+    // 降级路径：?assets=fail 强制家具加载失败。页面照常启动，窗边座位用灰盒椅子，仍然点得中、坐得下。
+    // 这一页允许且要求恰好一条降级警告（所以不用 withPage：它会把任何警告当成错误）；其他消息一律算错。
+    {
+      console.log("\nFallback (?assets=fail)");
+      const p = await openPage(server.url + "/?assets=fail");
+      try {
+        const a = await p.page.evaluate(() => window.__assets());
+        check(a.loaded === false && a.ids.length === 0, `the page boots with the furniture failed: loaded ${a.loaded}, ${a.ids.length} ids`);
+        const warns = p.errors.filter((m) => m.startsWith("[console.warning]"));
+        const others = p.errors.filter((m) => !m.startsWith("[console.warning]"));
+        check(warns.length === 1 && /furniture/i.test(warns[0]), `exactly one fallback warning (${warns.length}: ${warns.map((w) => w.slice(0, 80)).join(" | ")})`);
+        check(others.length === 0, `no other errors (${others.join(" | ")})`);
+        const world = await p.page.evaluate(() => window.__world());
+        const c = makeContext(p.page, world);
+        await runStep(c, "Fallback: window seat", async (c) => {
+          const pick = async () => {
+            for (const s of c.world.seats.filter((x) => x.group === "win")) {
+              const q = await c.seatScreen(s.id);
+              if (!(await c.reachable(q.x, q.y))) continue;
+              if ((await c.pickAt(q.x, q.y)) === `seat:${s.id}`) return s;
+            }
+            return null;
+          };
+          const seat = await c.withRotation(pick, "no window seat is clickable on the fallback page");
+          const q = await c.seatScreen(seat.id);
+          const t0 = Date.now();
+          await c.page.mouse.click(q.x, q.y);
+          await c.sampleUntil((x) => x.phase === "seated", { t0 });
+          const s = await c.state();
+          check(s.phase === "seated" && s.seatId === seat.id, `the graybox chair at ${seat.id} is clickable and sit-able (phase ${s.phase}, seat ${s.seatId})`);
+        });
+        check(p.errors.filter((m) => m.startsWith("[console.warning]")).length === 1, "still exactly one warning after playing on the fallback page");
+      } finally {
+        await p.browser.close();
+      }
+    }
     // 没有错误：withPage 在 fn 之后若收集到页面错误会抛出
     check(true, "no page errors or console errors/warnings");
   } catch (e) {

@@ -21,6 +21,13 @@ node blender/inspect_glb.mjs public/assets/models/furniture.glb --nodes [--part 
 - 每个零件是封闭实体，零件互相插入 ≥ 2 cm（或做成一个整体）；会投影的零件最薄 ≥ 2 cm，更薄的用 `_nocast`。`kit.check()` 在每次构建时检查非流形边、法线朝向（有向体积 > 0）、包围盒最薄处，失败则构建中止。
 - 大平面是平的（倒角修改器开 `harden_normals`，实测平面顶点法线精确为 (0,1,0)），倒角和圆柱是圆滑的。
 
+## 运行时（Task 10）
+
+- `src/world/assets.ts` 的 `libraryFromScene` 用 `node.name.endsWith("_nocast")`（并查网格名、几何体名）判断不投影；`src/world/assets.test.ts` 里用 `GLTFLoader.parse` 解析真 GLB，断言椅子恰好 7 根杆、书恰好 6 个封面被判为不投影——命名约定在运行时确实成立。
+- 材质名 `pal.<槽位>`；未知槽位 → `console.warn` + `placeholder`；`pal.glow` → 不受光的 `FLAT.lampGlow`。
+- 资产门（`src/world/assets.test.ts`）读磁盘上的 GLB 与 manifest，另外强制：每个节点都没有变换（Blender 已烘进顶点）；厚度 < 2 cm 的零件必须以 `_nocast` 结尾；椅子最高零件在 −Z；台面的 apron 在 +Z 且摆放后贴着南墙室内面。
+- `?lineup=1` 看排排站（`npm run shots` 存成 `shots/lineup.png` 和 `shots/lineup-detail.png`）。
+
 ## 坐标
 
 Blender Z 向上、资产正面朝 −Y；导出器（`export_yup=True`）做 `(x, y, z)_blender → (x, z, −y)_gltf`：Blender −Y = glTF +Z。游戏里座位 yaw 0 面朝 +z（海），坐着的人看向 +Z，所以**椅背在 Blender +Y = glTF −Z**。证明：导出后椅子的顶梁（`chair_spindle_low_rail`）顶点范围 z ∈ [−0.220, −0.151]，整把椅子 z ∈ [−0.220, +0.200]，坐垫/正面在 +Z 侧。

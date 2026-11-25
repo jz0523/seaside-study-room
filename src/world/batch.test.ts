@@ -1,0 +1,107 @@
+import * as THREE from "three";
+import { describe, expect, it, vi } from "vitest";
+import { buildStaticBatch } from "./batch";
+import { type AssetLibrary, type AssetPart } from "./assets";
+import { type Placement } from "./placements";
+import { celFor } from "../env/cel";
+
+const box = (w: number, h: number, d: number, x = 0, y = h / 2, z = 0) => {
+  const g = new THREE.BoxGeometry(w, h, d).toNonIndexed().translate(x, y, z);
+  g.deleteAttribute("uv");
+  return g;
+};
+const tris = (g: THREE.BufferGeometry) => (g.index ? g.index.count : g.getAttribute("position").count) / 3;
+const chairParts = (): AssetPart[] => [
+  { slot: "woodHoney", geometry: box(0.4, 0.4, 0.4), cast: true },
+  { slot: "woodHoney", geometry: box(0.01, 0.3, 0.01, 0.1, 0.5, 0.1), cast: false },
+  { slot: "fabricCream", geometry: box(0.4, 0.05, 0.4, 0, 0.4, 0), cast: true },
+];
+const lib = (): AssetLibrary =>
+  new Map<Placement["asset"], AssetPart[]>([
+    ["chair_spindle_low", chairParts()],
+    [
+      "lamp_brass",
+      [
+        { slot: "glow", geometry: box(0.1, 0.1, 0.1), cast: true },
+        { slot: "brass", geometry: box(0.2, 0.2, 0.2), cast: true },
+      ],
+    ],
+  ]);
+const pl = (asset: Placement["asset"], x: number, z: number, yaw = 0, replaces: string | null = null): Placement => ({ asset, x, y: 0, z, yaw, replaces });
+
+describe("buildStaticBatch", () => {
+  it("two slots, three placements -> two meshes; triangle count is conserved", () => {
+    const l: AssetLibrary = new Map([["chair_spindle_low", [chairParts()[0]!, chairParts()[2]!]]]);
+    const b = buildStaticBatch(l, [pl("chair_spindle_low", 0, 0), pl("chair_spindle_low", 1, 0), pl("chair_spindle_low", 2, 0)]);
+    expect(b.meshes).toHaveLength(2);
+    expect(b.meshes.map((m) => m.name).sort()).toEqual(["batch.fabricCream", "batch.woodHoney"]);
+    expect(b.meshes.reduce((s, m) => s + tris(m.geometry), 0)).toBe(3 * (12 + 12));
+    expect(b.meshes.find((m) => m.name === "batch.woodHoney")!.material).toBe(celFor("woodHoney"));
+    expect(b.meshes.find((m) => m.name === "batch.fabricCream")!.material).toBe(celFor("fabricCream"));
+  });
+
+  it("yaw = pi/2 swaps the x and z extents of the geometry", () => {
+    const l: AssetLibrary = new Map([["book_stack", [{ slot: "paper", geometry: box(0.24, 0.1, 0.18), cast: true }]]]);
+    const size = (yaw: number) => {
+      const b = buildStaticBatch(l, [pl("book_stack", 0, 0, yaw)]);
+      b.meshes[0]!.geometry.computeBoundingBox();
+      return b.meshes[0]!.geometry.boundingBox!.getSize(new THREE.Vector3());
+    };
+    const a = size(0);
+    const r = size(Math.PI / 2);
+    expect(a.x).toBeCloseTo(0.24, 5);
+    expect(r.x).toBeCloseTo(0.18, 5);
+    expect(r.z).toBeCloseTo(0.24, 5);
+  });
+
+  it("geometry is translated to (x, y, z)", () => {
+    const l: AssetLibrary = new Map([["book_stack", [{ slot: "paper", geometry: box(0.2, 0.1, 0.2), cast: true }]]]);
+    const b = buildStaticBatch(l, [{ asset: "book_stack", x: 3, y: 0.66, z: 5, yaw: 0, replaces: null }]);
+    b.meshes[0]!.geometry.computeBoundingBox();
+    const c = b.meshes[0]!.geometry.boundingBox!.getCenter(new THREE.Vector3());
+    expect([c.x, c.y, c.z].map((v) => +v.toFixed(5))).toEqual([3, 0.71, 5]);
+  });
+
+  it("cast: false parts form their own group with castShadow === false", () => {
+    const b = buildStaticBatch(lib(), [pl("chair_spindle_low", 0, 0)]);
+    const wood = b.meshes.filter((m) => m.name === "batch.woodHoney");
+    expect(wood).toHaveLength(2);
+    expect(wood.filter((m) => !m.castShadow)).toHaveLength(1);
+    expect(wood.filter((m) => m.castShadow)).toHaveLength(1);
+    for (const m of b.meshes.filter((x) => x.name !== "batch.glow")) expect(m.receiveShadow).toBe(true);
+  });
+
+  it("the glow group is unlit, never casts, and uses FLAT.lampGlow", () => {
+    const b = buildStaticBatch(lib(), [pl("lamp_brass", 0, 0)]);
+    const g = b.meshes.find((m) => m.name === "batch.glow")!;
+    expect(g.castShadow).toBe(false);
+    expect(g.material).toBeInstanceOf(THREE.MeshBasicMaterial);
+    expect((g.material as THREE.MeshBasicMaterial).color.getHex()).toBe(new THREE.Color(0xfae8a8).getHex());
+  });
+
+  it("the outline hull never casts, never receives, is never picked, and has the triangles of everything", () => {
+    const b = buildStaticBatch(lib(), [pl("chair_spindle_low", 0, 0), pl("lamp_brass", 1, 1)]);
+    expect(b.outline).not.toBeNull();
+    expect(b.outline!.castShadow).toBe(false);
+    expect(b.outline!.receiveShadow).toBe(false);
+    const hits: THREE.Intersection[] = [];
+    b.outline!.raycast(new THREE.Raycaster(new THREE.Vector3(0, 5, 0), new THREE.Vector3(0, -1, 0)), hits);
+    expect(hits).toHaveLength(0);
+    expect(tris(b.outline!.geometry)).toBe(b.meshes.reduce((s, m) => s + tris(m.geometry), 0));
+    expect(b.meshes).not.toContain(b.outline);
+  });
+
+  it("an asset missing from the library is skipped with one warning per asset, and is not in covered", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const b = buildStaticBatch(lib(), [pl("chair_spindle_low", 0, 0, 0, "win-1"), pl("counter_window", 0, 0, 0, "counter-window"), pl("counter_window", 1, 0, 0, "x")]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect([...b.covered]).toEqual(["win-1"]);
+    warn.mockRestore();
+  });
+
+  it("no placements -> no meshes and no outline", () => {
+    const b = buildStaticBatch(lib(), []);
+    expect(b.meshes).toHaveLength(0);
+    expect(b.outline).toBeNull();
+  });
+});

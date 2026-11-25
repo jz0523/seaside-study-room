@@ -38,12 +38,15 @@ export type Seat = {
   seatHeight: number;
 };
 export type Spot = { id: "tea" | "wall"; stand: Vec2; yaw: number };
+/** 摆件（灯、花瓶、书、窗帘）：y 是底面高度。asset 在布局层只是字符串（布局不依赖内容层），摆放时由 world/placements.ts 按 ASSET_SPECS 校验。 */
+export type Decor = { id: string; asset: string; pos: Vec2; y: number; yaw: number };
 export type Layout = {
   rooms: Room[];
   walls: Wall[];
   obstacles: Obstacle[];
   seats: Seat[];
   spots: Spot[];
+  decor: Decor[];
   spawn: { pos: Vec2; yaw: number };
 };
 
@@ -285,6 +288,7 @@ export const LAYOUT: Layout = {
     { id: "tea", stand: { x: 16.5, z: 1.25 }, yaw: LAND },
     { id: "wall", stand: { x: 22.3, z: 3.25 }, yaw: EAST },
   ],
+  decor: [], // 任务 11 再填
   spawn: { pos: { x: 4.0, z: 7.4 }, yaw: 0.95 },
 };
 

@@ -9,6 +9,7 @@ export const STRINGS = {
     viewFirst: "第一人称",
     viewThird: "第三人称",
     bootFailed: "页面没能启动。请确认浏览器支持 WebGL，然后刷新重试。",
+    loading: "加载中…",
   },
   en: {
     hintMove: "WASD or click the floor to move · click a seat to sit · drag to look around",
@@ -18,6 +19,7 @@ export const STRINGS = {
     viewFirst: "First person",
     viewThird: "Third person",
     bootFailed: "The page could not start. Please check that your browser supports WebGL, then reload.",
+    loading: "Loading…",
   },
 } as const;
 

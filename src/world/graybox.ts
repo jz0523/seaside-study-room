@@ -21,15 +21,19 @@ export function chairGeometries(seat: Seat): THREE.BufferGeometry[] {
 }
 
 /**
- * 所有占位家具合并成一个网格、一次绘制调用，外加一个描边外壳（再一次调用）。M2 会用 Blender 家具替换它。
+ * 所有占位家具合并成一个网格、一次绘制调用，外加一个描边外壳（再一次调用）。M2 逐件用 Blender 家具替换它：
+ * skip 里的座位 / 障碍物 id 已经有真模型，不再画占位盒（家具没加载出来时 skip 为空 = 完整灰盒）。
  * 拾取只用 mesh：外壳比实体大一圈，不能当拾取目标。
  */
-export function buildGraybox(layout: Layout): { mesh: THREE.Mesh; outline: THREE.Mesh } {
+export function buildGraybox(layout: Layout, opts: { skip?: ReadonlySet<string> } = {}): { mesh: THREE.Mesh; outline: THREE.Mesh } {
+  const skip = opts.skip ?? new Set<string>();
   const geos: THREE.BufferGeometry[] = [];
   for (const o of layout.obstacles) {
+    if (skip.has(o.id)) continue; // 已经被真模型取代
     geos.push(boxGeometry({ min: [o.rect.x0, 0, o.rect.z0], max: [o.rect.x1, o.height, o.rect.z1] }));
   }
   for (const s of layout.seats) {
+    if (skip.has(s.id)) continue;
     if (FIXTURES[s.fixture].ownChair) geos.push(...chairGeometries(s));
     else if (s.fixture === "bean") geos.push(new THREE.BoxGeometry(0.7, s.seatHeight, 0.7).translate(s.pos.x, s.seatHeight / 2, s.pos.z));
   }

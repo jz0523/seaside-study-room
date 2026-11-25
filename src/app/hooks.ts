@@ -78,6 +78,10 @@ declare global {
     __pickPoint(x: number, y: number): { x: number; z: number } | null;
     /** 当前语言下的界面文字。 */
     __uiText(key: string): string;
+    /** 家具库：是否加载成功（失败 = 全部灰盒），以及库里有哪些资产 id。 */
+    __assets(): { loaded: boolean; ids: string[] };
+    /** 对画面中心连续做 200 次拾取（pickAt），返回平均每次多少毫秒（悬停每帧做一次，这是它的开销）。 */
+    __pickCost(): number;
   }
 }
 
@@ -106,6 +110,7 @@ export type HookContext = {
   eyeY(): number;
   pickAt(clientX: number, clientY: number): Pick;
   store: Store<UiState>;
+  assets: { loaded: boolean; ids: string[] };
 };
 
 const HOOK_NAMES = [
@@ -129,6 +134,8 @@ const HOOK_NAMES = [
   "__project",
   "__pickPoint",
   "__uiText",
+  "__assets",
+  "__pickCost",
 ] as const;
 
 const toPoints = (o: Record<string, { x: number; y: number; z: number }>): Record<string, Point> =>
@@ -297,6 +304,16 @@ export function installHooks(ctx: HookContext): () => void {
     return p?.kind === "floor" ? { x: p.point.x, z: p.point.z } : null;
   };
   window.__uiText = (key) => t(store.get().lang, key as StringKey);
+  window.__assets = () => ({ loaded: ctx.assets.loaded, ids: [...ctx.assets.ids] });
+  window.__pickCost = () => {
+    const r = canvas.getBoundingClientRect();
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height / 2;
+    ctx.pickAt(x, y); // 预热：第一次要算包围球
+    const t0 = performance.now();
+    for (let i = 0; i < 200; i++) ctx.pickAt(x, y);
+    return (performance.now() - t0) / 200;
+  };
 
   return () => {
     for (const name of HOOK_NAMES) delete (window as unknown as Record<string, unknown>)[name];

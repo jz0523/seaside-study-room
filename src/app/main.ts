@@ -13,6 +13,7 @@ import { pixelRatio } from "../env/renderer";
 import { setPaint } from "../env/cel";
 import { setOutlineAspect } from "../env/outline";
 import { buildScene } from "./scene";
+import { bootLineup } from "./lineup";
 import { createStore, type UiState } from "./store";
 
 let resolveReady!: () => void;
@@ -24,7 +25,7 @@ window.__ready = new Promise<void>((res, rej) => {
 
 type App = { dispose(): void };
 
-function boot(): App {
+async function boot(): Promise<App> {
   const params = new URLSearchParams(location.search);
   const refMode = params.get("ref") === "1";
   // 水彩层：参考场景里关掉（颜色精确等于调色板，灯光门才能逐通道比对）；正常页面 ?paint=0 也关掉（对比用）
@@ -32,7 +33,18 @@ function boot(): App {
   const canvas = document.getElementById("scene") as HTMLCanvasElement;
   const uiRoot = document.getElementById("ui") as HTMLElement;
 
-  const { renderer, scene, camera, lights, shell, architecture, graybox, avatar, ring, ref, outdoor } = buildScene(canvas, { refMode });
+  // 家具 GLB 是异步加载的：加载期间 #ui 里先显示一行"加载中…"，装好 HUD 之前拿掉
+  const loading = document.createElement("div");
+  loading.className = "loading";
+  loading.dataset.testid = "loading";
+  loading.textContent = t(detectLang(navigator.language), "loading");
+  if (!refMode) uiRoot.append(loading);
+  // ?assets=fail：强制家具加载失败，只供降级路径的端到端测试
+  const { renderer, scene, camera, lights, shell, architecture, graybox, avatar, ring, ref, outdoor, batch, assetsLoaded, assetIds } = await buildScene(canvas, {
+    refMode,
+    forceAssetFail: params.get("assets") === "fail",
+  });
+  loading.remove();
 
   // ── 应用层 ──
   const nav = buildNav(LAYOUT);
@@ -55,7 +67,8 @@ function boot(): App {
   const picker = new Picker(camera, {
     floors: shell.floors,
     walls: [...shell.walls, shell.ceilings, ...architecture],
-    furniture: graybox ? [graybox] : [],
+    // 家具目标：批次网格（真模型）+ 剩下的灰盒；描边外壳不在里面
+    furniture: [...(batch?.meshes ?? []), ...(graybox ? [graybox] : [])],
     seats: refMode ? [] : LAYOUT.seats,
   });
   // 阴影贴图只在 scene.ts 里手动更新过一次（autoUpdate = false）。WebGL 上下文丢失再恢复后贴图是空的，
@@ -125,15 +138,26 @@ function boot(): App {
     return DIMS.eyeStand + (seatedEye - DIMS.eyeStand) * s.sit;
   };
 
+  // 悬停拾取每 HOVER_EVERY 帧做一次：家具批次网格没有 BVH，一次拾取实测约 0.9 ms（__pickCost，library-overview / seated-window），
+  // 每帧做一次超过 0.5 ms 的预算；每 3 帧一次摊销后约 0.3 ms，不必引入 three-mesh-bvh。其余帧沿用上一次的结果。
+  const HOVER_EVERY = 3;
+  let hoverTick = 0;
+  let hoverSeat: string | null = null;
   const updateHover = () => {
     let overSeat = false;
     if (hover.active && !sim.frozen && canChooseSeat()) {
-      const p = pickAt(hover.x, hover.y);
-      if (p?.kind === "seat") {
+      if (hoverTick++ % HOVER_EVERY === 0) {
+        const p = pickAt(hover.x, hover.y);
+        hoverSeat = p?.kind === "seat" ? p.seatId : null;
+      }
+      if (hoverSeat) {
         overSeat = true;
-        const at = hoverRingAnchor(seatById(p.seatId));
+        const at = hoverRingAnchor(seatById(hoverSeat));
         ring.position.set(at.x, 0.02, at.z);
       }
+    } else {
+      hoverTick = 0; // 指针重新进来的第一帧立刻拾取
+      hoverSeat = null;
     }
     ring.visible = overSeat;
     canvas.style.cursor = overSeat ? "pointer" : "default";
@@ -183,6 +207,7 @@ function boot(): App {
     eyeY,
     pickAt,
     store,
+    assets: { loaded: assetsLoaded, ids: assetIds },
   });
 
   // ── 主循环 ──
@@ -228,13 +253,20 @@ function showBootFailure(): void {
   root.classList.add("boot-failed");
 }
 
-try {
-  const app = boot();
-  import.meta.hot?.dispose(() => app.dispose());
-  resolveReady();
-} catch (e) {
+/** 失败时让页面报错（工具靠 pageerror 发现启动失败），所以重新抛出；unhandledrejection 同样会被 Playwright 的 pageerror 收到。 */
+function fail(e: unknown): never {
   rejectReady(e);
   showBootFailure();
   throw e;
+}
+
+const lineup = new URLSearchParams(location.search).get("lineup") === "1";
+if (lineup) {
+  bootLineup(document.getElementById("scene") as HTMLCanvasElement).then(resolveReady, fail);
+} else {
+  boot().then((app) => {
+    import.meta.hot?.dispose(() => app.dispose());
+    resolveReady();
+  }, fail);
 }
 

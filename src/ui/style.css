@@ -81,3 +81,16 @@ body {
   font-size: 16px;
   color: #4a3426;
 }
+
+/* 家具加载期间的一行提示（main.ts 在装好 HUD 之前拿掉它） */
+.loading {
+  position: absolute;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-size: 14px;
+  color: #4a3426;
+  background: rgba(255, 250, 240, 0.92);
+}
