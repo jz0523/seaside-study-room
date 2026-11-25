@@ -11,7 +11,7 @@ test("sunDir is a unit vector pointing up, towards the sea and a little east", (
 });
 
 test("the floor behind a south window is sunlit", () => {
-  expect(sunlit(LAYOUT, { x: 7.75, y: 0, z: 8.9 })).toBe(true);
+  expect(sunlit(LAYOUT, { x: 7.75, y: 0, z: 8.0 })).toBe(true); // 窗 3 的光斑在 z 5.75–8.88 一带（仰角 32°）
 });
 
 test("deep in the room, and behind a pier between windows, is in shade", () => {
@@ -48,14 +48,24 @@ test("sunlit agrees with the exact two-face formula for the 3rd south window (3 
     expect(sunlit(LAYOUT, { x: hi + d, y: 0, z }), `east outside d=${d} z=${z.toFixed(2)}`).toBe(false);
   }
 
-  const mid = xLimits(8.3);
-  const xc = (mid.lo + mid.hi) / 2;
-  for (let x = xc - 0.5; x <= xc + 0.51; x += 0.1) {
-    const at = `x=${x.toFixed(2)}`;
-    expect(sunlit(LAYOUT, { x, y: 0, z: zHi - d }), `sill inside d=${d} ${at}`).toBe(true);
-    expect(sunlit(LAYOUT, { x, y: 0, z: zHi + d }), `sill outside d=${d} ${at}`).toBe(false);
-    expect(sunlit(LAYOUT, { x, y: 0, z: zLo + d }), `lintel inside d=${d} ${at}`).toBe(true);
-    expect(sunlit(LAYOUT, { x, y: 0, z: zLo - d }), `lintel outside d=${d} ${at}`).toBe(false);
+  // 光斑随 z 向西 / 东漂移（每米 tan 方位角），南北两缘各取自己那一行的中点：高度角越低，两缘离得越远，用同一个 x 会扫出光斑
+  const centreAt = (z: number) => {
+    const m = xLimits(z);
+    return (m.lo + m.hi) / 2;
+  };
+  for (const edge of ["sill", "lintel"] as const) {
+    const ze = edge === "sill" ? zHi : zLo;
+    const xc = centreAt(ze);
+    for (let x = xc - 0.5; x <= xc + 0.51; x += 0.1) {
+      const at = `x=${x.toFixed(2)}`;
+      if (edge === "sill") {
+        expect(sunlit(LAYOUT, { x, y: 0, z: zHi - d }), `sill inside d=${d} ${at}`).toBe(true);
+        expect(sunlit(LAYOUT, { x, y: 0, z: zHi + d }), `sill outside d=${d} ${at}`).toBe(false);
+      } else {
+        expect(sunlit(LAYOUT, { x, y: 0, z: zLo + d }), `lintel inside d=${d} ${at}`).toBe(true);
+        expect(sunlit(LAYOUT, { x, y: 0, z: zLo - d }), `lintel outside d=${d} ${at}`).toBe(false);
+      }
+    }
   }
   }
 });

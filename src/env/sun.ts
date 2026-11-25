@@ -3,7 +3,7 @@ import type { Layout } from "../layout";
 import type { V3 } from "../camera/math";
 
 /** 方位角从 +z（南，朝海）向 +x（东）量；晴朗上午，太阳在东南偏南。 */
-export const SUN = { azimuthDeg: 25, elevationDeg: 42 } as const;
+export const SUN = { azimuthDeg: 25, elevationDeg: 32 } as const;
 
 /** 从场景指向太阳的单位向量。 */
 export function sunDir(): V3 {
