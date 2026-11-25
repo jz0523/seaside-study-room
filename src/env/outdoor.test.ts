@@ -10,7 +10,9 @@ import {
   CLOUD_ASPECT,
   CLOUD_ATLAS,
   CLOUD_BASE_Y,
+  CLOUD_BOTTOM_WAVE,
   CLOUD_EDGE_NOISE,
+  CLOUD_ISLAND_MIN,
   CLOUD_FIELD,
   CLOUD_FRAG,
   CLOUD_MAX_ELEVATION,
@@ -180,6 +182,19 @@ describe("cloud shapes", () => {
     const px = cloudPixels(s);
     return { w, h, a: (i: number, j: number) => px[(j * w + i) * 4 + 3]! >= 128, px };
   };
+  // 每列最低 / 最高的不透明行（没有云的列是 −1）
+  const columns = (s: number) => {
+    const { w, h, a } = mask(s);
+    const top = new Int32Array(w).fill(-1);
+    const bot = new Int32Array(w).fill(-1);
+    for (let i = 0; i < w; i++)
+      for (let j = 0; j < h; j++)
+        if (a(i, j)) {
+          if (bot[i]! < 0) bot[i] = j;
+          top[i] = j;
+        }
+    return { top, bot };
+  };
   for (let s = 0; s < CLOUD_SHAPES; s++) {
     const tower = s === TOWER_SHAPE;
     it(`shape ${s}: ${tower ? "a stack of lobes in 3 tiers" : "5–7 lobes of clearly different sizes that overlap"}, with small bumps on top, no wisps, and the base derived from the bottom row`, () => {
@@ -218,9 +233,8 @@ describe("cloud shapes", () => {
       }
       expect(sh.top).toBeLessThan(CLOUD_ASPECT - 0.03);
     });
-    it(`shape ${s}: three palette tones placed by noise (no band), a transparent border, an undulating bottom and a ragged edge`, () => {
+    it(`shape ${s}: the atlas cell has a transparent border, an opaque body, and R holds a continuous shade amount (not a tone index)`, () => {
       const { w, h, a, px } = mask(s);
-      const sh = cloudShape(s);
       expect(px.length).toBe(w * h * 4);
       for (let i = 0; i < w; i++) {
         expect(a(i, 0)).toBe(false);
@@ -230,97 +244,140 @@ describe("cloud shapes", () => {
         expect(a(0, j)).toBe(false);
         expect(a(w - 1, j)).toBe(false);
       }
-      // 颜色只有三个值（暖白 / 冷白 / 蓝灰），透明处也是——采样不会混进黑边
-      const seen = new Set<number>();
-      const count = new Map<number, number>();
       let opaque = 0;
+      const levels = new Set<number>();
       for (let k = 0; k < px.length; k += 4) {
-        const c = (px[k]! << 16) | (px[k + 1]! << 8) | px[k + 2]!;
-        seen.add(c);
+        expect(px[k + 1]).toBe(px[k]); // G、B 同 R：数据通道，不带颜色
+        expect(px[k + 2]).toBe(px[k]);
         if (px[k + 3]! >= 128) {
           opaque++;
-          count.set(c, (count.get(c) ?? 0) + 1);
+          levels.add(px[k]!);
         }
       }
-      expect([...seen].sort()).toEqual([FLAT.cloud, FLAT.cloudCool, FLAT.cloudShade].sort());
       expect(opaque / (w * h)).toBeGreaterThan(tower ? 0.06 : 0.12);
       expect(opaque / (w * h)).toBeLessThan(0.7);
-      // 三个色调的面积：暖白最多但不是全部，冷白和蓝灰各占一块
-      const warm = (count.get(FLAT.cloud) ?? 0) / opaque;
-      const cool = (count.get(FLAT.cloudCool) ?? 0) / opaque;
-      const dim = (count.get(FLAT.cloudShade) ?? 0) / opaque;
-      expect(warm).toBeGreaterThan(0.35);
-      expect(warm).toBeLessThan(0.7);
-      expect(cool).toBeGreaterThan(0.12);
-      expect(cool).toBeLessThan(0.4);
-      expect(dim).toBeGreaterThan(0.06);
-      expect(dim).toBeLessThan(0.3);
-      // 不是一条带：暗的两种色调在云的上半部（云高的上 40 %）里也有，但比下半部少；而且每一列暗色的最高点不是常数
-      const H = sh.top - sh.base;
-      // 按红通道认色调（暖白 / 冷白 / 蓝灰的红通道互不相同；蓝通道不行：cloudShade 改成 #cfdcf2 后蓝通道与 cloud 的 #f2 相同）
-      const darkAt = (i: number, j: number) => px[(j * w + i) * 4] !== ((FLAT.cloud >> 16) & 255);
-      let upDark = 0;
-      let up = 0;
-      let lowDark = 0;
-      let low = 0;
-      for (let i = 0; i < w; i++)
-        for (let j = 0; j < h; j++) {
-          if (!a(i, j)) continue;
-          const gh = ((j + 0.5) / w - sh.base) / H;
-          if (gh > 0.6) {
-            up++;
-            if (darkAt(i, j)) upDark++;
-          } else if (gh < 0.35) {
-            low++;
-            if (darkAt(i, j)) lowDark++;
-          }
-        }
-      expect(lowDark / low).toBeGreaterThan(upDark / up + 0.15); // 下面更暗
-      expect(upDark / up).toBeGreaterThan(0.01); // 但上面也有，是噪声摆的，不是一条底带
-      // 蓝灰不是贴着云底的一条带：蓝灰像素里至少两成在云高下 25 % 以上（瓣与瓣交界的暗缝、瓣的背光面）
-      let shadeAbove = 0;
-      let shadeAll = 0;
-      for (let i = 0; i < w; i++)
-        for (let j = 0; j < h; j++)
-          if (a(i, j) && px[(j * w + i) * 4] === ((FLAT.cloudShade >> 16) & 255)) {
-            shadeAll++;
-            if (((j + 0.5) / w - sh.base) / H > 0.25) shadeAbove++;
-          }
-      expect(shadeAbove / shadeAll, "share of the shade tone above the bottom quarter").toBeGreaterThan(0.2);
-      // 云底：每一列最低的不透明像素，在云的中段（左右各去掉 15 %）里高低差至少 15 % 云高
-      const bottoms: number[] = [];
-      const cols: number[] = [];
+      expect(levels.size, "distinct shade levels inside the cloud (a gradient, not 3 tones)").toBeGreaterThan(60);
+    });
+    it(`shape ${s}: tone by height — the upper 45 % of the body is warm white, cool white only lower down, blue-grey only in the bottom ~17 %`, () => {
+      const { w, h, a, px } = mask(s);
+      const { top, bot } = columns(s);
+      // 每个不透明像素在"本列从云底到云顶"里的相对高度 hh
+      const stat = { upper: [0, 0], mid: [0, 0], shadeAll: 0, shadeLow: 0, opaque: 0, warmExact: 0 };
       for (let i = 0; i < w; i++) {
-        let j = 0;
-        while (j < h && !a(i, j)) j++;
-        if (j < h) {
-          bottoms.push((j + 0.5) / w);
-          cols.push(i);
+        if (bot[i]! < 0) continue;
+        const colH = top[i]! - bot[i]! + 1;
+        if (colH < 20) continue; // 两端的尖
+        for (let j = bot[i]!; j <= top[i]!; j++) {
+          if (!a(i, j)) continue;
+          const hh = (j + 0.5 - bot[i]!) / colH;
+          const amount = px[(j * w + i) * 4]! / 255;
+          stat.opaque++;
+          if (amount === 0) stat.warmExact++;
+          if (hh > 0.55) {
+            stat.upper[0]!++;
+            if (amount > 0.2) stat.upper[1]!++;
+          } else if (hh < 0.25) {
+            stat.mid[0]!++;
+            if (amount > 0.3) stat.mid[1]!++;
+          }
+          if (amount > 0.75) {
+            stat.shadeAll++;
+            if (hh < 0.2) stat.shadeLow++;
+          }
         }
       }
-      const x0 = cols[0]! + 0.15 * (cols[cols.length - 1]! - cols[0]!);
-      const x1 = cols[cols.length - 1]! - 0.15 * (cols[cols.length - 1]! - cols[0]!);
-      const mid = bottoms.filter((_, k) => cols[k]! >= x0 && cols[k]! <= x1);
-      expect((Math.max(...mid) - Math.min(...mid)) / H, "bottom edge undulation / cloud height").toBeGreaterThanOrEqual(0.15);
-      // 外缘是毛的：边界像素到"无噪声的圆并集"的距离，最大值不小于 0.07 个平均瓣半径，且不超过 0.3 个（噪声幅度是 15–25 % 瓣半径）
-      expect(CLOUD_EDGE_NOISE).toBeGreaterThanOrEqual(0.15);
-      expect(CLOUD_EDGE_NOISE).toBeLessThanOrEqual(0.25);
-      const rMean = sh.blobs.reduce((p, b) => p + b.r, 0) / sh.blobs.length;
-      let maxOut = 0;
-      let maxIn = 0;
-      for (let i = 1; i < w - 1; i += 2)
-        for (let j = Math.ceil(0.35 * h); j < h - 1; j += 2) {
-          // 只看云的上缘（顶部轮廓；云底线本身由上面一条管）
-          if (!(a(i, j) && !a(i, j + 1))) continue;
-          const x = (i + 0.5) / w;
-          const y = (j + 0.5) / w;
-          let d = Infinity;
-          for (const b of [...sh.blobs, ...sh.bumps]) d = Math.min(d, Math.hypot(x - b.cx, y - b.cy) - b.r);
-          maxOut = Math.max(maxOut, d);
-          maxIn = Math.max(maxIn, -d);
+      expect(stat.upper[1]! / stat.upper[0]!, "share of the upper 45 % that is not essentially warm white").toBeLessThan(0.12);
+      expect(stat.mid[1]! / stat.mid[0]!, "share of the bottom quarter that is cooler than warm").toBeGreaterThan(0.6);
+      expect(stat.shadeAll, "blue-grey exists").toBeGreaterThan(0);
+      expect(stat.shadeLow / stat.shadeAll, "blue-grey texels in the bottom 20 % of their column").toBeGreaterThan(0.95);
+      expect(stat.warmExact / stat.opaque, "texels whose shade amount is exactly 0 (uPaint = 0 shows exactly FLAT.cloud there)").toBeGreaterThan(tower ? 0.12 : 0.2);
+    });
+    it(`shape ${s}: the tones bleed into each other — the shade amount changes by at most 7 / 255 between neighbouring texels (a 0.5 tone step as a smoothstep at least ~27 texels wide: 5–7 px on screen for a large cloud)`, () => {
+      const { w, h, a, px } = mask(s);
+      let worst = 0;
+      for (let j = 1; j < h - 1; j++)
+        for (let i = 1; i < w - 1; i++) {
+          if (!a(i, j)) continue;
+          const r = px[(j * w + i) * 4]!;
+          worst = Math.max(worst, Math.abs(r - px[(j * w + i + 1) * 4]!), Math.abs(r - px[((j + 1) * w + i) * 4]!));
         }
-      expect(Math.max(maxOut, maxIn) / rMean, "edge displacement / lobe radius").toBeGreaterThan(0.07);
-      expect(Math.max(maxOut, maxIn) / rMean).toBeLessThan(0.45);
+      expect(worst).toBeLessThanOrEqual(7);
+    });
+    it(`shape ${s}: the top edge is a union of circular arcs with only fine raggedness, the bottom edge is gently wavy (at most a third of the top's raggedness)`, () => {
+      const { w } = mask(s);
+      const sh = cloudShape(s);
+      const { top, bot } = columns(s);
+      const rMean = sh.blobs.reduce((p, b) => p + b.r, 0) / sh.blobs.length;
+      const circles = [...sh.blobs, ...sh.bumps];
+      // 顶缘：每一列的云顶行与"无噪声的圆弧并集"的竖向偏差（只看圆弧并集覆盖到的列，去掉两端各 25 列）
+      let n = 0;
+      let sTop = 0;
+      const bots: number[] = [];
+      const first = bot.findIndex((v) => v >= 0);
+      const last = bot.length - 1 - [...bot].reverse().findIndex((v) => v >= 0);
+      for (let i = first + 25; i <= last - 25; i++) {
+        const x = (i + 0.5) / w;
+        if (x < sh.rect.x0 + 0.15 * (sh.rect.x1 - sh.rect.x0) || x > sh.rect.x1 - 0.15 * (sh.rect.x1 - sh.rect.x0)) continue; // 云底线只管两端主瓣圆心之间的中段；两端是圆角（平滑相交）
+        let T = -Infinity;
+        for (const b of circles) if (Math.abs(x - b.cx) < b.r) T = Math.max(T, b.cy + Math.sqrt(b.r * b.r - (x - b.cx) ** 2));
+        if (x >= sh.rect.x0 && x <= sh.rect.x1) T = Math.max(T, sh.rect.y1);
+        if (!isFinite(T)) continue;
+        const dTop = (top[i]! + 0.5) / w - T;
+        bots.push((bot[i]! + 0.5) / w);
+        sTop += dTop * dTop;
+        n++;
+      }
+      const rmsTop = Math.sqrt(sTop / n);
+      const meanBot = bots.reduce((p, v) => p + v, 0) / bots.length;
+      const rmsBot = Math.sqrt(bots.reduce((p, v) => p + (v - meanBot) ** 2, 0) / bots.length); // 底缘相对它自己均值的起伏（整体抬高 / 压低不算）
+      expect(CLOUD_BOTTOM_WAVE).toBeLessThanOrEqual(CLOUD_EDGE_NOISE / 3);
+      expect(rmsTop / rMean, "top edge deviation from the arcs / lobe radius (rms)").toBeGreaterThan(0.02); // 有毛边，不是尺子圆
+      expect(rmsTop / rMean).toBeLessThan(0.15); // 但只是细碎的
+      expect(rmsBot, "bottom edge rms deviation (cloud widths) vs a third of the top's").toBeLessThanOrEqual(rmsTop / 3);
+    });
+    it(`shape ${s}: no downward spikes or tails on the bottom edge (a column that dips below the columns 6, 12 and 20 px either side by more than 2, 4 and 6 px)`, () => {
+      const { bot } = columns(s);
+      const worst = (half: number) => {
+        let m = 0;
+        for (let i = half; i < bot.length - half; i++) {
+          if (bot[i - half]! < 0 || bot[i + half]! < 0 || bot[i]! < 0) continue;
+          m = Math.max(m, Math.min(bot[i - half]!, bot[i + half]!) - bot[i]!);
+        }
+        return m;
+      };
+      expect(worst(6), "dip at ±6 px").toBeLessThanOrEqual(2);
+      expect(worst(12), "dip at ±12 px").toBeLessThanOrEqual(4);
+      expect(worst(20), "dip at ±20 px").toBeLessThanOrEqual(6);
+    });
+    it(`shape ${s}: no islands — exactly one connected component of the alpha mask, and no component below 3 % of the cloud's area`, () => {
+      const { w, h, a } = mask(s);
+      const seen = new Uint8Array(w * h);
+      const areas: number[] = [];
+      for (let k = 0; k < w * h; k++) {
+        const x0 = k % w;
+        const y0 = (k - x0) / w;
+        if (seen[k] || !a(x0, y0)) continue;
+        let n = 0;
+        const st = [k];
+        seen[k] = 1;
+        while (st.length) {
+          const q = st.pop()!;
+          n++;
+          const x = q % w;
+          const y = (q - x) / w;
+          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]] as const) {
+            const xx = x + dx;
+            const yy = y + dy;
+            if (xx < 0 || yy < 0 || xx >= w || yy >= h || seen[yy * w + xx] || !a(xx, yy)) continue;
+            seen[yy * w + xx] = 1;
+            st.push(yy * w + xx);
+          }
+        }
+        areas.push(n);
+      }
+      const total = areas.reduce((p, v) => p + v, 0);
+      expect(areas.length, "connected components").toBe(1);
+      for (const ar of areas) expect(ar / total).toBeGreaterThanOrEqual(CLOUD_ISLAND_MIN);
     });
     it(`shape ${s}: no horizontal spikes — every column that has cloud in it is at least 6 px high except a handful at the two tips`, () => {
       const { w, h, a } = mask(s);
@@ -341,12 +398,14 @@ describe("cloud shapes", () => {
       expect(drawn).toBeGreaterThan(w * (tower ? 0.2 : 0.4));
       expect(thin, "columns thinner than 6 px").toBeLessThanOrEqual(12);
     });
-    it(`shape ${s}: the bottom line is the noise floor, not flat (cloudFloor varies by at least 15 % of the cloud height)`, () => {
+    it(`shape ${s}: cloudFloor wobbles gently around the base — within ±CLOUD_BOTTOM_WAVE × lobe radius, never flat-ruled but never a swell`, () => {
       const sh = cloudShape(s);
-      const H = sh.top - sh.base;
+      const rMean = sh.blobs.reduce((p, b) => p + b.r, 0) / sh.blobs.length;
       const ys: number[] = [];
       for (let i = 0; i < 400; i++) ys.push(cloudFloor(sh, i / 400, s * 13.7));
-      expect((Math.max(...ys) - Math.min(...ys)) / H).toBeGreaterThanOrEqual(0.15);
+      expect(Math.max(...ys) - sh.base).toBeLessThanOrEqual(CLOUD_BOTTOM_WAVE * rMean + 1e-9);
+      expect(sh.base - Math.min(...ys)).toBeLessThanOrEqual(CLOUD_BOTTOM_WAVE * rMean + 1e-9);
+      expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThan(0.2 * CLOUD_BOTTOM_WAVE * rMean);
     });
   }
   it("the shapes are all different from each other", () => {
@@ -465,10 +524,13 @@ describe("sky and cloud shaders", () => {
   it("the cloud shaders drift from a shared time uniform and per-vertex speed, discard the transparent texels, and gate paint by uPaint", () => {
     const span = (CLOUD_FIELD.xMax - CLOUD_FIELD.xMin).toFixed(1);
     expect(CLOUD_VERT).toContain(`mod(aAnchor.x - ${CLOUD_FIELD.xMin.toFixed(1)} + uTime * aAnchor.w, ${span})`);
-    // 边缘抗锯齿：0.5 等值线两侧 fwidth(alpha) 宽的 smoothstep 换成覆盖率，真混合（不再 alpha 测试）
-    expect(CLOUD_FRAG).toContain("float aaw = max(fwidth(t.a) * 0.75, 0.02);");
-    expect(CLOUD_FRAG).toContain("float cover = smoothstep(0.5 - aaw, 0.5 + aaw, t.a);");
+    // 边缘抗锯齿：图集 alpha 本身就是覆盖率（软边约 2 像素，mipmap 过滤后是面积覆盖率），真混合，不用屏幕导数
+    expect(CLOUD_FRAG).toContain("float cover = t.a;");
+    expect(CLOUD_FRAG).not.toMatch(/(fwidth|dFdx|dFdy)/);
     expect(CLOUD_FRAG).toContain("gl_FragColor = vec4(outgoingLight, cover);");
+    // 三个色板色按图集 R 通道的连续阴影量混：暖白 → 冷白（a 0–0.5）→ 蓝灰（a 0.5–1）；纯暖白处不扰动
+    expect(CLOUD_FRAG).toContain("vec3 outgoingLight = mix(mix(uWarm, uCool, min(a * 2.0, 1.0)), uShade, max(a * 2.0 - 1.0, 0.0));");
+    expect(CLOUD_FRAG).toContain("float live = smoothstep(0.0, 0.06, t.r) * uPaint;");
     expect(CLOUD_FRAG).not.toContain("t.a < 0.5");
     expect(CLOUD_FRAG).toContain("outgoingLight *= 1.0 + cloudMod * uPaint;");
     expect(CLOUD_FRAG).toContain("outgoingLight *= 1.0 - 0.04 * uPaint;");

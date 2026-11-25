@@ -167,12 +167,23 @@ export const CLOUD_ASPECT = CLOUD_TEX.h / CLOUD_TEX.w;
 export const CLOUD_ATLAS = { cols: 4, rows: 3 } as const;
 /** 云底最低处在格子里的高度（以云宽为单位）：底下留一点空白，边缘永远是透明的。 */
 export const CLOUD_BASE_Y = 0.02;
-/** 云底的起伏幅度（占云高 top − base 的比例，峰峰值上限）：两个倍频的噪声，不是一条直线。 */
-export const CLOUD_BASE_WAVE = 0.5;
-/** 外缘的两倍频噪声幅度：占该瓣半径的比例（15–25 %）。 */
-export const CLOUD_EDGE_NOISE = 0.2;
-/** 三个色调占不透明面积的目标比例（暖白 / 冷白 / 蓝灰）：阈值按每朵云自己的"暗度"分位数定，所以大小云、高低云的三色比例都一样。 */
-export const CLOUD_TONE_SHARE = { warm: 0.55, cool: 0.28, shade: 0.17 } as const;
+/** 顶缘（鼓包的上弧）的毛边幅度：占平均瓣半径的比例。只是细碎的起伏，轮廓仍然是一串圆弧（第 3 轮评审：原来 0.2 的两层噪声把轮廓撕成"剪纸"）。 */
+export const CLOUD_EDGE_NOISE = 0.12;
+/** 云底线的起伏幅度：占平均瓣半径的比例，必须 ≤ CLOUD_EDGE_NOISE 的三分之一（积云平而软的底；取四分之一留余量）。 */
+export const CLOUD_BOTTOM_WAVE = CLOUD_EDGE_NOISE / 4;
+/** 面积小于云总面积这个比例的连通块一律抹掉（云旁边飘着的小圆点）。 */
+export const CLOUD_ISLAND_MIN = 0.03;
+/**
+ * 色调随"云体内的相对高度 h"走（h = 该列从云底到云顶的 0–1，再加一点噪声）：上半部（h > 0.46）是纯暖白；冷白只在 h < 0.46 之下渐入、到 0.2 满；
+ * 蓝灰只在最底下 17 % 里渐入、到云底满。贴图里存的是连续的"阴影量"a（0 = 暖白、0.5 = 冷白、1 = 蓝灰），着色器里再三段混色。
+ * 另外每个瓣自己的下缘（瓣与瓣之间的凹缝）带一层冷白（最多到 0.5），只在 h < 0.66 起渐入、0.42 以下满。
+ */
+export const CLOUD_TONE = { coolFrom: 0.46, coolFull: 0.2, shadeFrom: 0.17, creaseFrom: 0.66, creaseFull: 0.42 } as const;
+/** 瓣与瓣之间凹缝的冷白：沿主瓣下缘的一圈，半宽（云宽为 1）和强度（阴影量）。 */
+export const CLOUD_CREASE_W = 0.03;
+export const CLOUD_CREASE_K = 0.5;
+/** 阴影量场的模糊半径（像素，三次盒式模糊，σ ≈ 14 像素）：色调之间的交界至少约 36 像素宽（图集 768 像素对一朵约 150 像素宽的大云，屏幕上约 4 像素；斜坡本身另有 25–60 像素）。 */
+export const CLOUD_TONE_BLUR = 13;
 
 /** 格子坐标：x 以云宽为 1，y 向上、同样的单位（格子的上沿 y = CLOUD_ASPECT）。 */
 export type Blob = { cx: number; cy: number; r: number };
@@ -181,7 +192,7 @@ export type CloudShape = {
   blobs: Blob[];
   /** 小凸起：长在主瓣上缘的小圆（花椰菜的小疙瘩），让轮廓不是一串光滑的馒头。 */
   bumps: Blob[];
-  /** 云底基准：最底下一排主瓣里最高的那个圆底（max(cy − r)）。云底线在它之上带起伏（见 CLOUD_BASE_WAVE），不是平的。 */
+  /** 云底基准：最底下一排主瓣里最高的那个圆底（max(cy − r)）。云底线在它上下带一点软起伏（见 CLOUD_BOTTOM_WAVE），不是尺子线。 */
   base: number;
   /** 填缝矩形：下边 = base，上边 = 最底一排里最低的圆心，左右 = 最底一排最左 / 最右圆心。都是从圆推出来的。 */
   rect: { x0: number; x1: number; y0: number; y1: number };
@@ -286,90 +297,206 @@ function vnoise(x: number, y: number): number {
 
 const bytes = (hex: number): [number, number, number] => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
 
-/** 云底线：这一列（x 以云宽为 1）的云底高度。两个倍频的噪声，峰峰值 ≤ CLOUD_BASE_WAVE × 云高。 */
+/** 云底线：这一列（x 以云宽为 1）的云底高度：base 上下各 CLOUD_BOTTOM_WAVE × 平均瓣半径，两个倍频的软起伏（波长约云底宽的 1/3 和 1/7）。 */
 export function cloudFloor(sh: CloudShape, x: number, seed: number): number {
-  const H = sh.top - sh.base;
+  const rMean = sh.blobs.reduce((a, b) => a + b.r, 0) / sh.blobs.length;
   // 噪声的横向尺度跟着最底一排的宽度走（高耸积云的底排很窄，按云宽取频率的话整个底排只看到噪声的一小段）
   const xs = x * (0.7 / (sh.rect.x1 - sh.rect.x0));
-  return sh.base + H * CLOUD_BASE_WAVE * (0.7 * vnoise(xs * 5.5 + seed, 3.1) + 0.3 * vnoise(xs * 17 + seed * 2, 7.7));
+  const n = 0.65 * vnoise(xs * 3 + seed, 3.1) + 0.35 * vnoise(xs * 7 + seed * 2, 7.7); // 0..1
+  return sh.base + rMean * CLOUD_BOTTOM_WAVE * (2 * n - 1);
 }
 
 const cloudCache = new Map<string, Uint8Array>();
 
+const smooth01 = (e0: number, e1: number, v: number) => {
+  const t = Math.max(0, Math.min(1, (v - e0) / (e1 - e0)));
+  return t * t * (3 - 2 * t);
+};
+
+/** 三次盒式模糊（水平、竖直各三遍，边缘取最近值），原地。 */
+function blurField(a: Float32Array, w: number, h: number, r: number): void {
+  const tmp = new Float32Array(Math.max(w, h));
+  const line = (get: (k: number) => number, set: (k: number, v: number) => void, n: number) => {
+    for (let pass = 0; pass < 3; pass++) {
+      let sum = 0;
+      for (let k = -r; k <= r; k++) sum += get(Math.max(0, Math.min(n - 1, k)));
+      for (let k = 0; k < n; k++) {
+        tmp[k] = sum / (2 * r + 1);
+        sum += get(Math.min(n - 1, k + r + 1)) - get(Math.max(0, k - r));
+      }
+      for (let k = 0; k < n; k++) set(k, tmp[k]!);
+    }
+  };
+  for (let j = 0; j < h; j++) line((k) => a[j * w + k]!, (k, v) => void (a[j * w + k] = v), w);
+  for (let i = 0; i < w; i++) line((k) => a[k * w + i]!, (k, v) => void (a[k * w + i] = v), h);
+}
+
 /**
  * 画一朵云的 RGBA 像素（行 0 是格子的最下一行，DataTexture 不翻转）。
- * 外缘：每个瓣的有向距离再加两个倍频的噪声（幅度 CLOUD_EDGE_NOISE × 该瓣半径），所以边缘是毛的；
- * 云底：没有平底，云底线是两个倍频的噪声（cloudFloor）；没有"絮"（细长的水平小椭圆，曾在云底两侧戳出 2–3 像素高的尖刺）。
- * 内部三个色调（FLAT.cloud 暖白 / FLAT.cloudCool 冷白 / FLAT.cloudShade 蓝灰）按噪声摆：
- *   每个像素归属"最靠里的那个圆"，在圆内的位置越低、越靠右（背离太阳的一侧，太阳在屏幕左边）越暗，再加两个倍频的噪声，
- *   所以每个瓣有自己的亮顶暗底，瓣与瓣交界处出现暗缝，而不是整朵云一条暗带。
- * 每个像素的 RGB 都写成色调（包括透明处），所以双线性 / mipmap 采样不会在边缘混进黑边；alpha 有约 1 像素的软边，
- * 着色器里再用 fwidth 做真正的抗锯齿混合。结果按 (shape, w, h) 缓存：调用方不许改它。
+ * R 通道 = 阴影量 a（0 暖白 … 0.5 冷白 … 1 蓝灰，连续值，不是色调序号；G、B 同 R）；A 通道 = 形状覆盖率。颜色在着色器里按 a 三段混色（uPaint = 0 时 a = 0 的像素正好是 FLAT.cloud）。
+ * 形状（第 3 轮评审后）：
+ *   顶缘 = 圆弧的并集（每个瓣和小凸起一个圆），只加细碎的毛边（CLOUD_EDGE_NOISE × 平均瓣半径，周期约 0.45 / 0.18 个瓣半径的两个倍频）；
+ *   底缘 = 云底线（cloudFloor，起伏 ≤ 顶缘毛边的三分之一）以下切掉，与圆弧并集做平滑相交（圆角 0.015 个云宽），所以没有朝下的尖角和尾巴；
+ *   面积 < CLOUD_ISLAND_MIN 的连通块抹掉（云旁边的小圆点）。
+ * 阴影量 = 按"云体相对高度 h"定的三段色调（CLOUD_TONE）+ 每个瓣下缘与瓣间凹缝的冷白，再整体模糊（CLOUD_TONE_BLUR），所以色调之间是软渐变；
+ * 阴影量在透明处也有值（用最近一列的云顶 / 云底外推），双线性 / mipmap 采样不会在边缘混进异色。
+ * alpha 的软边约 2 个像素：着色器直接把 alpha 当覆盖率混合（mipmap 过滤后就是真实的面积覆盖率），不用屏幕导数。结果按 (shape, w, h) 缓存：调用方不许改它。
  */
 export function cloudPixels(shape: number, w: number = CLOUD_TEX.w, h: number = CLOUD_TEX.h): Uint8Array {
   const key = `${shape}:${w}:${h}`;
   const hit = cloudCache.get(key);
   if (hit) return hit;
   const sh = cloudShape(shape);
-  const warm = bytes(FLAT.cloud);
-  const cool = bytes(FLAT.cloudCool);
-  const dim = bytes(FLAT.cloudShade);
   const out = new Uint8Array(w * h * 4);
   const seed = shape * 13.7;
   const px = 1 / w;
   const circles = [...sh.blobs, ...sh.bumps];
   const rMean = sh.blobs.reduce((a, b) => a + b.r, 0) / sh.blobs.length;
-  const H = sh.top - sh.base;
-  const f1 = 1.3 / rMean; // 噪声倍频：周期约一个瓣半径的 0.8 倍和 0.25 倍
-  const f2 = 4.2 / rMean;
-  const ghK = shape === TOWER_SHAPE ? 0.7 : 0.2; // 高耸积云由许多小瓣堆成，每个小瓣都有暗底，要靠整体的高度项把上半部提亮
-  const dark = new Float32Array(w * h); // 每个像素的"暗度" D（越大越暗）
-  const ds: number[] = []; // 不透明像素的 D，用来取分位数
+  const f1 = 2.2 / rMean; // 毛边的两个倍频：周期约 0.45 / 0.18 个瓣半径
+  const f2 = 5.5 / rMean;
+  const amp = CLOUD_EDGE_NOISE * rMean;
+  const round = 0.015;
+  const alpha = new Float32Array(w * h);
+  const sdf = new Float32Array(w * h); // 带噪声的有向距离（负 = 云内）
   for (let i = 0; i < w; i++) {
     const x = (i + 0.5) * px;
     const floor = cloudFloor(sh, x, seed);
     for (let j = 0; j < h; j++) {
       const y = (j + 0.5) * px;
-      // 外缘噪声（约 −1..1）
-      const nz = (vnoise(x * f1 + seed, y * f1) - 0.5) * 2.2 + (vnoise(x * f2 - seed, y * f2 + seed) - 0.5) * 1.5;
-      let d = Math.max(sh.rect.x0 - x, x - sh.rect.x1, y - sh.rect.y1) + CLOUD_EDGE_NOISE * rMean * nz;
-      let own = circles[0]!;
-      let ownD = Infinity;
-      for (const b of circles) {
-        const raw = Math.hypot(x - b.cx, y - b.cy) - b.r;
-        d = Math.min(d, raw + CLOUD_EDGE_NOISE * b.r * nz);
-        if (raw < ownD) {
-          ownD = raw;
-          own = b;
-        }
-      }
-      // 云底：噪声的云底线以下切掉
-      const cover = Math.min(0.5 - d * w * 0.8, 0.5 + (y - floor) * w * 0.8);
-      const alpha = Math.max(0, Math.min(1, cover));
-      // 暗度：在所属圆里越低越暗、越靠右越暗；再加整朵云的高度项和噪声
-      const v = Math.max(-1.6, Math.min(1.6, (y - own.cy) / own.r));
-      const u = Math.max(-1, Math.min(1, (x - own.cx) / own.r));
-      const gh = Math.max(0, Math.min(1, (y - sh.base) / H));
-      const D = -0.42 * v + 0.16 * u + ghK * (0.55 - gh) + 0.5 * (vnoise(x * f1 * 0.8 + 31 + seed, y * f1 * 0.8) - 0.5) + 0.18 * (vnoise(x * f2 * 0.8 + 57, y * f2 * 0.8 + seed) - 0.5);
-      dark[j * w + i] = D;
-      const o = (j * w + i) * 4;
-      out[o + 3] = Math.round(alpha * 255);
-      if (alpha >= 0.5) ds.push(D);
+      const nz = 0.65 * 2 * (vnoise(x * f1 + seed, y * f1) - 0.5) + 0.35 * 2 * (vnoise(x * f2 - seed, y * f2 + seed) - 0.5); // −1..1
+      let d = Math.max(sh.rect.x0 - x, x - sh.rect.x1, y - sh.rect.y1);
+      for (const b of circles) d = Math.min(d, Math.sqrt((x - b.cx) * (x - b.cx) + (y - b.cy) * (y - b.cy)) - b.r); // Math.hypot 比 sqrt 慢得多：启动时要算 9 张图
+      d += amp * nz;
+      // 与云底线平滑相交：smax(d, floor − y)，圆角 round
+      const dFloor = floor - y;
+      const dd = 0.5 * (d + dFloor + Math.sqrt((d - dFloor) * (d - dFloor) + round * round));
+      sdf[j * w + i] = dd;
+      alpha[j * w + i] = Math.max(0, Math.min(1, 0.5 - dd * w * 0.5));
     }
   }
-  ds.sort((p, q) => p - q);
-  const tCool = ds[Math.floor(ds.length * CLOUD_TONE_SHARE.warm)]!;
-  const tShade = ds[Math.floor(ds.length * (CLOUD_TONE_SHARE.warm + CLOUD_TONE_SHARE.cool))]!;
+  // 连通块：面积 < CLOUD_ISLAND_MIN × 总面积的抹掉（含它周围 2 像素内的软边）
+  const label = new Int32Array(w * h);
+  const areas: number[] = [0];
+  const stack: number[] = [];
   for (let k = 0; k < w * h; k++) {
-    const D = dark[k]!;
-    const c = D > tShade ? dim : D > tCool ? cool : warm;
-    out[k * 4] = c[0];
-    out[k * 4 + 1] = c[1];
-    out[k * 4 + 2] = c[2];
+    if (label[k] || alpha[k]! < 0.5) continue;
+    const id = areas.length;
+    areas.push(0);
+    label[k] = id;
+    stack.push(k);
+    while (stack.length) {
+      const q = stack.pop()!;
+      areas[id]!++;
+      const x = q % w;
+      const y = (q - x) / w;
+      const visit = (r: number) => {
+        if (!label[r] && alpha[r]! >= 0.5) {
+          label[r] = id;
+          stack.push(r);
+        }
+      };
+      if (x > 0) visit(q - 1);
+      if (x < w - 1) visit(q + 1);
+      if (y > 0) visit(q - w);
+      if (y < h - 1) visit(q + w);
+    }
+  }
+  const total = areas.reduce((a, v) => a + v, 0);
+  const drop = areas.map((a, id) => id > 0 && a < CLOUD_ISLAND_MIN * total);
+  if (drop.some(Boolean)) {
+    for (let k = 0; k < w * h; k++) {
+      if (alpha[k]! <= 0) continue;
+      const x = k % w;
+      const y = (k - x) / w;
+      let keep = false;
+      let dropped = false;
+      for (let dy = -2; dy <= 2; dy++)
+        for (let dx = -2; dx <= 2; dx++) {
+          const xx = x + dx;
+          const yy = y + dy;
+          if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+          const l = label[yy * w + xx]!;
+          if (l) {
+            if (drop[l]) dropped = true;
+            else keep = true;
+          }
+        }
+      if (dropped && !keep) alpha[k] = 0;
+    }
+  }
+  // 每列的云底 / 云顶行（保留下来的不透明像素）；空列用最近的有云的列外推，再平滑
+  const top = new Float32Array(w).fill(-1);
+  const bot = new Float32Array(w).fill(-1);
+  for (let i = 0; i < w; i++)
+    for (let j = 0; j < h; j++)
+      if (alpha[j * w + i]! >= 0.5) {
+        if (bot[i]! < 0) bot[i] = j;
+        top[i] = j;
+      }
+  for (let i = 1; i < w; i++)
+    if (bot[i]! < 0 && bot[i - 1]! >= 0) {
+      bot[i] = bot[i - 1]!;
+      top[i] = top[i - 1]!;
+    }
+  for (let i = w - 2; i >= 0; i--)
+    if (bot[i]! < 0 && bot[i + 1]! >= 0) {
+      bot[i] = bot[i + 1]!;
+      top[i] = top[i + 1]!;
+    }
+  const smoothCols = (a: Float32Array, r: number) => {
+    const o = new Float32Array(w);
+    for (let i = 0; i < w; i++) {
+      let s = 0;
+      for (let k = -r; k <= r; k++) s += a[Math.max(0, Math.min(w - 1, i + k))]!;
+      o[i] = s / (2 * r + 1);
+    }
+    return o;
+  };
+  const topS = smoothCols(top, 10);
+  const botS = smoothCols(bot, 10);
+  const field = new Float32Array(w * h);
+  const tau = 0.35 * rMean;
+  const fb = 3.5 / rMean;
+  for (let i = 0; i < w; i++) {
+    const x = (i + 0.5) * px;
+    const colH = Math.max(topS[i]! - botS[i]! + 1, 8);
+    for (let j = 0; j < h; j++) {
+      const y = (j + 0.5) * px;
+      const hn = (j + 0.5 - botS[i]!) / colH + 0.06 * 2 * (vnoise(x * fb + seed * 3, y * fb + 5.5) - 0.5);
+      const coolH = 0.5 * smooth01(CLOUD_TONE.coolFrom, CLOUD_TONE.coolFull, hn);
+      const shadeH = 0.5 * smooth01(CLOUD_TONE.shadeFrom, 0, hn);
+      const gate = smooth01(CLOUD_TONE.creaseFrom, CLOUD_TONE.creaseFull, hn);
+      let crease = 0;
+      if (gate > 0 && sdf[j * w + i]! < 0.03) {
+        // 每个瓣自己的"下缘"：softmax 权重（越靠瓣深处权重越大）平均各圆的受光，圆与圆之间没有硬缝
+        let sw = 0;
+        let sl = 0;
+        let ring = 0; // 主瓣自己的下缘那一圈：落在别的瓣里面的那一段，就是瓣与瓣之间的凹缝
+        for (const b of circles) {
+          const raw = Math.sqrt((x - b.cx) * (x - b.cx) + (y - b.cy) * (y - b.cy)) - b.r;
+          const wgt = Math.exp(-raw / tau);
+          const v = Math.max(-1.5, Math.min(1.5, (y - b.cy) / b.r));
+          sw += wgt;
+          sl += wgt * smooth01(0.3, -0.7, v);
+          if (b.r > 0.6 * rMean) ring = Math.max(ring, Math.exp(-((raw / CLOUD_CREASE_W) ** 2)) * smooth01(0.4, -0.2, v));
+        }
+        crease = Math.min(0.5, (0.9 * (sl / sw) + CLOUD_CREASE_K * ring) * gate);
+      }
+      field[j * w + i] = Math.min(0.5, coolH + crease) + shadeH;
+    }
+  }
+  blurField(field, w, h, CLOUD_TONE_BLUR);
+  for (let k = 0; k < w * h; k++) {
+    const a = Math.round(Math.max(0, Math.min(1, field[k]!)) * 255);
+    out[k * 4] = a;
+    out[k * 4 + 1] = a;
+    out[k * 4 + 2] = a;
+    out[k * 4 + 3] = Math.round(alpha[k]! * 255);
   }
   cloudCache.set(key, out);
   return out;
 }
+
 
 let atlasCache: Uint8Array | null = null;
 /** 整张图集（所有形状拼在一起）的像素；行 0 在最下面。 */
@@ -453,6 +580,9 @@ const CLOUD_WASH_K = 0.3; // 原 0.4，同样约减半（绝对幅度）
  */
 const SKY_BIAS = 0.03;
 const CLOUD_BIAS = 0.04;
+/** 阴影量 a 上的纸纹抖动幅度（乘 paintGrain，约 ±0.4）和晕染幅度（乘 paintWashM，约 ±0.5）：交界处出现颗粒和不规则的洇边。 */
+const CLOUD_TONE_DITHER = 0.2;
+const CLOUD_TONE_WASH = 0.3;
 
 const SKY_VERT = /* glsl */ `
 varying vec3 vDir;
@@ -514,11 +644,11 @@ void main() {
 `;
 
 /**
- * 云：一个合并的网格，顶点着色器里按共享时间漂移（x = 锚点 x 在云场里绕回），片元着色器从图集取色。
- * 边缘做真正的抗锯齿混合：图集 alpha 的 0.5 等值线两侧用 fwidth(alpha) 宽的 smoothstep 换成覆盖率，输出 alpha = 覆盖率
+ * 云：一个合并的网格，顶点着色器里按共享时间漂移（x = 锚点 x 在云场里绕回），片元着色器从图集取阴影量和覆盖率，按阴影量在三个色板色（uWarm / uCool / uShade）之间混色。
+ * 边缘做真正的抗锯齿混合：图集 alpha 本身就是覆盖率（软边约 2 像素，mipmap 过滤后是面积覆盖率，不用屏幕导数），输出 alpha = 覆盖率
  * （材质 transparent、depthWrite = false；云在天空球之后、其余一切之前画——天空球是不透明的先画，云排在透明队列最前，
  * 窗框、窗帘、藤叶等近处的东西靠深度测试挡住云，远海在地平线以下，和云不在屏幕同一处）。
- * 水彩层加纸纹和一点晕染（晕染坐标是格子内的 uv，每朵云各自一份）。uPaint = 0 时内部输出正好是图集里的色板值。
+ * 水彩层加纸纹和一点晕染（晕染坐标是格子内的 uv，每朵云各自一份）。uPaint = 0 时阴影量为 0 的像素输出正好是色板值 FLAT.cloud。
  */
 export const CLOUD_VERT = /* glsl */ `
 uniform float uTime;
@@ -537,16 +667,24 @@ void main() {
 export const CLOUD_FRAG = /* glsl */ `
 #include <common>
 uniform sampler2D map;
+uniform vec3 uWarm;
+uniform vec3 uCool;
+uniform vec3 uShade;
 varying vec2 vAtlas;
 varying vec2 vLocal;
 ${PAINT_GLSL}
 void main() {
 	vec4 t = texture2D(map, vAtlas);
-	float aaw = max(fwidth(t.a) * 0.75, 0.02);
-	float cover = smoothstep(0.5 - aaw, 0.5 + aaw, t.a);
+	// 覆盖率就是图集的 alpha（软边约 2 像素，mipmap 过滤后是真实的面积覆盖率）：不用屏幕导数
+	float cover = t.a;
 	if (cover < 0.004) discard;
-	vec3 outgoingLight = t.rgb;
-	float cloudMod = paintWashM(vLocal * vec2(4.0, 1.8), 0.0) * uPaintAmt.x * ${CLOUD_WASH_K.toFixed(1)} + paintGrain(gl_FragCoord.xy) * uPaintAmt.y;
+	float wash = paintWashM(vLocal * vec2(4.0, 1.8), 0.0);
+	// 图集的 R 通道是连续的"阴影量" a（0 暖白、0.5 冷白、1 蓝灰）。纸纹和晕染给 a 加一点抖动（交界处的颗粒打散过渡，晕开的水彩感）；
+	// 纯暖白处（a = 0）不扰动，也不乘 uPaint 以外的任何东西，所以 uPaint = 0 时那里正好是色板的 FLAT.cloud
+	float live = smoothstep(0.0, 0.06, t.r) * uPaint;
+	float a = clamp(t.r + (paintGrain(gl_FragCoord.xy) * ${CLOUD_TONE_DITHER.toFixed(2)} + wash * ${CLOUD_TONE_WASH.toFixed(2)}) * live, 0.0, 1.0);
+	vec3 outgoingLight = mix(mix(uWarm, uCool, min(a * 2.0, 1.0)), uShade, max(a * 2.0 - 1.0, 0.0));
+	float cloudMod = wash * uPaintAmt.x * ${CLOUD_WASH_K.toFixed(1)} + paintGrain(gl_FragCoord.xy) * uPaintAmt.y;
 	outgoingLight *= 1.0 - ${CLOUD_BIAS.toFixed(2)} * uPaint;
 	cloudMod = min(cloudMod, max(0.0, 0.97 / max(max(outgoingLight.r, outgoingLight.g), max(outgoingLight.b, 0.004)) - 1.0));
 	outgoingLight *= 1.0 + cloudMod * uPaint;
@@ -558,7 +696,7 @@ void main() {
 function cloudAtlasTexture(): THREE.DataTexture {
   const { w, h } = CLOUD_TEX;
   const tex = new THREE.DataTexture(cloudAtlasPixels(), w * CLOUD_ATLAS.cols, h * CLOUD_ATLAS.rows, THREE.RGBAFormat);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.colorSpace = THREE.NoColorSpace; // R 是阴影量、A 是覆盖率，都是数据，不是颜色
   tex.generateMipmaps = true;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
@@ -829,7 +967,14 @@ export function createOutdoor(scene: THREE.Scene): Animated {
     fog: false,
     transparent: true, // 边缘抗锯齿混合；depthWrite 关掉，云之间的先后由合并网格里的顺序（远的先画）决定
     depthWrite: false,
-    uniforms: { map: { value: cloudAtlasTexture() }, uTime: cloudTime, ...PAINT_UNIFORMS },
+    uniforms: {
+      map: { value: cloudAtlasTexture() },
+      uTime: cloudTime,
+      uWarm: { value: new THREE.Color(FLAT.cloud) },
+      uCool: { value: new THREE.Color(FLAT.cloudCool) },
+      uShade: { value: new THREE.Color(FLAT.cloudShade) },
+      ...PAINT_UNIFORMS,
+    },
     vertexShader: CLOUD_VERT,
     fragmentShader: CLOUD_FRAG,
   });
