@@ -70,6 +70,12 @@ function blocked(o: V3, d: V3): boolean {
   return false;
 }
 
+/** 阳光是否被叶子挡住。木梁不投影（见 buildVines），所以叶影的比例只算叶子。 */
+function shadowed(o: V3, d: V3): boolean {
+  for (let i = 0; i < leaves.length; i++) if (hitsLeaf(i, o, d)) return true;
+  return false;
+}
+
 describe("vineLeaves", () => {
   test("is deterministic for a given seed", () => {
     expect(vineLeaves(LAYOUT)).toEqual(vineLeaves(LAYOUT));
@@ -256,7 +262,7 @@ describe("dappled sun lands where it should", () => {
       const z = zLo + rnd() * (zHi - zLo);
       const p = patchXAt(south, o, z);
       const x = p.lo + rnd() * (p.hi - p.lo);
-      if (blocked({ x, y: 0, z }, L)) hit++;
+      if (shadowed({ x, y: 0, z }, L)) hit++;
     }
     return hit / n;
   }
@@ -324,10 +330,10 @@ describe("buildVines", () => {
   const g = buildVines(LAYOUT);
   const meshes = g.children.filter((c): c is THREE.Mesh => (c as THREE.Mesh).isMesh);
 
-  test("two draw calls: one merged leaf mesh and one merged beam mesh, both casting and receiving shadows", () => {
+  test("two draw calls: a merged leaf mesh that casts shadows and a merged beam mesh that does not (beam shadows would draw a ladder over the dapple)", () => {
     expect(meshes).toHaveLength(2);
     for (const m of meshes) {
-      expect(m.castShadow).toBe(true);
+      expect(m.castShadow).toBe(m.name !== "vine-beams");
       expect(m.receiveShadow).toBe(true);
     }
   });

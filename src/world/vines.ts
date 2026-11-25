@@ -189,7 +189,8 @@ export function buildVines(layout: Layout): THREE.Group {
   if (!beamMerged) throw new Error("vines: mergeGeometries failed for beams");
   const beams = new THREE.Mesh(beamMerged, celFor("woodHoney"));
   beams.name = "vine-beams";
-  beams.castShadow = true;
+  // 木梁不投影：细直的梁影会在地板上画出一格一格的"梯子"，盖过叶影。斑驳的光只由叶片产生。
+  beams.castShadow = false;
   beams.receiveShadow = true;
 
   group.add(leaves, beams);
