@@ -503,7 +503,7 @@ export function buildVines(layout: Layout): THREE.Group {
     mesh.name = `vine-leaves.${slot}`;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    mesh.customDepthMaterial = shadowMat; // 阴影里的叶子缩到 0.7 倍
+    mesh.customDepthMaterial = shadowMat; // 阴影里的叶子缩到 VINES.shadowScale 倍（layout.ts）
     group.add(mesh);
   }
 

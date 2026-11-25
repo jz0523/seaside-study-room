@@ -37,7 +37,7 @@ export type SceneHandles = {
   batch: StaticBatch | null;
   /** 家具库是否加载成功（失败 = 全部灰盒）。 */
   assetsLoaded: boolean;
-  /** 已加载进资产库的资产 id（排序）。不一定都摆进了场景：摆了哪些由 world/placements.ts 决定，其余的只在排排站视图里看。 */
+  /** 已加载进资产库的资产 id（排序）。摆进场景的是 world/placements.ts 列出的那些（窗边椅、窗边台面，加上 layout.decor 里的灯、花瓶、书、窗帘）；库里有而没摆的只在排排站视图里看。 */
   assetIds: string[];
   /** 被真模型取代的布局 id（座位 / 障碍物，排序）；没有批次时为空。只读，给 __assets() 用。 */
   coveredIds: string[];

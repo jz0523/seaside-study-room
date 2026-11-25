@@ -17,6 +17,8 @@
 | `npm run exports` | 由 `palette.ts` / `layout.ts` 重写 `blender/palette.json`、`blender/layout.json` |
 | `npm run assets` | 用 Blender 5.2 无界面模式重建 `public/assets/models/furniture.glb` 和清单（细节见 `blender/README.md`） |
 
+`shots` / `gate` / `e2e` 默认让 Chrome 用集显（`--force_low_power_gpu`，见 `tools/lib/harness.mjs`）：`gate.json` 里的读数是在集显上记的，而这台开发机的独显会让 Chrome 每隔一两秒卡住约半秒。要在独显上对比时设环境变量 `GATE_GPU=default`（帧哈希和读数可能不同）。
+
 URL 参数：
 
 - `?ref=1`：灯光参考场景（中灰球和棋盘格方块），水彩层关闭、颜色是纯平的调色板色；`shots` 和 `gate` 用它确认"颜色原样到屏"。
@@ -29,7 +31,9 @@ URL 参数：
 - 灯只存在于 `src/env/`（只有一盏太阳，只负责决定哪里受光），别处不要创建灯。
 - 颜色只存在于 `src/env/palette.ts`：每个材质槽位有 lit / shade / deep 三个颜色。要调亮度或色调就改调色板，不要加灯。
 - 资产没有贴图：颜色通过材质名 `pal.<槽位>` 取自调色板；会投影的零件最薄 2 cm、零件互相插入至少 2 cm（`blender/README.md`）。
-- 着色器里不用屏幕导数（`dFdx` / `dFdy` / `fwidth`）和 `sin` 哈希：它们会让同一机位的两帧差几个像素，`gate` 的确定性检查会失败。
+- 新写的着色器代码不许用屏幕导数（`dFdx` / `dFdy` / `fwidth`）和 `sin` 哈希（`fract(sin(x) * 43758.5453)` 那种）：它们会让同一机位的两帧差几个像素，`gate` 的确定性检查会失败。
+  已知例外：`src/env/cel.ts` 里还剩两处——地板 / 露台板木纹笔触按屏幕宽度淡出用的 `fwidth(vCelWorld.z)`，和板端缝偏移用的 `fract(sin(celRow * 12.9898) * 43758.5453)`。最终审查实测它们目前不翻像素（4 个机位各取 60 次帧哈希，两块显卡上都只有 1 个值），M2a 的画面已验收所以没有动；M2b 的全场 critic 循环里换成解析的像素足迹（`paintMpp`）和 `paintHash`。
+- `src/ui/style.css` 的界面颜色不在调色板里（CSS 豁免）："颜色只存在于 `palette.ts`"说的是 3D 场景。
 - 改了灯光或墙、地板的颜色：运行 `npm run gate`。
 - 改了布局：依次运行 `npm test`、`npm run gate`、`npm run e2e`、`npm run shots`；若动了窗、台面或装饰的位置，先 `npm run exports` 再 `npm run assets`。
 - 改了着色器：`npm run gate` 连跑三次都要通过，并把**所有**机位的截图看一遍（同一个着色器在三个房间里都在用）。

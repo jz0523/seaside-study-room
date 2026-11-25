@@ -138,8 +138,10 @@ async function boot(): Promise<App> {
     return DIMS.eyeStand + (seatedEye - DIMS.eyeStand) * s.sit;
   };
 
-  // 悬停拾取每 HOVER_EVERY 帧做一次：家具批次网格没有 BVH，一次拾取实测约 0.9 ms（__pickCost，library-overview / seated-window），
-  // 每帧做一次超过 0.5 ms 的预算；每 3 帧一次摊销后约 0.3 ms，不必引入 three-mesh-bvh。其余帧沿用上一次的结果。
+  // 悬停拾取每 HOVER_EVERY 帧做一次，其余帧沿用上一次的结果：家具批次网格没有 BVH，射线要逐个三角面去试。
+  // 实测（2026-11-25 最终审查，__pickCost，library-overview / seated-window / third-person）：一次拾取 2.0–2.4 ms，
+  // 每 3 帧一次摊下来约 0.7 ms——已经超过这里原先给自己定的每帧 0.5 ms 预算（当初的 0.9 ms / 0.3 ms 是家具还少的时候量的）。
+  // M2b 铺满家具之前要改成对代理体（包围盒）拾取或加 BVH，并把 __pickCost 接进 gate，让这个数有门看着。
   const HOVER_EVERY = 3;
   let hoverTick = 0;
   let hoverSeat: string | null = null;
@@ -237,6 +239,7 @@ async function boot(): Promise<App> {
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", resize);
       input.dispose();
+      canvas.removeEventListener("webglcontextrestored", onContextRestored);
       unmountUi(uiRoot);
       removeHooks();
       offLang();
