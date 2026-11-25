@@ -27,7 +27,10 @@ export const SLOTS = {
   fabricSheer: cel(0xfaf2e0, 0xf7e2be, 0xefcb9c),
   fabricSage: cel(0xc5d6a6, 0xa3bb86, 0x87a06e),
   fabricCoral: cel(0xf0a892, 0xd98c78, 0xc07664),
-  leaf: cel(0xc2dc78, 0x86b85a, 0x5f9648),
+  /** 藤叶（窗外的藤架）：从室内看叶子永远是背光的，露出来的是 shade / deep，所以这两档也要亮——参考图里的叶子从橄榄色到半透明的黄（#92932d … #f5e98a）。绣球花的叶子也用 leaf。 */
+  leafLight: cel(0xf2f0a6, 0xdfe48a, 0xc8d870),
+  leaf: cel(0xdcea96, 0xc2dc78, 0xa4c860),
+  leafOlive: cel(0xbfd070, 0x9cb850, 0x82a040),
   petalBlue: cel(0xc8dcf6, 0x9dbde8, 0x7fa2d6),
   petalWhite: cel(0xfaf8ec, 0xe8e4d0, 0xd0d0b8),
   ceramic: cel(0xfaf6ec, 0xe6dccb, 0xcdbfa8),

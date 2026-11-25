@@ -6,7 +6,7 @@ import { patchXAt, patchZRange } from "../app/probes";
 import { mulberry32 } from "../env/outdoor";
 import { buildingBounds, createLights, fitSunShadow, unionBounds, type Aabb } from "../env/lights";
 import { sunDir } from "../env/sun";
-import { buildVines, leafMatrix, trellisBoxes, trellisRects, vineLeaves, vinesBounds, type Leaf } from "./vines";
+import { LEAF_PLANES, LEAF_TRIANGLES, LEAF_VERTS, LEAF_SLOTS, buildVines, leafGeometry, leafMatrix, trellisBoxes, trellisRects, vineLeaves, vineStems, vinesBounds, type Leaf } from "./vines";
 
 const south = LAYOUT.walls.find((w) => w.id === "lib-s")!;
 const outer = south.at + DIMS.wallThickness / 2; // 南墙外皮
@@ -19,7 +19,7 @@ const boxes = trellisBoxes(LAYOUT);
 /** 一片叶子的世界→局部逆矩阵，展开成 16 个数，射线求交时不再分配对象。 */
 const inverses = leaves.map((l) => leafMatrix(l).clone().invert().elements);
 
-/** 射线（o + t·d，t > 0）是否击中第 i 片叶子：把射线变到局部坐标，与单位球求交。 */
+/** 射线（o + t·d，t > 0）是否击中第 i 片叶子：把射线变到局部坐标，先与外接单位球求交（快速排除），再与叶子的凸体（LEAF_PLANES）求交。 */
 function hitsLeaf(i: number, o: V3, d: V3): boolean {
   const m = inverses[i]!;
   const ox = m[0]! * o.x + m[4]! * o.y + m[8]! * o.z + m[12]!;
@@ -34,7 +34,23 @@ function hitsLeaf(i: number, o: V3, d: V3): boolean {
   const disc = b * b - a * c;
   if (disc < 0) return false;
   const s = Math.sqrt(disc);
-  return (-b + s) / a > 0; // 远端交点在射线前方即相交（起点在椭球内也算）
+  if (!((-b + s) / a > 0)) return false; // 远端交点在射线前方才可能相交（起点在椭球内也算）
+  // 凸体：对每个面 n·(o + t·d) ≤ d0，取进入 / 离开的 t 区间
+  let t0 = 0;
+  let t1 = Infinity;
+  for (const { n, d: d0 } of LEAF_PLANES) {
+    const nd = n.x * dx + n.y * dy + n.z * dz;
+    const no = n.x * ox + n.y * oy + n.z * oz;
+    if (Math.abs(nd) < 1e-12) {
+      if (no > d0) return false;
+      continue;
+    }
+    const t = (d0 - no) / nd;
+    if (nd > 0) t1 = Math.min(t1, t);
+    else t0 = Math.max(t0, t);
+    if (t0 >= t1) return false;
+  }
+  return true;
 }
 
 /** 射线对轴对齐盒的 slab 求交，t > 0。 */
@@ -87,7 +103,7 @@ describe("vineLeaves", () => {
     expect(onTrellis).toBeGreaterThan(VINES.density * area * 0.85);
     expect(onTrellis).toBeLessThan(VINES.density * area * 1.15);
     const strandLeaves = leaves.length - onTrellis;
-    expect(strandLeaves).toBeGreaterThanOrEqual(windows.length * VINES.strands * 2); // 每条藤至少两片叶
+    expect(strandLeaves).toBeGreaterThanOrEqual(windows.length * VINES.strands * 2); // 每条短流苏至少两片叶
     expect(leaves.length).toBe(onTrellis + strandLeaves);
   });
 
@@ -329,20 +345,116 @@ describe("vinesBounds and the shadow camera", () => {
 describe("buildVines", () => {
   const g = buildVines(LAYOUT);
   const meshes = g.children.filter((c): c is THREE.Mesh => (c as THREE.Mesh).isMesh);
+  const tri = (m: THREE.Mesh) => (m.geometry.index ? m.geometry.index.count : m.geometry.getAttribute("position").count) / 3;
+  const leafMeshes = meshes.filter((m) => m.name.startsWith("vine-leaves."));
 
-  test("two draw calls: a merged leaf mesh that casts shadows and a merged beam mesh that does not (beam shadows would draw a ladder over the dapple)", () => {
-    expect(meshes).toHaveLength(2);
+  test("five draw calls: three leaf meshes (one per leaf colour) that cast shadows, a stem mesh and a beam mesh that do not (beam shadows would draw a ladder over the dapple; stems are thinner than the 2 cm shadow limit)", () => {
+    expect(meshes).toHaveLength(5);
+    expect(leafMeshes.map((m) => m.name).sort()).toEqual(LEAF_SLOTS.map((s) => `vine-leaves.${s}`).sort());
     for (const m of meshes) {
-      expect(m.castShadow).toBe(m.name !== "vine-beams");
+      expect(m.castShadow, m.name).toBe(m.name.startsWith("vine-leaves."));
       expect(m.receiveShadow).toBe(true);
     }
   });
 
-  test("the leaf mesh has the triangles of one leaf per leaf; the beams are boxes (12 triangles each)", () => {
-    const tri = (m: THREE.Mesh) => (m.geometry.index ? m.geometry.index.count : m.geometry.getAttribute("position").count) / 3;
-    const [leafMesh, beamMesh] = meshes;
-    expect(tri(beamMesh!)).toBe(boxes.length * 12);
-    expect(tri(leafMesh!) % leaves.length).toBe(0);
+  test("each leaf mesh uses its palette slot's cel material and holds exactly the triangles of its leaves; stems and beams are boxes (12 triangles each)", () => {
+    for (const slot of LEAF_SLOTS) {
+      const m = leafMeshes.find((x) => x.name === `vine-leaves.${slot}`)!;
+      expect((m.material as THREE.Material).name).toBe(`cel.${slot}`);
+      expect(tri(m)).toBe(leaves.filter((l) => l.slot === slot).length * LEAF_TRIANGLES.length);
+    }
+    expect(tri(meshes.find((m) => m.name === "vine-beams")!)).toBe(boxes.length * 12);
+    expect(tri(meshes.find((m) => m.name === "vine-stems")!)).toBe(vineStems(LAYOUT).length * 12);
+  });
+
+  test("all three leaf colours are used and none dominates (each 15-50 % of the leaves)", () => {
+    for (const slot of LEAF_SLOTS) {
+      const f = leaves.filter((l) => l.slot === slot).length / leaves.length;
+      expect(f, slot).toBeGreaterThan(0.15);
+      expect(f, slot).toBeLessThan(0.5);
+    }
+  });
+
+  test("the leaf-triangle budget holds: at most 25 000 triangles for all leaves", () => {
+    expect(leaves.length * LEAF_TRIANGLES.length).toBeLessThanOrEqual(25000);
+  });
+});
+
+describe("the leaf solid", () => {
+  test("is a closed convex solid inside the unit sphere: every edge is shared by exactly two triangles, volume > 0, every vertex is behind every face plane", () => {
+    const key = (v: V3) => `${v.x.toFixed(6)},${v.y.toFixed(6)},${v.z.toFixed(6)}`;
+    const edges = new Map<string, number>();
+    let volume = 0;
+    for (const [a, b, c] of LEAF_TRIANGLES) {
+      for (const [p, q] of [[a, b], [b, c], [c, a]] as const) {
+        const k = [key(p), key(q)].sort().join("|");
+        edges.set(k, (edges.get(k) ?? 0) + 1);
+      }
+      volume += (a.x * (b.y * c.z - b.z * c.y) + a.y * (b.z * c.x - b.x * c.z) + a.z * (b.x * c.y - b.y * c.x)) / 6;
+    }
+    for (const [k, n] of edges) expect(n, k).toBe(2);
+    expect(volume).toBeGreaterThan(0.1);
+    for (const v of LEAF_VERTS) {
+      expect(Math.hypot(v.x, v.y, v.z)).toBeLessThanOrEqual(1 + 1e-9);
+      for (const { n, d } of LEAF_PLANES) expect(n.x * v.x + n.y * v.y + n.z * v.z).toBeLessThanOrEqual(d + 1e-9);
+    }
+  });
+
+  test("has a pointed tip (a single vertex at +x) and is flat: thinner than it is wide", () => {
+    expect(LEAF_VERTS.filter((v) => v.x > 0.99)).toHaveLength(1);
+    const maxZ = Math.max(...LEAF_VERTS.map((v) => v.z));
+    const maxY = Math.max(...LEAF_VERTS.map((v) => v.y));
+    expect(maxZ).toBeGreaterThan(0.9);
+    expect(maxY * VINES.leaf[2]).toBeLessThan(maxZ * VINES.leaf[1] * 0.5); // 全厚小于全宽的一半
+  });
+
+  test("the geometry is non-indexed with one flat normal per face", () => {
+    const g = leafGeometry();
+    expect(g.index).toBeNull();
+    expect(g.getAttribute("position").count).toBe(LEAF_TRIANGLES.length * 3);
+    expect(g.getAttribute("normal").count).toBe(LEAF_TRIANGLES.length * 3);
+  });
+});
+
+describe("stems", () => {
+  const stems = vineStems(LAYOUT);
+  test("one 1.2 cm stem per hanging strand, each reaches from inside the bar down to its lowest leaf", () => {
+    expect(stems).toHaveLength(windows.length * (VINES.strands + VINES.sideStrands));
+    for (const s of stems) {
+      expect(s.max.x - s.min.x).toBeCloseTo(VINES.stem, 9);
+      expect(s.max.z - s.min.z).toBeCloseTo(VINES.stem, 9);
+      expect(s.max.y).toBeCloseTo(VINES.y - 0.02, 9); // 插进横条 2 cm
+      expect(s.min.y).toBeGreaterThanOrEqual(VINES.strandMinY);
+    }
+  });
+
+  test("every stem has leaves hanging on it (a leaf centre within 6 cm of the stem axis)", () => {
+    for (const s of stems) {
+      const x = (s.min.x + s.max.x) / 2;
+      const z = (s.min.z + s.max.z) / 2;
+      expect(leaves.some((l) => l.strand && Math.abs(l.center.x - x) < 0.06 && Math.abs(l.center.z - z) < 0.06)).toBe(true);
+    }
+  });
+
+  test("each window has sideStrands long strands (the last stems of its group), hanging at the window sides (at least 0.7 m from the window centre) and reaching 0.7 m or more below the bar", () => {
+    const per = VINES.strands + VINES.sideStrands;
+    windows.forEach((o, wi) => {
+      const side = stems.slice(wi * per + VINES.strands, (wi + 1) * per);
+      expect(side).toHaveLength(VINES.sideStrands);
+      for (const s of side) {
+        const x = (s.min.x + s.max.x) / 2;
+        expect(x).toBeGreaterThan(o.from);
+        expect(x).toBeLessThan(o.to);
+        expect(Math.abs(x - (o.from + o.to) / 2)).toBeGreaterThanOrEqual(0.7);
+        expect(VINES.y - s.min.y).toBeGreaterThanOrEqual(0.7);
+      }
+    });
+  });
+  test("the short fringe never hangs lower than fringeMinY", () => {
+    const per = VINES.strands + VINES.sideStrands;
+    windows.forEach((_o, wi) => {
+      for (const s of stems.slice(wi * per, wi * per + VINES.strands)) expect(s.min.y).toBeGreaterThanOrEqual(VINES.fringeMinY);
+    });
   });
 });
 
@@ -358,8 +470,8 @@ describe("trellis beams", () => {
 });
 
 describe("Leaf type", () => {
-  test("leafMatrix maps the unit sphere to the ellipsoid: the thin axis is the leaf thickness", () => {
-    const l: Leaf = { center: { x: 1, y: 2, z: 3 }, half: { x: 0.075, y: 0.015, z: 0.05 }, yaw: 0, tilt: 0, roll: 0, strand: false };
+  test("leafMatrix maps the unit leaf to the leaf: the thin axis is the leaf thickness", () => {
+    const l: Leaf = { center: { x: 1, y: 2, z: 3 }, half: { x: 0.075, y: 0.015, z: 0.05 }, yaw: 0, tilt: 0, roll: 0, strand: false, slot: "leaf" };
     const m = leafMatrix(l);
     const top = new THREE.Vector3(0, 1, 0).applyMatrix4(m);
     expect(top.y).toBeCloseTo(2.015, 9);
