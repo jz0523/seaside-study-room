@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 把灰盒换成最终画风的"地基"——调色板驱动的平涂着色、描边、天空与海、带拱窗和窗框的建筑、Blender 资产管线——并用它做出一面完整的窗边样板（8 个面海座位那面墙），由 critic 和项目所有者确认画风后再铺满全场（M2b）。
+**Goal:** 把灰盒换成最终画风的"地基"，画风以项目所有者给的两张参考图为准（暖色水彩绘本，见第 0.5 节）：调色板驱动的着色加一层水彩晕染与纸纹、暖棕色描边、天空与海、木框大窗和木墙裙、窗外藤架投下的斑驳阳光、Blender 资产管线——并用它做出一面完整的窗边样板（8 个面海座位那面墙，对应参考图 2），由 critic 和项目所有者确认画风后再铺满全场（M2b）。
 
-**Architecture:** 每种材质在 `palette.ts` 里声明亮面 / 背光 / 深背光三个颜色，光（只剩一盏白色太阳）只负责选带，颜色原样到达屏幕。所有 GLB 不带贴图，材质名就是色板槽位名；运行时按槽位把静态家具合并成每槽一个网格，描边是合并后的反向外壳。海、沙、天是不受光的 shader，海和沙共用一份"海床高度 + 水位"代码。
+**Architecture:** 每种材质在 `palette.ts` 里声明亮面 / 背光 / 深背光三个颜色，光（只剩一盏白色太阳）只负责选带；选出的颜色上再叠一层可以整体关掉的水彩层（晕染、纸纹、木纹）。所有 GLB 不带贴图，材质名就是色板槽位名；运行时按槽位把静态家具合并成每槽一个网格，描边是合并后的反向外壳。海、沙、天是不受光的 shader，海和沙共用一份"海床高度 + 水位"代码。
 
 **Tech Stack:** three.js r187（`MeshLambertMaterial` + `onBeforeCompile`、`ShaderMaterial`、`GLTFLoader`）、TypeScript、Vitest、Playwright 工具（`npm run shots | gate | e2e`）、Blender 5.2 命令行（`blender -b -P`）。
 
@@ -52,12 +52,51 @@ git status --short        # 只应剩下 ?? bgm/ 和 ?? sound/
 **Blender：** 可执行文件 `C:\Program Files\Blender Foundation\Blender 5.2\blender.exe`。只用命令行无界面模式：
 
 ```
-"C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" -b -P blender/build_furniture.py -- --only chair_low
+"C:\Program Files\Blender Foundation\Blender 5.2\blender.exe" -b -P blender/build_furniture.py -- --only chair_spindle_low
 ```
 
 Blender 5.2 的 API 名字以实际为准：不确定某个算子或参数时，用 `blender -b --python-expr "import bpy; print([p.identifier for p in bpy.ops.export_scene.gltf.get_rna_type().properties])"` 这类一行命令查，不要猜。
 
 **报告格式（每个任务）：** 状态（DONE / DONE_WITH_CONCERNS / BLOCKED / NEEDS_CONTEXT）；改了哪些文件；加了哪些测试；变异结果；验证命令的数字（测试数、gate 读数、绘制调用与三角面、e2e 条数）；每张截图里看到了什么；提交哈希；没做或有疑虑的事。没跑的检查不要写成跑过。
+
+---
+
+## 0.5 参考图与实测目标（画风的判定依据）
+
+项目所有者给了两张参考图，存放在 `docs/reference/`：
+
+- `ref-1-library.webp`：海边图书室全景——蜂蜜色木书架和长桌、温莎椅、大幅矩形木框窗、白纱窗帘、黄铜台灯、绣球花，地板上是透过藤叶的斑驳阳光。
+- `ref-2-window-counter.webp`：面海的窗边长台——木托架台面、一排矮背温莎椅、木墙裙，两侧是书架和窗帘。**这几乎就是我们的窗边样板。**
+
+画风是**暖色水彩绘本**，不是平涂色块。写计划时量到的数字（1672×941，亮度 = 0.2126R + 0.7152G + 0.0722B）：
+
+| 量 | 参考 1 | 参考 2 |
+|---|---|---|
+| 整幅平均亮度 / 标准差 | 167 / 46 | 163 / 47 |
+| 整幅平均 R−B（暖度） | +66 | +35 |
+| 亮度 ≥ 253 / < 40 的像素 | 0.04 % / 0.09 % | 0.12 % / 0.02 % |
+| 木头（墙裙、书架、桌面）中位色 | `#ca8447` `#ae7b4d` | `#a45f29` `#b98962` |
+| 木头受光处（75–95 分位） | `#dc9958` → `#fef1d2` | `#f3a656` → `#feeac0` |
+| 木头背光处（5–25 分位） | `#6a4223` → `#946036` | `#87440f` → `#97541f` |
+| 地板 背光 / 中位 / 受光 | `#b27a50` / `#ce9e76` / `#fef0cf` | `#c37b3f` / `#d38f57` / `#fedda0` |
+| 窗帘中位色 | `#f4c68d` | `#f1cfa4` |
+| 天空 顶 → 地平线 | `#91cae9` → `#c5dfeb` | `#6cb5fa` → `#b2d6fa` |
+| 海 远 → 近岸 | `#6bb5da` → `#addbd5` | `#4eb8ec` → `#a6d6e4` |
+| 云 白 / 暗部 | `#efebe8` / `#d6dfe4` | `#eeebf1` / `#d9e2f1` |
+| 最暗的 1 %（墨线） | `#5c300c` | `#693308` |
+| 24 px 小块内的亮度标准差 | 天 6，海 13，地板 28，书架 34 | 天 5，海 17，墙裙 42，受光地板 20 |
+
+从这些数字读出来、并且本计划照做的五件事：
+
+1. **主色是饱和的蜂蜜色木头**，不是奶油色抹灰。木头的中位色 R−B 在 +110 到 +125；受光与背光相差 50–80 级亮度（远大于灰盒阶段的 40）。画面平均亮度只有 165 左右——"明亮"来自阳光斑块、天空和海，而不是把墙刷白。
+2. **表面不是平的**：小块内标准差 5–40。每种材质都要有水彩的晕染（低频明暗起伏）和纸纹；木头有顺纹的笔触；海有沿岸方向的笔触和白浪线。
+3. **光是斑驳的**：阳光透过窗外的藤叶落在地板和桌面上，这是气氛的核心。用真实的叶片当投影体烘进那张一次性阴影贴图，运行时不花钱。
+4. **建筑是木框的大矩形窗**（不是拱窗、不是白框），窗下是木墙裙，窗间墙被白纱窗帘遮住。
+5. **墨线是暖棕色**（`#5c300c` 一带），天和海是饱和的蓝（天顶 B−R ≈ 140）。
+
+诚实的界限：这是把一张水彩画近似成可以走动的 3D 场景，不会逐笔一致。物体内部的线条（椅背的细杆、书脊、墙裙的板缝）靠建模细节做出来，不靠贴图。
+
+**判定方法：** critic 拿这两张图当参考；`tools/stats.mjs` 把我们的截图和参考图的上述统计并排打印出来（诊断用，不是门——取景不同，整幅统计不能直接卡死）。灯光参考场景（`?ref=1`）里关掉水彩层，用来做"颜色原样到屏"的精确检查。
 
 ---
 
@@ -67,7 +106,10 @@ Blender 5.2 的 API 名字以实际为准：不确定某个算子或参数时，
 
 | 文件 | 职责 |
 |---|---|
-| `src/env/cel.ts` (+test) | 平涂材质：槽位 → 三色，`onBeforeCompile` 注入选带逻辑；木地板拼缝变体 |
+| `docs/reference/*.webp` | 项目所有者给的两张画风参考图（已放入） |
+| `src/env/cel.ts` (+test) | 水彩材质：槽位 → 三色，注入选带逻辑和水彩层（晕染、纸纹）；木纹与地板拼缝变体 |
+| `src/world/vines.ts` (+test) | 窗外藤架与叶片（斑驳阳光的投影体） |
+| `tools/stats.mjs` | 把截图和参考图的整幅统计并排打印（诊断用） |
 | `src/env/outline.ts` (+test) | 描边法线、反向外壳材质、合并外壳 |
 | `src/env/clock.ts` | 环境时间与截图冻结时刻 `STILL_T` |
 | `src/env/shore.ts` (+test) | 海床高度（JS 与 GLSL 同源）、水位函数 |
@@ -232,7 +274,7 @@ git add src && git commit -m "refactor(world): seat fixtures table, hover ring m
 
 ---
 
-### Task 2：调色板 v2 与平涂材质（单元层，不接入场景）
+### Task 2：调色板 v2 与水彩材质（单元层，不接入场景）
 
 **Files:**
 - Modify: `src/env/palette.ts`
@@ -255,7 +297,7 @@ const luma = (hex: number) => {
 };
 const entries = Object.entries(SLOTS) as Array<[SlotName, Cel]>;
 /** 冷色或中性槽位：不要求 R ≥ B。 */
-const COOL: ReadonlySet<SlotName> = new Set(["fabricSage", "leaf", "lampGreen", "refGrey", "placeholder", "placeholderAvatar"]);
+const COOL: ReadonlySet<SlotName> = new Set(["fabricSage", "leaf", "petalBlue", "bookBlue", "refGrey", "placeholder", "placeholderAvatar"]);
 
 describe("palette contract", () => {
   it("every slot steps down lit → shade → deep by at least 6 luma", () => {
@@ -280,30 +322,38 @@ describe("palette contract", () => {
       for (const hex of [c.lit, c.shade, c.deep]) expect(rgb(hex).r, name).toBeGreaterThanOrEqual(rgb(hex).b);
     }
   });
-  // 下面几条是 M1 灯光目标 A–C 的调色板版本（原来由 gate.json 的区间承担）。
-  it("goal A — the interior reads bright: shaded walls and the ceiling are light cream", () => {
-    expect(luma(SLOTS.wall.shade)).toBeGreaterThanOrEqual(222);
-    expect(luma(SLOTS.wall.deep)).toBeGreaterThanOrEqual(210);
-    expect(luma(SLOTS.ceiling.deep)).toBeGreaterThanOrEqual(225); // 天花板朝下，实际显示的是 deep
-    expect(Math.abs(luma(SLOTS.ceiling.deep) - luma(SLOTS.wall.deep))).toBeLessThanOrEqual(25);
+  // 下面几条来自参考图的实测（计划第 0.5 节）：主色是饱和的蜂蜜色木头，明暗对比大，天和海是饱和的蓝。
+  it("reference — wood is saturated honey and its sunlit / shaded sides are far apart", () => {
+    for (const slot of ["woodHoney", "floor"] as const) {
+      const s = rgb(SLOTS[slot].shade);
+      expect(luma(SLOTS[slot].lit) - luma(SLOTS[slot].shade), `${slot} lit−shade`).toBeGreaterThanOrEqual(45);
+      expect(luma(SLOTS[slot].lit) - luma(SLOTS[slot].shade), `${slot} lit−shade`).toBeLessThanOrEqual(85);
+      expect(s.r - s.b, `${slot} shade R−B`).toBeGreaterThanOrEqual(90);
+      expect(luma(SLOTS[slot].shade), `${slot} shade luma`).toBeGreaterThanOrEqual(135);
+      expect(luma(SLOTS[slot].shade), `${slot} shade luma`).toBeLessThanOrEqual(170);
+    }
   });
-  it("goal B — the floor is honey wood, not orange and not grey", () => {
-    const s = rgb(SLOTS.floor.shade);
-    expect(luma(SLOTS.floor.shade)).toBeGreaterThanOrEqual(165);
-    expect(luma(SLOTS.floor.shade)).toBeLessThanOrEqual(200);
-    expect(s.r - s.b).toBeGreaterThanOrEqual(35);
-    expect(s.r - s.b).toBeLessThanOrEqual(90);
+  it("reference — plaster and curtains are warm cream, lighter than the wood around them", () => {
+    for (const slot of ["wall", "ceiling", "fabricCream"] as const) {
+      const s = rgb(SLOTS[slot].shade);
+      expect(luma(SLOTS[slot].shade), slot).toBeGreaterThanOrEqual(205);
+      expect(s.r - s.b, `${slot} R−B`).toBeGreaterThanOrEqual(45);
+      expect(luma(SLOTS[slot].shade), slot).toBeGreaterThan(luma(SLOTS.woodHoney.lit));
+    }
   });
-  it("goal C — sun patches on the floor read clearly without glare", () => {
-    const d = luma(SLOTS.floor.lit) - luma(SLOTS.floor.shade);
-    expect(d).toBeGreaterThanOrEqual(22);
-    expect(d).toBeLessThanOrEqual(45);
-  });
-  it("the sea steps from deep to shallow and the sky lightens toward the horizon", () => {
-    expect(luma(FLAT.seaDeep)).toBeLessThan(luma(FLAT.seaMid));
-    expect(luma(FLAT.seaMid)).toBeLessThan(luma(FLAT.seaShallow));
+  it("reference — the sky and the far sea are saturated blue, the sea pales toward the shore", () => {
+    expect(rgb(FLAT.skyTop).b - rgb(FLAT.skyTop).r).toBeGreaterThanOrEqual(110);
+    expect(rgb(FLAT.seaFar).b - rgb(FLAT.seaFar).r).toBeGreaterThanOrEqual(120);
+    expect(luma(FLAT.seaFar)).toBeLessThan(luma(FLAT.seaMid));
+    expect(luma(FLAT.seaMid)).toBeLessThan(luma(FLAT.seaNear));
     expect(luma(FLAT.skyTop)).toBeLessThan(luma(FLAT.skyHorizon));
     expect(luma(FLAT.sandWet)).toBeLessThan(luma(FLAT.sandDry));
+    expect(luma(FLAT.cloudShade)).toBeLessThan(luma(FLAT.cloud));
+  });
+  it("reference — the ink line is a warm dark brown", () => {
+    const o = rgb(FLAT.outline);
+    expect(o.r).toBeGreaterThan(o.g);
+    expect(o.g).toBeGreaterThan(o.b);
   });
   it("the outline is dark and no two slots are the same triple", () => {
     expect(luma(FLAT.outline)).toBeLessThanOrEqual(80);
@@ -333,23 +383,29 @@ export type Cel = { lit: number; shade: number; deep: number };
 const cel = (lit: number, shade: number, deep: number): Cel => ({ lit, shade, deep });
 
 export const SLOTS = {
-  wall: cel(0xfaf0da, 0xf2e6ce, 0xe8dbc1),
-  ceiling: cel(0xfaf3e4, 0xf4ecda, 0xeee5d1),
-  floor: cel(0xf6d4a0, 0xd6b486, 0xc4a276),
+  wall: cel(0xfaecd0, 0xf1d5ac, 0xe2c092),
+  ceiling: cel(0xfaedd4, 0xf3dab4, 0xe9cda2),
+  floor: cel(0xf9cf8e, 0xd39662, 0xb47a48),
   /** 接触贴片：家具脚下那一圈更暗的地板。 */
-  floorContact: cel(0xd6b486, 0xc4a276, 0xb49268),
-  deck: cel(0xeed9b4, 0xd2bd98, 0xc0ab88),
-  woodHoney: cel(0xe2b272, 0xc4955a, 0xa97d48),
-  woodDark: cel(0xa9764a, 0x8c5f3a, 0x744d2e),
+  floorContact: cel(0xd39662, 0xb47a48, 0x9a6236),
+  deck: cel(0xf6dcae, 0xd8ab78, 0xbc8c5a),
+  /** 主色：墙裙、窗框、台面、桌椅、书架。中位色取自参考图的木头（#ca8447 一带）。 */
+  woodHoney: cel(0xf7c683, 0xcf8e52, 0xa8642c),
+  woodDark: cel(0xc98a4e, 0x9c5a24, 0x7a4216),
   woodWhite: cel(0xf8f1e2, 0xe9dfca, 0xd9cdb4),
-  fabricSage: cel(0xb9cba4, 0x9db38a, 0x869c76),
+  /** 窗帘和坐垫。 */
+  fabricCream: cel(0xfaf0dc, 0xf4cf9c, 0xe4b47e),
+  fabricSage: cel(0xc5d6a6, 0xa3bb86, 0x87a06e),
   fabricCoral: cel(0xf0a892, 0xd98c78, 0xc07664),
-  fabricCream: cel(0xf6ead2, 0xe6d8bc, 0xd4c4a6),
-  leaf: cel(0x9cc27a, 0x7aa862, 0x628e50),
+  leaf: cel(0xc2dc78, 0x86b85a, 0x5f9648),
+  petalBlue: cel(0xc8dcf6, 0x9dbde8, 0x7fa2d6),
+  petalWhite: cel(0xfaf8ec, 0xe8e4d0, 0xd0d0b8),
+  ceramic: cel(0xfaf6ec, 0xe6dccb, 0xcdbfa8),
   terracotta: cel(0xdf9a72, 0xc47f5a, 0xa96a4a),
-  brass: cel(0xe6c36a, 0xc8a24e, 0xa9863e),
-  lampGreen: cel(0x6fae8c, 0x569476, 0x447c62),
+  brass: cel(0xf4cf6a, 0xd0a044, 0xa87a2c),
   paper: cel(0xf9f3e6, 0xebe2d0, 0xdbd0ba),
+  bookBlue: cel(0xbcd4ea, 0x98b6d6, 0x7c9abc),
+  bookRose: cel(0xf4c4c0, 0xdca29e, 0xc08682),
   cork: cel(0xdcb88a, 0xc4a074, 0xae8a62),
   /** 灯光参考球；参考方块的棋盘格贴图乘在它上面。 */
   refGrey: cel(0xb4b4b4, 0x8c8c8c, 0x767676),
@@ -359,27 +415,31 @@ export const SLOTS = {
 } as const satisfies Record<string, Cel>;
 export type SlotName = keyof typeof SLOTS;
 export const isSlotName = (s: string): s is SlotName => Object.prototype.hasOwnProperty.call(SLOTS, s);
+/** 用木纹变体的槽位（见 env/cel.ts 的 celFor）。 */
+export const WOOD_SLOTS: ReadonlySet<SlotName> = new Set(["floor", "deck", "woodHoney", "woodDark"]);
 
-/** 不受光的颜色：天、海、沙、云、描边、界面元素。 */
+/** 不受光的颜色：天、海、沙、云、灯泡、描边、界面元素。天、海、云、墨线取自参考图的实测值。 */
 export const FLAT = {
-  skyTop: 0x8fd0f0,
-  skyHorizon: 0xd6f0f8,
-  cloud: 0xf8fafa,
-  cloudShade: 0xe2ecf4,
-  seaDeep: 0x2f9db8,
-  seaMid: 0x4fb7c9,
-  seaShallow: 0x8fd8d6,
+  skyTop: 0x6cb5fa,
+  skyHorizon: 0xbcdaf6,
+  cloud: 0xf0ecea,
+  cloudShade: 0xd8e0ee,
+  seaFar: 0x4eb8ec,
+  seaMid: 0x63cae7,
+  seaNear: 0xa6d6e4,
   foam: 0xf6faf8,
   foamSoft: 0xd4f2f0,
   glint: 0xfaf6e0,
-  sandDry: 0xf3e2bc,
-  sandWet: 0xdcc59a,
-  outline: 0x4a3426,
+  sandDry: 0xf6e2b6,
+  sandWet: 0xdcbf8e,
+  /** 亮着的灯泡 / 灯罩内侧：GLB 里材质名 pal.glow 的零件用它，不受光。 */
+  lampGlow: 0xfae8a8,
+  outline: 0x5c300c,
   hoverRing: 0xfafafa,
 } as const;
 ```
 
-这些是**起始值**（写计划时已按测试里的每条关系手算过一遍，例如 wall 240.5 / 230.8 / 219.9，ceiling 243.4 / 236.4 / 229.5，floor 215.5 / 183.9 / 166.1）。测试里的关系是约束，具体色值后面由 critic 循环调整。跑 `npx vitest run src/env/palette.test.ts` → PASS；若某条关系不满足，调色值而不是调测试。
+这些是**起始值**，取自参考图的实测（第 0.5 节），写计划时已按测试里的每条关系手算过一遍（亮度：woodHoney 203.6 / 151.5 / 110.4，floor 211.2 / 159.2 / 130.7，wall 237.0 / 216.0 / 195.9，ceiling 238.0 / 220.6 / 207.9）。测试里的关系是约束，具体色值后面由 critic 循环调整。跑 `npx vitest run src/env/palette.test.ts` → PASS；若某条关系不满足，调色值而不是调测试。
 
 - [ ] **Step 3：写 `cel.ts` 的失败测试**
 
@@ -388,7 +448,7 @@ export const FLAT = {
 ```ts
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { CEL_AMBIENT, celMaterial, injectFragment, injectVertex } from "./cel";
+import { CEL_AMBIENT, PAINT_UNIFORMS, celFor, celMaterial, injectFragment, injectVertex, setPaint } from "./cel";
 import { SLOTS } from "./palette";
 
 const FRAG = "#include <common>\nvoid main() {\n\tvec3 outgoingLight = vec3(0.0);\n\t#include <opaque_fragment>\n}";
@@ -443,42 +503,75 @@ Run → FAIL。
 
 ```ts
 import * as THREE from "three";
-import { SLOTS, type SlotName } from "./palette";
+import { SLOTS, WOOD_SLOTS, type SlotName } from "./palette";
 
 /**
- * 平涂（cel）材质：颜色全部来自调色板，光只负责选带。
+ * 水彩绘本材质：颜色全部来自调色板，光只负责选带；在选出的颜色上再叠一层"水彩"。
  *
+ * 选带：
  *   key = N·L × shadow（太阳是白色、强度 π，所以 Lambert 的 directDiffuse 恰好等于它）
  *   key > CEL_AT            → lit
  *   否则，法线·CEL_AMBIENT ≥ 0 → shade
  *   否则                      → deep
+ * 第二次分带只看朝向、不看阴影贴图，所以阴影边缘的半影像素不会多渲染出一条中间色带。
  *
- * 第二次分带只看朝向、不看阴影贴图，所以阴影边缘的半影像素不会多渲染出一条中间色带
- * （按阴影分数分三级会在每条影子边上画出一圈光晕）。
+ * 水彩层（uPaint = 1 时）：
+ *   晕染 —— 贴在表面上的低频明暗起伏（世界坐标噪声），同一面墙不再是一个值；
+ *   纸纹 —— 贴在屏幕上的细颗粒（2 像素一格），像画纸；
+ *   木纹 —— 仅 wood / planks 变体：顺着木头方向拉长的笔触。
+ * 幅度取自参考图（小块内标准差：天 5–6，木头 20–40，其中大半来自光影和建模细节）。
+ * 灯光参考场景里 setPaint(false)：颜色精确等于调色板，灯光门才能做逐通道比对。
  *
- * 这个材质完全无视半球光 / 环境光：输出被整个覆盖。想让室内更亮，改 palette.ts 里的 shade / deep，
- * 不要去加灯——加了也不会有任何变化。
- *
- * 不支持 InstancedMesh（vCelWorld 没乘 instanceMatrix）。带贴图或顶点色时，贴图值会乘在选出的颜色上
- * （贴图的 R 通道不能为 0，否则 key 的归一化失效）。
+ * 这个材质完全无视半球光 / 环境光：输出被整个覆盖。想让室内更亮，改 palette.ts，不要加灯。
+ * 不支持 InstancedMesh（vCelWorld 没乘 instanceMatrix）。带贴图时贴图值乘在选出的颜色上（贴图的 R 不能为 0）。
  */
 export const CEL_AMBIENT = new THREE.Vector3(0.25, 0.75, 0.6).normalize();
 /** key 超过它算受光。朝东的竖直面 N·L ≈ 0.31，必须低于它。 */
 export const CEL_AT = 0.2;
-/** 带边缘的半宽。PCF 给的是 0..1 的斜坡，边越宽，阴影边上可见的中间色越多。 */
-export const CEL_SOFT = 0.014;
+/** 带边缘的半宽。 */
+export const CEL_SOFT = 0.02;
+/** 水彩层的幅度（相对亮度的 ± 一半）：晕染、纸纹、木纹。起始值，由 critic 循环对照参考图调。 */
+export const PAINT = { wash: 0.1, grain: 0.045, wood: 0.14 } as const;
 
-export type CelVariant = "plain" | "planks";
-/** 木地板拼缝：板宽、缝宽、端缝间距（m），以及多远之外不再画缝（m，缝在远处会碎成噪点）。 */
-export const PLANKS = { width: 0.18, line: 0.012, joint: 1.6, fadeNear: 6, fadeFar: 16, darken: 0.07 } as const;
+export type CelVariant = "plain" | "wood" | "planks";
+/** 木地板拼缝：板宽、缝宽、端缝间距（m）、缝的加深比例，以及缝从多远开始淡出、到多远消失（m）。 */
+export const PLANKS = { width: 0.18, line: 0.012, joint: 1.6, darken: 0.16, fadeNear: 6, fadeFar: 16 } as const;
+
+/** 所有水彩材质和天 / 海 / 沙着色器共用的开关与幅度（同一个 uniform 对象）。 */
+export const PAINT_UNIFORMS = {
+  uPaint: { value: 1 },
+  uPaintAmt: { value: new THREE.Vector3(PAINT.wash, PAINT.grain, PAINT.wood) },
+};
+/** 开关水彩层。参考场景里关掉；也可用 ?paint=0 关掉来对比。 */
+export function setPaint(on: boolean): void {
+  PAINT_UNIFORMS.uPaint.value = on ? 1 : 0;
+}
 
 const SHARED = {
+  ...PAINT_UNIFORMS,
   uCelAt: { value: CEL_AT },
   uCelSoft: { value: CEL_SOFT },
   uCelAmbient: { value: CEL_AMBIENT },
   uPlank: { value: new THREE.Vector4(PLANKS.width, PLANKS.line, PLANKS.joint, PLANKS.darken) },
   uPlankFade: { value: new THREE.Vector2(PLANKS.fadeNear, PLANKS.fadeFar) },
 };
+
+/** 噪声与纸纹：水彩材质和天 / 海 / 沙着色器都拼接这一段，保证是同一张"纸"。 */
+export const PAINT_GLSL = /* glsl */ `
+uniform float uPaint;
+uniform vec3 uPaintAmt;
+float paintHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float paintNoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	return mix(mix(paintHash(i), paintHash(i + vec2(1.0, 0.0)), u.x), mix(paintHash(i + vec2(0.0, 1.0)), paintHash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+// 纸纹：屏幕空间，2 像素一格，返回 ±0.5
+float paintGrain(vec2 frag) { return paintHash(floor(frag * 0.5)) - 0.5; }
+// 晕染：两个倍频的表面噪声，返回 ±0.5
+float paintWash(vec2 q) { return paintNoise(q * 0.8) * 0.6 + paintNoise(q * 2.3 + 7.0) * 0.4 - 0.5; }
+`;
 
 function replaceOnce(src: string, anchor: string, replacement: string): string {
   if (!src.includes(anchor)) throw new Error(`cel: shader anchor not found: ${anchor} (three.js changed its Lambert shader?)`);
@@ -491,7 +584,8 @@ export function injectVertex(src: string): string {
   return out;
 }
 
-const FRAG_PARS = /* glsl */ `
+const FRAG_PARS =
+  /* glsl */ `
 uniform vec3 uLit;
 uniform vec3 uShade;
 uniform vec3 uDeep;
@@ -501,7 +595,7 @@ uniform vec3 uCelAmbient;
 uniform vec4 uPlank;
 uniform vec2 uPlankFade;
 varying vec3 vCelWorld;
-`;
+` + PAINT_GLSL;
 
 const FRAG_BODY = /* glsl */ `
 {
@@ -509,15 +603,27 @@ const FRAG_BODY = /* glsl */ `
 	float celSun = smoothstep(uCelAt - uCelSoft, uCelAt + uCelSoft, celKey);
 	vec3 celN = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
 	float celAmb = step(0.0, dot(celN, uCelAmbient));
-	outgoingLight = mix(mix(uDeep, uShade, celAmb), uLit, celSun) * diffuseColor.rgb;
+	vec3 celCol = mix(mix(uDeep, uShade, celAmb), uLit, celSun) * diffuseColor.rgb;
+	// 把世界坐标投到这个面所在的平面上：朝上 / 朝下的面用 xz，朝东西的面用 zy，朝南北的面用 xy
+	vec3 celA = abs(celN);
+	vec2 celQ = celA.y > 0.5 ? vCelWorld.xz : (celA.x > 0.5 ? vCelWorld.zy : vCelWorld.xy);
+	float celMod = paintWash(celQ) * uPaintAmt.x;
+	#if defined(CEL_WOOD) || defined(CEL_PLANKS)
+	// 木纹：沿 celQ.x 方向拉长的笔触
+	celMod += (paintNoise(vec2(celQ.x * 0.7, celQ.y * 22.0)) - 0.5) * uPaintAmt.z;
+	#endif
 	#ifdef CEL_PLANKS
 	float celRow = floor(vCelWorld.z / uPlank.x);
 	float celSeam = step(fract(vCelWorld.z / uPlank.x) * uPlank.x, uPlank.y);
 	float celOff = fract(sin(celRow * 12.9898) * 43758.5453) * uPlank.z;
 	float celJoint = step(fract((vCelWorld.x + celOff) / uPlank.z) * uPlank.z, uPlank.y);
 	float celNear = 1.0 - smoothstep(uPlankFade.x, uPlankFade.y, distance(cameraPosition, vCelWorld));
-	outgoingLight *= 1.0 - uPlank.w * max(celSeam, celJoint) * celNear;
+	// 每块板一个略不同的深浅，再加板缝
+	celMod += (fract(sin(celRow * 78.233) * 43758.5453) - 0.5) * 0.06;
+	celMod -= uPlank.w * max(celSeam, celJoint) * celNear;
 	#endif
+	celMod += paintGrain(gl_FragCoord.xy) * uPaintAmt.y;
+	outgoingLight = celCol * (1.0 + celMod * uPaint);
 }
 `;
 
@@ -539,20 +645,21 @@ function build(slot: SlotName, variant: CelVariant, map: THREE.Texture | null): 
     uDeep: { value: new THREE.Color(c.deep) },
   };
   m.userData.cel = { slot, variant, uniforms };
+  if (variant === "wood") m.defines = { CEL_WOOD: "" };
   if (variant === "planks") m.defines = { CEL_PLANKS: "" };
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms, SHARED);
     shader.vertexShader = injectVertex(shader.vertexShader);
     shader.fragmentShader = injectFragment(shader.fragmentShader);
   };
-  // 注入的源码对所有 cel 材质都一样（defines 已经在 three 自己的缓存键里）；改了注入内容要改这个版本号。
+  // 注入的源码对所有水彩材质都一样（defines 已经在 three 自己的缓存键里）；改了注入内容要改这个版本号。
   m.customProgramCacheKey = () => "cel-v1";
   return m;
 }
 
 const cache = new Map<string, THREE.MeshLambertMaterial>();
 
-/** 按槽位缓存的平涂材质。返回的实例是共享的，不要修改它。 */
+/** 按槽位缓存的材质。返回的实例是共享的，不要修改它。 */
 export function celMaterial(slot: SlotName, variant: CelVariant = "plain"): THREE.MeshLambertMaterial {
   const key = `${slot}|${variant}`;
   let m = cache.get(key);
@@ -560,11 +667,38 @@ export function celMaterial(slot: SlotName, variant: CelVariant = "plain"): THRE
   return m;
 }
 
-/** 带贴图的平涂材质（不缓存）：贴图值乘在选出的颜色上。只给灯光参考方块的棋盘格用。 */
+/** 槽位的默认材质：木头槽位用木纹变体，其余用 plain。家具批次和建筑细部都用它。 */
+export function celFor(slot: SlotName): THREE.MeshLambertMaterial {
+  return celMaterial(slot, WOOD_SLOTS.has(slot) ? "wood" : "plain");
+}
+
+/** 带贴图的材质（不缓存）：贴图值乘在选出的颜色上。只给灯光参考方块的棋盘格用。 */
 export function celMaterialWithMap(slot: SlotName, map: THREE.Texture): THREE.MeshLambertMaterial {
   return build(slot, "plain", map);
 }
 ```
+
+注意 `celMod` 的各项是"相对亮度的偏移"，最后一次性乘上去并受 `uPaint` 控制：`uPaint = 0` 时输出严格等于调色板的颜色（灯光参考场景的精确检查依赖这一点）。
+
+在 `cel.test.ts` 里再加两条：
+
+```ts
+it("wood slots get the wood variant by default and plain slots do not", () => {
+  expect(celFor("woodHoney")).toBe(celMaterial("woodHoney", "wood"));
+  expect(celFor("wall")).toBe(celMaterial("wall"));
+  expect(celFor("woodHoney").defines).toHaveProperty("CEL_WOOD");
+});
+it("the paint layer can be switched off and every modulation term is gated by it", () => {
+  setPaint(false);
+  expect(PAINT_UNIFORMS.uPaint.value).toBe(0);
+  setPaint(true);
+  expect(PAINT_UNIFORMS.uPaint.value).toBe(1);
+  const out = injectFragment(FRAG);
+  expect(out).toContain("celCol * (1.0 + celMod * uPaint)");
+});
+```
+
+（测试文件顶部的导入补上 `PAINT_UNIFORMS, celFor, setPaint`。）
 
 Run: `npx vitest run src/env` → PASS。`npx tsc --noEmit` 干净。
 
@@ -576,7 +710,7 @@ git add src/env && git commit -m "feat(env): palette slots with lit/shade/deep a
 
 ---
 
-### Task 3：全场景切到平涂材质；只留一盏太阳；重写灯光门
+### Task 3：全场景切到水彩材质；只留一盏太阳；重写灯光门
 
 **Files:**
 - Modify: `src/env/lights.ts`、`src/env/lights.test.ts`、`src/env/palette.ts`（删旧 `PALETTE`）、`src/world/{shell,graybox,refscene,hover}.ts`、`src/avatar/placeholder.ts`、`src/env/backdrop.ts`、`src/app/hooks.ts`、`tools/gate.mjs`、`tools/gate.json`、`tools/e2e.mjs`（若引用了灯名）、设计文档 §4.3、`docs/critic-brief.md`（第 3 节第 4 条加"已被 M2 取代"的一句）
@@ -610,10 +744,11 @@ git add src/env && git commit -m "feat(env): palette slots with lit/shade/deep a
 - 新增 `__palette(): { slots: Record<string, { lit: [number, number, number]; shade: [...]; deep: [...] }>; flat: Record<string, [number, number, number]> }`，返回 sRGB 字节（直接从十六进制拆，不经过 `THREE.Color`）。加进 `HOOK_NAMES` 和类型声明。
 - 新增 `__frameHash(): string`：渲染一帧，对 `readPixels` 的字节做 FNV-1a，返回十六进制串。用于确定性检查（Task 5 用）。
 - `__setLight` 的类型随 `LightName` 自动收窄为 `"sun"`。
+- 水彩层开关：参考模式（`?ref=1`）启动时调用 `setPaint(false)`；正常页面带 `?paint=0` 时也关掉（对比用）。新增钩子 `__paint(on: boolean)`。
 
 - [ ] **Step 4：灯光门加"调色板精确匹配"**
 
-`tools/gate.mjs` 新增一种检查 `palette`（加进 `SHOT_KEYS` 并做配置校验：必须是对象；键必须是该机位 `probes` 里有的探针；值是 `"槽位.带"` 字符串或这种字符串的数组；槽位和带名在运行时对照页面的 `__palette()` 校验，未知的算失败）。执行时：探针实测的 `r, g, b` 与期望颜色**每个通道相差 ≤ 2**（值是数组时，与其中任一个匹配即可），且该探针 `sd ≤ 1.5`。输出一行 `ok  palette floorSun = floor.lit rgb(246,212,160)`。
+`tools/gate.mjs` 新增一种检查 `palette`（加进 `SHOT_KEYS` 并做配置校验：必须是对象；键必须是该机位 `probes` 里有的探针；值是 `"槽位.带"` 字符串或这种字符串的数组；槽位和带名在运行时对照页面的 `__palette()` 校验，未知的算失败）。执行时：探针实测的 `r, g, b` 与期望颜色**每个通道相差 ≤ 该机位的 `paletteTol`**（可选键，默认 2；值是数组时，与其中任一个匹配即可）；`paletteTol` 为默认值时还要求该探针 `sd ≤ 1.5`。参考场景关着水彩层，用默认的 2 做精确比对；正常场景开着水彩层（晕染 ± 5 %、纸纹 ± 2 %），用 `paletteTol: 14`，它验证的是"选对了带"，不是逐级精确。输出一行 `ok  palette floorSun = floor.lit rgb(246,212,160)`。
 
 `tools/gate.json` 整体改成下面这样（`changelog` 在原有条目后**追加**一条，不要删旧条目；`notes` 末尾加一句"2026-11-24 起颜色由调色板决定：探针用 palette 检查做精确匹配，亮度区间只是期望值 ± 4；目标 A–C 的关系在 src/env/palette.test.ts"）：
 
@@ -627,10 +762,10 @@ git add src/env && git commit -m "feat(env): palette slots with lit/shade/deep a
       "url": "/?ref=1",
       "probeSource": "__refProbes",
       "probes": {
-        "floorSun": [211, 220],
-        "floorShade": [180, 188],
-        "cubeShadow": [180, 188],
-        "wallShade": [227, 235],
+        "floorSun": [207, 216],
+        "floorShade": [155, 164],
+        "cubeShadow": [155, 164],
+        "wallShade": [212, 220],
         "sphereLit": [176, 184],
         "sphereDark": [114, 144]
       },
@@ -650,16 +785,17 @@ git add src/env && git commit -m "feat(env): palette slots with lit/shade/deep a
       "url": "/",
       "probeSource": "__sceneProbes",
       "probes": {
-        "ceiling": [225, 234],
-        "southPier": [216, 224],
-        "midWall": [216, 224]
+        "ceiling": [194, 222],
+        "southPier": [182, 210],
+        "midWall": [182, 210]
       },
       "palette": {
         "ceiling": "ceiling.deep",
         "southPier": "wall.deep",
         "midWall": "wall.deep"
       },
-      "frame": { "meanMin": 180, "pctOver253Max": 0.2, "pctUnder40Max": 0.5, "pctChannelOver253Max": 0.2 },
+      "paletteTol": 14,
+      "frame": { "meanMin": 140, "pctOver253Max": 0.2, "pctUnder40Max": 0.5, "pctChannelOver253Max": 0.2 },
       "budget": { "callsMax": 60, "trianglesMax": 150000 },
       "perLightTable": true
     }
@@ -667,7 +803,7 @@ git add src/env && git commit -m "feat(env): palette slots with lit/shade/deep a
 }
 ```
 
-亮度区间是按起始色板算的期望值 ± 4；`meanMin` 先填 180，跑出实测值后改成"实测 − 12，但不低于 180"，写进 changelog。**如果某个探针匹配的带和上表不一样**（例如 `wallShade` 读到的是 `wall.deep`），不要改 json 去迁就：先算那一面的法线与 `CEL_AMBIENT` 的点积，确认是着色器错了还是上表错了，在报告里写清楚。
+参考机位的亮度区间是按起始色板算的期望值 ± 4；`library-overview` 开着水彩层，区间是期望值 ± 14。`meanMin` 先填 140（参考图整幅平均亮度约 165），跑出实测值后改成"实测 − 12，但不低于 140"，写进 changelog。**如果某个探针匹配的带和上表不一样**（例如 `wallShade` 读到的是 `wall.deep`），不要改 json 去迁就：先算那一面的法线与 `CEL_AMBIENT` 的点积，确认是着色器错了还是上表错了，在报告里写清楚。
 
 changelog 新条目的 `why` 要写明：M1 的 ladders / warmth / channels 检查编码的目标 A–E 现在由 `palette.test.ts` 的契约（A、B、C）、`palette` 精确匹配（颜色原样到屏）和 frame 检查（E）承担；目标 D（球有形体）由 `refGrey` 的 lit / shade 两带差 ≥ 6 的契约承担。
 
@@ -676,7 +812,7 @@ changelog 新条目的 `why` 要写明：M1 的 ladders / warmth / channels 检�
 依次做三个变异，各跑一次 `npm run gate`，确认失败后恢复：
 1. `cel.ts` 的 `FRAG_BODY` 里把 `uShade` 和 `uDeep` 对调 → `wallShade` / `ceiling` 的 palette 检查失败。
 2. `lights.ts` 太阳强度改成 `Math.PI * 0.5` → `floorSun` 仍应通过吗？**算一下再跑**：朝上的面 key = 0.669 × 0.5 = 0.33 > 0.2，仍是 lit；朝东的面 0.31 × 0.5 = 0.157 < 0.2 变成背光。门里没有朝东受光面的探针，所以这个变异**预期存活**——它由 `lights.test.ts` 钉住强度的单测接住（跑 `npx vitest run src/env/lights.test.ts` 确认失败）。
-3. `palette.ts` 把 `floor.shade` 改暗 20 → `palette.test.ts` 目标 B/C 失败（单测），gate 的亮度区间也失败。
+3. `palette.ts` 把 `floor.shade` 改亮 30 → `palette.test.ts` 里"木头明暗相差 ≥ 45"那条失败（单测），gate 的 `floorShade` 也失败。
 
 - [ ] **Step 6：同步文档**
 
@@ -684,9 +820,13 @@ changelog 新条目的 `why` 要写明：M1 的 ladders / warmth / channels 检�
 - `docs/critic-brief.md` 第 3 节第 4 条末尾加一句："（M2 起灯光与色调的做法已更换，见 `docs/critic-brief-m2.md`；本条只对 M1 截图成立。）"
 - `README.md` 若提到三盏灯或 toon 材质，同步。
 
+- [ ] **Step 6b：参考图对比工具**
+
+`tools/stats.mjs`：用 `tools/lib/harness.mjs` 开一个空白页，把传入的图片文件（PNG / WebP）逐个画到 canvas 上读回像素，打印每张的平均亮度、亮度标准差、平均 R−B、亮度 ≥ 253 与 < 40 的像素百分比，以及 8×8 分块后各块内亮度标准差的中位数（"表面有多不平"）。`npm run stats` = `node tools/stats.mjs docs/reference/*.webp shots/*.png`（通配符在脚本里自己展开，Windows 的 shell 不展开）。它只打印，不判定。第一次运行时核对参考图的读数与计划第 0.5 节一致（167 / 46 / +66 和 163 / 47 / +35）。
+
 - [ ] **Step 7：全套验证并看截图**
 
-`library-overview.png`、`ref.png`、`third-person.png`、`seated-window.png`、`terrace.png`。要看到：墙是干净的浅奶油色（不是米灰），天花板不比墙暗一截，地板蜂蜜色，窗格光斑边缘清晰；占位盒朝北的侧面比顶面深一档（deep 带在起作用）；没有任何渐变、色带光晕或虚线接缝。e2e 里"context 恢复"那条检查仍要通过。
+`library-overview.png`、`ref.png`、`third-person.png`、`seated-window.png`、`terrace.png`。要看到：墙是暖奶油色，地板是饱和的蜂蜜色，窗格光斑与背光地板的对比明显（约 50 级亮度）；表面有轻微的晕染和纸纹——不是死平的色块，也不是一片噪点；占位盒朝北的侧面比顶面深一档（deep 带在起作用）；没有色带光晕或虚线接缝。另外用 `?paint=0` 手动截一张 `library-overview` 对比，确认关掉后是纯平色（`ref.png` 本来就是关着的）。跑 `npm run stats`，把我们各机位的数字和参考图的并排写进报告。e2e 里"context 恢复"那条检查仍要通过。
 
 - [ ] **Step 8：提交**
 
@@ -943,8 +1083,8 @@ describe("clouds", () => {
 
 实现要点（`outdoor.ts`）：
 - `CLOUD_FIELD = { xMin: -260, xMax: 300, yMin: 45, yMax: 110, zMin: 220, zMax: 380, count: 6 }`；`cloudLayout(seed)` 用 mulberry32 生成 `{ x, y, z, width, speed (0.25–0.6 m/s), shape }`；`cloudAt(c, t)` 做带回绕的平移。
-- 天空：半径 500 的球（`BackSide`，`depthWrite: false`，`renderOrder = -1`，`frustumCulled = false`），`ShaderMaterial` 按视线方向的 y 在 `FLAT.skyHorizon` 和 `FLAT.skyTop` 之间插值：`mix(horizon, top, pow(clamp(dir.y, 0.0, 1.0), 0.55))`；y < 0 的部分用地平线色。`onBeforeRender` 里把球心设为相机位置。片元着色器末尾要有 `#include <colorspace_fragment>`（并在开头 `#include <common>`），颜色 uniform 用 `new THREE.Color(hex)`——这样屏幕上读到的正好是色板值。`scene.background` 仍设为 `FLAT.skyHorizon`（灯光门的"离背景色距离"检查要用）。
-- 云：每朵一张朝北的平面（法线朝 −z，面向建筑），贴一张程序化 `CanvasTexture`（在浏览器里画：一排互相重叠的圆 + 平底，两个值：`FLAT.cloud` 和下半部的 `FLAT.cloudShade`，硬边）。相邻的圆步进 ≤ 0.78 个半径；平底矩形的上下边从圆推出来（下边 = 最高的那个圆底，上边 = 最低的那个圆心），不要独立取值。材质 `MeshBasicMaterial({ map, alphaTest: 0.5, transparent: false })`——用 alphaTest 而不是混合，避免透明排序问题。贴图 `colorSpace = SRGBColorSpace`。3 种形状的贴图共用，6 朵云 = 6 个绘制调用（可接受；若想省，合并成一个网格、在顶点着色器里按 uniform 时间平移）。
+- 天空：半径 500 的球（`BackSide`，`depthWrite: false`，`renderOrder = -1`，`frustumCulled = false`），`ShaderMaterial` 按视线方向的 y 在 `FLAT.skyHorizon` 和 `FLAT.skyTop` 之间插值：`mix(horizon, top, pow(clamp(dir.y, 0.0, 1.0), 0.55))`；y < 0 的部分用地平线色。片元里拼接 `PAINT_GLSL`（从 `cel.ts` 导入，uniform 用同一个 `PAINT_UNIFORMS` 对象），最后把颜色乘上 `1.0 + paintGrain(gl_FragCoord.xy) * uPaintAmt.y * uPaint`——参考图的天空小块内标准差是 5–6，不是纯平的。`onBeforeRender` 里把球心设为相机位置。片元着色器末尾要有 `#include <colorspace_fragment>`（并在开头 `#include <common>`），颜色 uniform 用 `new THREE.Color(hex)`——这样屏幕上读到的正好是色板值。`scene.background` 仍设为 `FLAT.skyHorizon`（灯光门的"离背景色距离"检查要用）。
+- 云：每朵一张朝北的平面（法线朝 −z，面向建筑），贴一张程序化 `CanvasTexture`（在浏览器里画：一排互相重叠的圆 + 平底，两个值：`FLAT.cloud` 和下半部偏冷的 `FLAT.cloudShade`——参考图里云的暗部是淡蓝紫；两个值的分界和云的外缘都带一点噪声起伏，不要几何上完美的圆弧）。相邻的圆步进 ≤ 0.78 个半径；平底矩形的上下边从圆推出来（下边 = 最高的那个圆底，上边 = 最低的那个圆心），不要独立取值。材质 `MeshBasicMaterial({ map, alphaTest: 0.5, transparent: false })`——用 alphaTest 而不是混合，避免透明排序问题。贴图 `colorSpace = SRGBColorSpace`。3 种形状的贴图共用，6 朵云 = 6 个绘制调用（可接受；若想省，合并成一个网格、在顶点着色器里按 uniform 时间平移）。
 - `createOutdoor(scene): Animated`：创建天空和云，`update(t)` 里移动云。
 
 - [ ] **Step 3：门里加确定性检查**
@@ -1078,6 +1218,7 @@ float shoreFloor(vec2 xz) {
 	return shoreBeach(xz.y) + shoreNoise(xz * vec2(0.55, 0.9)) * ${f(SCALLOP)};
 }
 const float SHORE_WET_MARGIN = ${f(WET_MARGIN)};
+const float SHORE_Z = ${f(SHORE.shorelineZ)};
 `;
 ```
 
@@ -1086,13 +1227,15 @@ const float SHORE_WET_MARGIN = ${f(WET_MARGIN)};
 沙：一个沿 z 分段的条带网格，顶点 z 取 `[-60, SHORE.apronZ, SHORE.apronZ + (SHORE.apronY - SHORE.floorMin) / SHORE.slope, 430]`，y 取 `beachHeight(z)`，x 从 `centerX − 320` 到 `centerX + 320`。`ShaderMaterial`（不受光，不参与阴影；建筑的影子落不到沙上，这是已知限制）：
 
 ```glsl
-// fragment（开头 #include <common>，并拼接 SHORE_GLSL）
+// fragment（开头 #include <common>，并拼接 SHORE_GLSL 和 cel.ts 的 PAINT_GLSL；uniform 合并 PAINT_UNIFORMS）
 uniform vec3 uDry; uniform vec3 uWet; uniform float uLevel;   // uLevel = SEA_LEVEL + wash
 varying vec3 vWorld;
 void main() {
 	// 湿沙：水位以上 SHORE_WET_MARGIN 以内（潮水刚退的那一带），边缘跟着扇贝形的水线走
 	float wet = step(shoreFloor(vWorld.xz), uLevel + SHORE_WET_MARGIN);
-	gl_FragColor = vec4(mix(uDry, uWet, wet), 1.0);
+	vec3 col = mix(uDry, uWet, wet);
+	col *= 1.0 + (paintWash(vWorld.xz * 0.6) * uPaintAmt.x + paintGrain(gl_FragCoord.xy) * uPaintAmt.y) * uPaint;
+	gl_FragColor = vec4(col, 1.0);
 	#include <colorspace_fragment>
 }
 ```
@@ -1100,45 +1243,48 @@ void main() {
 海：一张水平面，`position.y` 每帧设为 `SEA_LEVEL + washAt(t)`，x 同沙，z 从 `SHORE.apronZ` 到 430。`ShaderMaterial`：
 
 ```glsl
-uniform vec3 uDeep; uniform vec3 uMid; uniform vec3 uShallow; uniform vec3 uFoam; uniform vec3 uFoamSoft; uniform vec3 uGlint;
+uniform vec3 uFar; uniform vec3 uMid; uniform vec3 uNear; uniform vec3 uFoam; uniform vec3 uFoamSoft; uniform vec3 uGlint;
 uniform float uLevel; uniform float uTime; uniform vec2 uSunXZ;   // uSunXZ：指向太阳的水平单位向量
 varying vec3 vWorld;
 void main() {
 	float dist = distance(cameraPosition.xz, vWorld.xz);
 	float depth = uLevel - shoreFloor(vWorld.xz);
 	if (depth < 0.0) discard;                                   // 沙面露出水的地方
-	// 浪：把浪高折进分带的判据里——色带的硬边跟着浪走，而不是在平色上撒高光
+	float off = max(0.0, vWorld.z - SHORE_Z);                   // 离静水线多远（m）；SHORE_Z 由 SHORE_GLSL 提供
+	// 由近到远：近岸浅青 → 青蓝 → 远处天蓝（参考图实测的三个色）。原作的海是平滑过渡，不是色带。
+	vec3 col = mix(uNear, uMid, smoothstep(2.0, 26.0, off));
+	col = mix(col, uFar, smoothstep(26.0, 140.0, off));
+	// 笔触：沿岸方向拉长的明暗条纹，随浪缓慢移动；远处淡出（参考图的海小块内标准差 13–17）
 	float n = shoreNoise(vWorld.xz * 0.21);
-	float wave = sin(vWorld.z * 0.85 - uTime * 0.7 + n * 4.0) * 0.6 + sin(vWorld.x * 0.19 + vWorld.z * 0.43 - uTime * 0.45) * 0.4;
-	float key = depth + wave * 0.07 * (1.0 - smoothstep(35.0, 110.0, dist));
-	vec3 col = uDeep;
-	col = mix(col, uMid, step(key, 1.55));
-	col = mix(col, uShallow, step(key, 0.42));
-	// 水边的沫：两个具名的值，都是满强度
+	float stroke = shoreNoise(vec2(vWorld.x * 0.16, vWorld.z * 1.9 - uTime * 0.22)) - 0.5;
+	col *= 1.0 + stroke * 0.16 * (1.0 - smoothstep(60.0, 220.0, dist)) * uPaint;
+	// 向岸推进的白浪线：成段的，不是连续的直线；远处退化
+	float lod = 1.0 - smoothstep(30.0, 90.0, dist);
+	float broken = step(0.45, shoreNoise(vWorld.xz * vec2(0.5, 0.2) + 3.0));
+	float crest = smoothstep(0.90, 0.97, sin(off * 0.75 - uTime * 0.6 + n * 5.0)) * step(off, 34.0) * (0.35 + 0.65 * broken);
+	col = mix(col, uFoam, crest * lod * 0.85);
+	// 水边的沫：两个具名的值
 	col = mix(col, uFoamSoft, step(depth, 0.03));               // 约 0.67 m 宽
 	col = mix(col, uFoam, step(depth, 0.012));                  // 约 0.27 m 宽
-	// 浅水区向岸推进的细浪线，随距离退化（远处会碎成虚线）
-	float lod = 1.0 - smoothstep(18.0, 46.0, dist);
-	float crest = step(0.965, sin(vWorld.z * 2.4 - uTime * 0.9 + n * 5.0)) * step(depth, 0.42) * step(0.03, depth);
-	col = mix(col, uFoamSoft, crest * step(0.5, lod));
-	// 阳光反光：只在朝太阳方向的一条扇形里，由拉长的格子噪声给出硬边的短划
+	// 阳光反光：只在朝太阳方向的一条扇形里，由拉长的格子噪声给出成片的短划
 	vec2 toFrag = normalize(vWorld.xz - cameraPosition.xz);
 	float inCone = step(0.93, dot(toFrag, uSunXZ));
 	vec2 cell = floor(vec2(vWorld.x * 0.8, vWorld.z * 3.5) + vec2(0.0, floor(uTime * 1.5)));
-	float glint = step(0.86, shoreHash(cell)) * inCone * step(1.55, key) * step(dist, 140.0) * step(20.0, dist);
+	float glint = step(0.86, shoreHash(cell)) * inCone * step(26.0, off) * step(dist, 140.0) * step(20.0, dist);
 	col = mix(col, uGlint, glint);
+	col *= 1.0 + paintGrain(gl_FragCoord.xy) * uPaintAmt.y * uPaint;
 	gl_FragColor = vec4(col, 1.0);
 	#include <colorspace_fragment>
 }
 ```
 
-这是**起始版本**，各阈值由 critic 循环调。硬规矩：色带之间只用 `step`；白只有 `foam` / `foamSoft` 两个值；不要逐像素闪点。颜色 uniform 全部来自 `FLAT`。`uTime` 和 `uLevel` 是海和沙**共享的同一个 uniform 对象**（`{ value }`），在 `outdoor.update(t)` 里各写一次。相机 `far` 是 600，海面延伸到 z = 430 足够。删除 `backdrop.ts`，`scene.ts` 只调用 `createOutdoor`。
+这是**起始版本**，各阈值由 critic 循环对照参考图调。规矩：白只有 `foam` / `foamSoft` 两个值；笔触、浪线、反光都是成片的形状，不要逐像素闪点；远处的细节按距离淡出；片元着色器同时拼接 `SHORE_GLSL` 和 `PAINT_GLSL`。颜色 uniform 全部来自 `FLAT`。`uTime` 和 `uLevel` 是海和沙**共享的同一个 uniform 对象**（`{ value }`），在 `outdoor.update(t)` 里各写一次。相机 `far` 是 600，海面延伸到 z = 430 足够。删除 `backdrop.ts`，`scene.ts` 只调用 `createOutdoor`。
 
 - [ ] **Step 5：`sea` 机位与海景探针**
 
 `shots.ts` 的 `SHOT_NAMES` 加 `"sea"`：站在露台中间朝正南看——位置 `(露台 x 中点, DIMS.eyeStand, 露台 z1 − 1.0)`，目标在正南 30 m、y = 0。`probes.ts` 加 `seaProbes(layout)` 返回两个世界点（由 `SHORE` 和 `beachHeight` 推出，不写死数字）：
 - `sandDry`：`(露台 x 中点, beachHeight(z), z)`，`z = SHORE.apronZ + 0.9`（干沙带里；`shore.test.ts` 已保证湿沙带永远不越过 `apronZ + 1.2`，探针离它至少 0.3 m——把这条也写成 `probes.test.ts` 的断言）。
-- `seaDeep`：`(露台 x 中点 − 25, SEA_LEVEL, 150)`（远离阳光反光的扇形和细浪线）。
+- `seaFar`：`(露台 x 中点 − 25, SEA_LEVEL, 150)`（远离阳光反光的扇形和白浪线，已经是远海色）。
 测试断言两点都在该机位的画面内（用已有的 `projectToFrame`），且 `sandDry` 的视线不被栏杆扶手挡住（沿视线对 `shellSolidAt` 步进）。钩子 `__seaProbes()`。
 
 `gate.json` 新增机位（changelog 记一条）：
@@ -1147,8 +1293,9 @@ void main() {
 "sea": {
   "url": "/",
   "probeSource": "__seaProbes",
-  "probes": { "sandDry": [220, 230], "seaDeep": [132, 142] },
-  "palette": { "sandDry": "flat.sandDry", "seaDeep": "flat.seaDeep" },
+  "probes": { "sandDry": [213, 241], "seaFar": [148, 182] },
+  "palette": { "sandDry": "flat.sandDry", "seaFar": "flat.seaFar" },
+  "paletteTol": 22,
   "frame": { "pctOver253Max": 0.2, "pctUnder40Max": 0.5, "pctChannelOver253Max": 0.2 },
   "deterministic": true
 }
@@ -1158,7 +1305,7 @@ void main() {
 
 - [ ] **Step 6：验证并看截图**
 
-`sea.png`、`terrace.png`、`seated-window.png`、`seated-lounger.png`、`seated-longtable.png`。要看到：干沙 → 湿沙 → 白沫 → 浅水 → 中水 → 深水，全是硬边平色；水线是扇贝形不是直线；远处海面是一整块深色，地平线清晰；没有电视雪花一样的闪点；湿沙带里没有孤岛。用一段 Python 量 `seated-window.png` 里海带的像素高度并写进报告（M1 是 122 px；水面降到了地面以下 0.18 m，应当更高）。
+`sea.png`、`terrace.png`、`seated-window.png`、`seated-lounger.png`、`seated-longtable.png`。要看到：干沙 → 湿沙 → 白沫 → 近岸浅青 → 远处饱和的天蓝，颜色平滑过渡（对照参考图 2 的海）；海面上有沿岸方向的笔触和几道成段的白浪线；水线是扇贝形不是直线；地平线清晰；没有电视雪花一样的闪点；湿沙带里没有孤岛。用一段 Python 量 `seated-window.png` 里海带的像素高度并写进报告（M1 是 122 px；水面降到了地面以下 0.18 m，应当更高）。
 
 - [ ] **Step 7：提交**
 
@@ -1168,77 +1315,74 @@ git add -A src tools && git commit -m "feat(env): beach profile, banded sea and 
 
 ---
 
-### Task 7：拱窗
+### Task 7：窗外藤架与叶影（斑驳的阳光）
 
-自习室南墙的四扇窗改成弓形拱顶。拱必须同时进入**解析模型**（`shellSolidAt`，灯光探针靠它）和**渲染网格**（`wallSurface`），两者用同一条折线，否则探针会在不知情的情况下落进拱角的影子里。
+参考图气氛的核心是透过藤叶落在地板上的斑驳阳光。做法：在自习室每扇南窗外的上方架一个木藤架，上面铺一层叶片；叶片是真实的投影体，烘进那张一次性阴影贴图，运行时不花钱。从室内看，叶片出现在窗的顶部（像参考图那样），不挡海。
+
+**几何关系（先算清楚再做）：** 太阳高度角 42°、方位角 25°，阳光每往北走 1 m 下降约 0.99 m。藤架在窗楣上方（y ≈ 3.05）向南挑出 0.9 m，所以它拦住的是从窗的**顶部约 0.85 m**（y 2.15–3.0）进来的光——对应地板光斑**靠北的三分之一**。光斑靠窗的三分之二仍是完整的阳光，窗边台面和座位不受影响。
 
 **Files:**
-- Modify: `src/layout.ts`、`src/env/sun.ts`、`src/world/shell.ts`、`src/app/probes.ts`、`src/world/world.test.ts`、`src/layout.test.ts`、`src/env/sun.test.ts`、`src/app/probes.test.ts`
+- Modify: `src/layout.ts`（`VINES`）、`src/env/lights.ts`（阴影包围盒并入藤架）、`src/app/scene.ts`
+- Create: `src/world/vines.ts`、`src/world/vines.test.ts`
 
-- [ ] **Step 1：布局**
+- [ ] **Step 1：尺寸进布局**
 
 ```ts
-export type Opening = { kind: "door" | "window"; from: number; to: number; sill: number; head: number; /** 弓形拱的矢高（m）：拱顶在 head，两端起拱点在 head − arch。省略 = 平顶。 */ arch?: number };
-
-/** 拱用这么多段折线近似。解析模型和渲染网格用同一条折线，所以两者逐点一致。 */
-export const ARCH_SEGMENTS = 12;
-
-/** 开口在沿墙坐标 u 处的顶高。平顶开口恒为 head；拱形开口是过两个起拱点和拱顶的圆弧的折线近似。u 在开口之外时返回 head − arch。 */
-export function openingTopAt(o: Opening, u: number): number {
-  if (!o.arch) return o.head;
-  const a = (o.to - o.from) / 2;
-  const mid = (o.from + o.to) / 2;
-  const R = (a * a + o.arch * o.arch) / (2 * o.arch);
-  const cy = o.head - R;
-  const arcY = (x: number) => cy + Math.sqrt(Math.max(0, R * R - (x - mid) * (x - mid)));
-  const t = Math.min(1, Math.max(0, (u - o.from) / (o.to - o.from))) * ARCH_SEGMENTS;
-  const i = Math.min(ARCH_SEGMENTS - 1, Math.floor(t));
-  const u0 = o.from + (i * (o.to - o.from)) / ARCH_SEGMENTS;
-  const u1 = o.from + ((i + 1) * (o.to - o.from)) / ARCH_SEGMENTS;
-  const k = t - i;
-  return arcY(u0) * (1 - k) + arcY(u1) * k;
-}
+/** 自习室南窗外的藤架：木梁高度、向南挑出多少、叶片的大小与覆盖率、藤条最低垂到多高。 */
+export const VINES = {
+  /** 藤架顶面的高度（窗楣在 3.0）。 */
+  y: 3.05,
+  /** 从南墙外皮向南挑出多少（m）。 */
+  depth: 0.9,
+  /** 每平方米藤架上的叶片数。 */
+  density: 26,
+  /** 叶片的长、宽、厚（m）。厚度 ≥ 2 cm：阴影规则要求投影体是有厚度的封闭体。 */
+  leaf: [0.15, 0.1, 0.03],
+  /** 垂下来的藤条：每扇窗几条，最低到多高。低于站立眼高 + 0.9 m 会切进视线，不允许。 */
+  strands: 3,
+  strandMinY: 2.2,
+  seed: 11,
+} as const;
 ```
 
-`win()` 加第三个可选参数 `arch`；`lib-s` 的四扇窗 `arch: 0.5`（起拱点 2.5 m，拱顶 3.0 m）。其余开口不变。
+- [ ] **Step 2：失败测试**
 
-测试（`layout.test.ts`）：`openingTopAt` 在两端等于 `head − arch`、在中点等于 `head`、左右对称、处处 ≤ `head`；平顶开口恒等于 `head`；起拱点高于站立眼高 + 1 m（拱不切视线）。
+`src/world/vines.test.ts`。叶片用纯数据描述（中心、三个半轴、绕 y 的朝向、绕水平轴的倾角），测试里用解析的"射线对椭球"求交：
 
-- [ ] **Step 2：解析模型**
+1. `vineLeaves(LAYOUT)` 对同一个种子返回相同结果；叶片数 ≈ `density × 藤架面积`（± 15 %）加藤条上的叶片。
+2. 每片叶子都在南墙外皮以南至少 0.03 m、以南不超过 `depth + 0.1`；y ≥ `strandMinY`；x 落在某扇 `lib-s` 窗的范围内（两侧各放宽 0.2 m）。
+3. **不挡海**：对每个窗边座位和每个长桌朝海的座位，从入座眼高出发、俯仰角在 −20° 到 +12° 之间、水平方向指向窗洞内任意一点的视线（各取 200 条随机视线），都不碰任何叶片和藤架木梁。
+4. **斑驳确实出现在该出现的地方**：对每扇窗，用 `probes.ts` 的 `patchXAt` / `patchZRange` 取地板光斑；在光斑北侧三分之一里均匀取 400 个点，沿 `sunDir()` 发射线，被叶片或藤架挡住的比例在 **[0.30, 0.70]**；在光斑南侧一半里取 400 个点，被挡住的比例 **≤ 0.03**。
+5. 藤架木梁和叶片整体的包围盒被 `vinesBounds(LAYOUT)` 完全包住。
 
-`src/env/sun.ts`：抽出并导出 `wallSolidAt(wall, p)`（单面墙的实体判断），其中"在开口里"的条件改为 `p.y > o.sill && p.y < openingTopAt(o, along)`；`shellSolidAt` 调用它。`sun.test.ts` 加：拱角处（靠近 `from`、高度在起拱点与 `head` 之间）是实体，拱顶正下方不是。
+变异验证：把 `density` 改成 2 → 第 4 条失败；把 `strandMinY` 改成 1.2 → 第 3 条失败。
 
-- [ ] **Step 3：渲染网格**
+- [ ] **Step 3：实现 `vines.ts`**
 
-`wallSurface`（先读懂现有实现：按高度分层挖洞、合并矩形、再补开口的侧壁 / 窗台 / 楣底）对拱形开口的改法：
-- 分层时把拱形开口当成平顶开口（顶 = `head`）处理，矩形部分不变。
-- 侧壁（`cap`）只做到起拱点 `head − arch`。
-- **不**加平的楣底面；改为沿折线的 `ARCH_SEGMENTS` 段，每段：
-  - 两个长侧面上各补一个四边形：从折线段到 `y = head`（拱角的实心部分）。
-  - 一条拱底面：折线段沿墙厚方向拉出的四边形，法线朝开口内（朝下并朝向开口中心）。
-- `quad` 辅助函数按"期望法线"决定绕向，拱底面的期望法线取该段的几何法线中朝下的那一个。
+- `vineLeaves(layout): Leaf[]`（纯函数，mulberry32 伪随机）：每扇 `lib-s` 窗一块藤架矩形（x 取窗宽，z 从南墙外皮到外皮 + `depth`，y = `VINES.y`）；按 `density` 撒叶片，位置在矩形内均匀，y 在顶面上下 ± 0.06 抖动，朝向随机，倾角 ± 25°；再加 `strands` 条藤：从藤架前沿垂下，每 0.12 m 一片叶子，到 `strandMinY` 为止，x 位置避开窗中心 ± 0.75 m 之外的随机值会更自然——取窗两侧各三分之一的范围内。
+- `trellisBoxes(layout)`：每扇窗两根托臂（截面 0.06 × 0.08，从墙面挑出，**埋入墙内 0.02**）和四根横条（截面 0.04 × 0.04，沿 x），槽位 `woodHoney`。
+- `vinesBounds(layout): Aabb`。
+- `buildVines(layout): THREE.Group`：叶片用同一个低面数椭球（`IcosahedronGeometry(1, 1)` 按半轴缩放，80 个三角面）逐片变换后合并成**一个**网格，材质 `celMaterial("leaf")`，`castShadow = receiveShadow = true`；木梁合并成一个网格，`celFor("woodHoney")`。两个绘制调用。不描边（太密，描出来是一团）。
 
-- [ ] **Step 4：把"解析模型 == 渲染网格"的测试改为对 `wallSolidAt`**
+- [ ] **Step 4：阴影贴图要盖住藤架**
 
-`world.test.ts` 里 `wallSurface` 的两条测试（每个三角形分隔实体与空气；射线奇偶性）现在以 `wallBoxes` 为参照，盒子表示不了拱。改成以 `wallSolidAt(wall, p)` 为参照；`wallBoxes` 及只为它存在的测试删除（先 `git grep -n wallBoxes` 确认没有别的使用者；`boxGeometry` 保留）。原来"随机 4000 点：外壳内外 == 解析模型内外"的测试保留并覆盖拱窗的墙。跳过离任何表面 1 mm 以内的采样点。变异验证：把某一段拱底面删掉 → 奇偶性测试失败；把拱角侧面的绕向反过来 → 分隔测试失败。
+藤架在南墙以南、朝太阳一侧，在建筑包围盒之外——不处理的话会被阴影相机的近平面裁掉，一片叶影都没有。`scene.ts` 里把传给 `createLights` 的包围盒改成 `buildingBounds(LAYOUT)` 与 `vinesBounds(LAYOUT)` 的并集（在 `lights.ts` 加一个导出的 `unionBounds(a, b)`；`buildingBounds` 上方那段说明盒外物体不投影的注释里补一句"藤架就是这样并进来的"）。参考模式（`?ref=1`）**不建藤架，也不并包围盒**——参考场景的阴影拟合保持和现在完全一样。
 
-- [ ] **Step 5：灯光探针**
+并入后阴影贴图的像素边长会变大一点：在测试里断言并入后的 `fitSunShadow(...).texel ≤ 0.0068`（现在是 0.0062；叶片宽 10 cm ≈ 15 个像素，够用），并把实际数字写进报告。偏移是按像素推导的，会自动跟着变。
 
-拱会让地板光斑的北缘两角变圆。`probes.ts` 的 `patchZRange` 给拱形开口用**内接矩形**（把 `head − arch` 当作有效顶高）——落在内接矩形光斑里的东西一定在真实光斑里。跑 `npx vitest run src/app/probes.test.ts`：若有探针纯净度测试失败，调整 `refPlacement` 顶部那组具名常量重新摆位，直到全部通过；**不许改测试的判据**。报告里写明哪些常量从多少改到多少。
+- [ ] **Step 5：验证并看截图**
 
-- [ ] **Step 6：验证并看截图**
+`library-overview.png`、`third-person.png`、`seated-window.png`、`seated-longtable.png`。要看到：地板光斑的北缘是一片叶影（成簇的小椭圆影子，有疏有密，不是规则的点阵，也不是一整块黑）；光斑靠窗的部分是干净的阳光；从室内看窗的顶部有一层黄绿色的叶子和几条垂下的藤，海带里没有任何叶子；窗边台面上没有叶影。放大看叶影的边缘：是连续的小形状，没有碎成虚线（碎了说明叶片比阴影像素小太多，把叶片放大或把密度降下来）。gate 全过，读数不变（参考场景没有藤架）。把 `seated-window.png` 的海带像素高度再量一次，不应变小。
 
-`library-overview.png`、`ref.png`、`third-person.png`、`seated-window.png`。要看到：四扇窗是弓形拱顶，拱线光滑（12 段折线在这个距离看不出折角）；**地板上的光斑北缘是拱形的**；拱角没有漏光线或虚线接缝；`ref.png` 里球和方块仍完整站在光里。gate 全过，读数不变。
-
-- [ ] **Step 7：提交**
+- [ ] **Step 6：提交**
 
 ```
-git add src && git commit -m "feat(layout): segmental-arch windows on the library sea wall, in both the analytic shell and the wall mesh"
+git add src && git commit -m "feat(world): vine trellis outside the sea windows — real leaf casters for dappled sunlight"
 ```
 
 ---
 
-### Task 8：建筑细部（窗框、踢脚线、门套、天花梁、地板拼缝、栏杆、软木板）
+### Task 8：建筑细部（木窗框、墙裙、窗帘杆、门套、天花梁、地板拼缝、栏杆、软木板）
 
 **Files:**
 - Modify: `src/layout.ts`（`Wall.finish`）、`src/world/shell.ts`、`src/app/scene.ts`、`src/app/probes.ts` / `probes.test.ts`
@@ -1252,23 +1396,25 @@ git add src && git commit -m "feat(layout): segmental-arch windows on the librar
 
 - [ ] **Step 2：细部的盒子清单（纯函数）与测试**
 
-`architecture.ts` 导出 `architectureBoxes(layout): Array<{ slot: SlotName; min: V3tuple; max: V3tuple; part: string }>` 和 `buildArchitecture(layout): THREE.Group`（按槽位合并成网格，`castShadow = receiveShadow = true`，不描边）。尺寸常量集中在文件顶部并导出：
+`architecture.ts` 导出 `architectureBoxes(layout): Array<{ slot: SlotName; min: V3tuple; max: V3tuple; part: string }>` 和 `buildArchitecture(layout): THREE.Group`（按槽位合并成网格，材质用 `celFor(slot)`，`castShadow = receiveShadow = true`（窗帘杆除外），不描边）。尺寸常量集中在文件顶部并导出：
 
 | 部件 | 规格 | 槽位 |
 |---|---|---|
-| 踢脚线 | 高 0.12，露出墙面 0.02、**埋入墙内 0.02**；沿每面 `plaster` 墙的室内一侧，门洞处断开，被家具障碍物贴墙的那段照常铺（看不见无所谓） | `woodWhite` |
-| 窗框（平顶和拱形窗） | 截面 0.06 × 0.06 的木条贴在洞口四周的侧壁内，**埋入侧壁 0.02**（所以洞口每边净减 0.04）；拱形窗的顶框沿 `openingTopAt` 的折线逐段布置 | `woodWhite` |
+| 木墙裙 | 自习室四面墙的室内一侧，从地面到 0.70 m（与南窗窗台齐平）：底板露出墙面 0.025、**埋入墙内 0.02**；每 0.6 m 一根竖向板条（宽 0.05，再露出 0.012、埋入底板 0.02）；顶上一根压条（高 0.04，露出 0.035）。门洞处断开 | `woodHoney` |
+| 踢脚线 | 没有墙裙的墙（休息室）：高 0.12，露出 0.02、埋入 0.02，门洞处断开 | `woodHoney` |
+| 窗框 | 截面 0.07 × 0.07 的木条贴在洞口四周的侧壁内，**埋入侧壁 0.02**（洞口每边净减 0.05） | `woodHoney` |
 | 窗台板 | 厚 0.04，盖住窗台顶面并向室内挑出 0.03；底面埋入窗台 0.02 | `woodHoney` |
-| 竖梃 | 自习室南窗：正中一根，宽 0.05，从窗台到拱顶；休息室落地玻璃：每 1.03 m 左右一根（等分），宽 **≤ 0.05** | `woodWhite` |
-| 横档 | 仅拱形窗：在起拱点高度（2.5 m）一根，截面 0.05 | `woodWhite` |
+| 竖梃 | 自习室南窗：正中一根，宽 0.05，从窗台到窗楣；休息室落地玻璃：等分，间距约 1.03 m，宽 **≤ 0.05** | `woodHoney` |
+| 横档 | 自习室南窗：y = 2.45 处一根，截面 0.05（上面是一排小窗，像参考图 1） | `woodHoney` |
+| 窗帘杆 | 自习室南墙室内一侧，y = 3.08，贯通整面墙，直径 0.024，离墙面 0.08；每 1.5 m 一个托座（埋入墙 0.02）。杆太细，`castShadow = false` | `brass` |
 | 门套 | 自习室 ↔ 休息室门洞两侧墙面上各一圈，宽 0.10、露出 0.02、埋入 0.02 | `woodHoney` |
 | 天花梁 | 沿 z 方向，自习室 x = 2, 4, …, 12，休息室 x = 16, 18, 20, 22；宽 0.14、高 0.18，顶部**埋入天花板 0.02** | `woodHoney` |
 | 软木板 | 休息室东墙，以交互点 `wall` 的 z 为中心，宽 2.4、高 1.2（y 0.9–2.1），露出 0.03、埋入 0.02；外加一圈 0.05 宽的木框（露出 0.04） | `cork` / `woodHoney` |
 
 `architecture.test.ts` 的断言（每条都对真实 `LAYOUT`）：
 1. 每个盒子都是正体积，槽位都在 `SLOTS` 里。
-2. **视线净空**：对每扇窗，在 y ∈ [sill + 0.05, 起拱点或 head − 0.05] 的高度范围内，洞口里只允许出现两侧各 ≤ 0.065 宽的框条和（若有）一根宽 ≤ 0.05 的竖梃；自习室南窗的竖梃必须在窗的正中（± 1 cm）——两个座位在中心 ± 0.55 m，竖梃正好在两人之间。
-3. **不侵占走道**：y < 2.0 的盒子，超出所在墙面的距离 ≤ 0.031。
+2. **视线净空**：对每扇窗，在 y ∈ [sill + 0.06, 2.40] 的高度范围内（横档以下），洞口里只允许出现两侧各 ≤ 0.075 宽的框条和（若有）一根宽 ≤ 0.05 的竖梃；自习室南窗的竖梃必须在窗的正中（± 1 cm）——两个座位在中心 ± 0.55 m，竖梃正好在两人之间。
+3. **不侵占走道**：y < 2.0 的盒子，超出所在墙面的距离 ≤ 0.05（墙裙连同板条和压条最多 0.037）。
 4. **阴影规则**：每个贴墙 / 贴天花板的盒子，要么埋入宿主 ≥ 0.02，要么与宿主表面的间隙 ≥ 0.02（不能恰好贴着）。
 5. 踢脚线不穿过任何门洞；天花梁底面 ≥ `CEILING_CLEARANCE`（相机的天花板净空，在 `camera/math.ts`）。
 6. 休息室竖梃宽 ≤ 0.05（critic 的约束）。
@@ -1280,12 +1426,12 @@ git add src && git commit -m "feat(layout): segmental-arch windows on the librar
 
 - [ ] **Step 4：验证并看截图**
 
-`library-overview.png`、`seated-window.png`、`third-person.png`、`lounge-window.png`、`terrace.png`、`wall.png`、`seated-sofa.png`。要看到：白色窗框和中竖梃让拱窗有了"窗"的样子，竖梃不挡任何座位正前方的海；地板有细的拼缝，远处自然淡出，没有摩尔纹；天花梁给天花板带来节奏；通往休息室的门洞有蜂蜜色门套，从出生点看是个明确的去处；软木板挂在分享墙位置；露台栏杆是白漆木色。**放大检查每个贴墙部件与墙的交线**，不能有虚线接缝或亮线。gate 全过（`library-overview` 的三个探针仍精确匹配），绘制调用 ≤ 25。
+`library-overview.png`、`seated-window.png`、`third-person.png`、`lounge-window.png`、`terrace.png`、`wall.png`、`seated-sofa.png`。要看到：蜂蜜色的木窗框、中竖梃和上方的横档让洞口成了参考图里那种木框大窗，竖梃不挡任何座位正前方的海；窗下和四周是带竖向板条的木墙裙，木头上看得出顺纹的笔触；地板有细的拼缝，远处自然淡出，没有摩尔纹；天花梁给天花板带来节奏；通往休息室的门洞有蜂蜜色门套，从出生点看是个明确的去处；软木板挂在分享墙位置；露台栏杆是白漆木色。**放大检查每个贴墙部件与墙的交线**，不能有虚线接缝或亮线。gate 全过（`library-overview` 的三个探针仍精确匹配），绘制调用 ≤ 25。
 
 - [ ] **Step 5：提交**
 
 ```
-git add src && git commit -m "feat(world): window frames, skirting, door casing, ceiling beams, floor planks, painted rails and the cork board"
+git add src && git commit -m "feat(world): honey-wood window frames and wainscot, curtain rod, door casing, ceiling beams, floor planks, painted rails and the cork board"
 ```
 
 ---
@@ -1297,7 +1443,7 @@ git add src && git commit -m "feat(world): window frames, skirting, door casing,
 - Modify: `package.json`（脚本 `exports`、`assets`）、`.gitignore`（加 `blender/out/`）
 
 **资产约定（所有 GLB 都遵守，由 Task 10 的资产门强制）：**
-- 没有贴图、没有图片、没有 UV。颜色只通过**材质名** `pal.<槽位>` 表达，槽位必须在 `palette.json` 里。
+- 没有贴图、没有图片、没有 UV。颜色只通过**材质名** `pal.<槽位>` 表达，槽位必须在 `palette.json` 里。唯一的特殊名字是 `pal.glow`：亮着的灯泡，运行时用不受光的 `FLAT.lampGlow`，不投影。
 - glTF 坐标：Y 向上，**正面朝 +Z**（Blender 里是朝 −Y），原点在底面中心，单位米。
 - 一个 GLB 里每件资产是一个根节点，节点名 = 资产 id，位于原点。
 - 每个零件是封闭实体；零件之间互相插入 ≥ 2 cm（或布尔合并）；会投影的零件最薄 ≥ 2 cm，更薄的零件对象名以 `.nocast` 结尾。
@@ -1371,13 +1517,14 @@ def _srgb_to_linear(c):
 
 def pal(slot):
     """色板槽位对应的材质。材质名 pal.<slot> 就是运行时认的全部信息；视口颜色只为预览。"""
-    if slot not in PALETTE["slots"]:
+    if slot != "glow" and slot not in PALETTE["slots"]:
         raise KeyError(f"unknown palette slot: {slot}")
     name = "pal." + slot
     m = bpy.data.materials.get(name)
     if m is None:
         m = bpy.data.materials.new(name)
-        r, g, b = (_srgb_to_linear(v) for v in PALETTE["slots"][slot]["shade"])
+        src = PALETTE["flat"]["lampGlow"] if slot == "glow" else PALETTE["slots"][slot]["shade"]
+        r, g, b = (_srgb_to_linear(v) for v in src)
         m.diffuse_color = (r, g, b, 1.0)
     return m
 
@@ -1538,19 +1685,22 @@ def builder(asset_id, seat_y=None):
 
 # ── 资产 ──（每个函数返回零件列表；坐标是 Blender 的：Z 向上，正面朝 -Y，原点在底面中心）
 
-@builder("chair_low", seat_y=kit.DIMS["seatHeight"])
-def chair_low():
-    """窗边矮背椅：椅背顶不得高过窗边台面（DIMS.tableHeight），否则切掉后排看海的视线。"""
-    h = kit.DIMS["seatHeight"]          # 0.40：座面顶
+@builder("chair_spindle_low", seat_y=kit.DIMS["seatHeight"])
+def chair_spindle_low():
+    """窗边矮背细杆椅（参考图 2 里那一排）。椅背顶不得高过窗边台面（DIMS.tableHeight），否则切掉后排看海的视线。"""
+    h = kit.DIMS["seatHeight"]            # 0.40：坐垫顶
     top = kit.DIMS["tableHeight"] - 0.02  # 椅背顶 0.64
-    parts = [kit.rbox("seat", (0.42, 0.40, 0.07), (0, 0, h - 0.035), "fabricSage", bevel=0.025, segments=3)]
-    parts.append(kit.rbox("apron", (0.38, 0.36, 0.06), (0, 0, h - 0.08), "woodHoney", bevel=0.012))  # 0.29–0.35：插进坐垫 2 cm，椅腿插进它 4 cm
+    parts = [kit.rbox("cushion", (0.36, 0.34, 0.04), (0, -0.01, h - 0.02), "fabricCream", bevel=0.018, segments=3)]  # 0.36–0.40
+    parts.append(kit.rbox("seat", (0.42, 0.40, 0.07), (0, 0, h - 0.055), "woodHoney", bevel=0.022, segments=3))      # 0.31–0.38：坐垫插进它 2 cm
     for i, (x, y) in enumerate([(-0.16, -0.15), (0.16, -0.15), (-0.16, 0.15), (0.16, 0.15)]):
-        parts.append(kit.cyl(f"leg{i}", 0.022, h - 0.07, (x, y, (h - 0.07) / 2), "woodHoney", verts=10, bevel=0.004, radius_top=0.026))
-    # 椅背在 +Y 一侧（正面朝 -Y）；两根立柱插进座框 3 cm，靠背板与立柱互相插入
-    for i, x in enumerate([-0.16, 0.16]):
-        parts.append(kit.rbox(f"post{i}", (0.035, 0.035, top - h + 0.10), (x, 0.17, (top + h - 0.10) / 2), "woodHoney", bevel=0.01))
-    parts.append(kit.rbox("back", (0.36, 0.045, 0.13), (0, 0.17, top - 0.075), "woodHoney", bevel=0.018, segments=3))
+        parts.append(kit.cyl(f"leg{i}", 0.02, 0.33, (x, y, 0.165), "woodHoney", verts=10, bevel=0.004, radius_top=0.026))  # 顶在 0.33：插进座板 2 cm
+    # 椅背在 +Y 一侧（正面朝 -Y）：一根横向的顶梁 + 两根粗一点的边柱 + 五根细杆
+    parts.append(kit.rbox("rail", (0.40, 0.04, 0.05), (0, 0.17, top - 0.025), "woodHoney", bevel=0.016, segments=3))  # 0.59–0.64
+    for i, x in enumerate([-0.17, 0.17]):
+        parts.append(kit.cyl(f"post{i}", 0.014, top - 0.02 - 0.36, (x, 0.17, (top - 0.02 + 0.36) / 2), "woodHoney", verts=8, bevel=0))
+    for i, x in enumerate([-0.10, -0.05, 0.0, 0.05, 0.10]):
+        # 细杆直径 1.8 cm，比投影体的最小厚度薄：对象名以 .nocast 结尾，不投影
+        parts.append(kit.cyl(f"spindle{i}.nocast", 0.009, top - 0.02 - 0.36, (x, 0.17, (top - 0.02 + 0.36) / 2), "woodHoney", verts=6, bevel=0))
     return parts
 
 
@@ -1585,7 +1735,7 @@ main()
 ```ts
 import { DIMS } from "../layout";
 
-export type AssetId = "chair_low" | "counter_window" | "lamp_banker" | "plant_small" | "book_stack";
+export type AssetId = "chair_spindle_low" | "counter_window" | "lamp_brass" | "vase_hydrangea" | "book_stack" | "curtain_l" | "curtain_r";
 export type AssetSpec = {
   /** 预期外形尺寸（米，glTF 坐标：x 宽、y 高、z 深），每项允许 ±tol。null = 不检查该项。 */
   size: [number | null, number | null, number | null];
@@ -1598,25 +1748,29 @@ export type AssetSpec = {
 };
 
 export const ASSET_SPECS: Record<AssetId, AssetSpec> = {
-  chair_low: { size: [0.42, null, 0.42], tol: 0.04, maxTriangles: 1200, seatY: DIMS.seatHeight, maxHeight: DIMS.tableHeight },
+  chair_spindle_low: { size: [0.42, null, 0.42], tol: 0.04, maxTriangles: 1400, seatY: DIMS.seatHeight, maxHeight: DIMS.tableHeight },
   // 宽和深在资产门里用布局的 counter-window 障碍物矩形核对；这里只管高度
-  counter_window: { size: [null, DIMS.tableHeight, null], tol: 0.005, maxTriangles: 2200 },
-  lamp_banker: { size: [0.34, 0.4, 0.18], tol: 0.05, maxTriangles: 900 },
-  plant_small: { size: [0.3, 0.42, 0.3], tol: 0.06, maxTriangles: 1400 },
+  counter_window: { size: [null, DIMS.tableHeight, null], tol: 0.005, maxTriangles: 2600 },
+  lamp_brass: { size: [0.3, 0.42, 0.3], tol: 0.06, maxTriangles: 1100 },
+  vase_hydrangea: { size: [0.34, 0.42, 0.34], tol: 0.07, maxTriangles: 2200 },
   book_stack: { size: [0.24, null, 0.18], tol: 0.03, maxTriangles: 300, maxHeight: 0.16 },
+  // 窗帘从窗帘杆（3.08）垂到墙裙压条上方（0.76）；x 方向最多伸进窗洞 0.30
+  curtain_l: { size: [0.62, 2.34, 0.16], tol: 0.06, maxTriangles: 1800 },
+  curtain_r: { size: [0.62, 2.34, 0.16], tol: 0.06, maxTriangles: 1800 },
 };
 ```
 
-- [ ] **Step 5：做其余四件样板资产**
+- [ ] **Step 5：做其余六件样板资产**
 
 在 `build_furniture.py` 里各加一个 `@builder`。规格：
 
-| 资产 | 造型 | 尺寸（Blender 坐标） | 槽位 |
+| 资产 | 造型（对照参考图） | 尺寸（Blender 坐标） | 槽位 |
 |---|---|---|---|
-| `counter_window` | 窗边通长台：一块台面板 + 靠墙背板条 + 每个窗间墙位置一个托架。前沿大圆角（倒角 ≥ 2.5 cm，3 段） | 宽、深取 `kit.obstacle("counter-window")`（12.4 × 0.65）；台面顶 = `DIMS.tableHeight`（0.66），板厚 0.05；托架从台面下到地面以上 0.25 的三角撑或立板，位置在窗间墙中心：`LAYOUT` 里 `lib-s` 相邻开口之间的中点，换算到台面局部坐标。原点在台面矩形的底面中心（地面高度） | `woodHoney`（台面）、`woodWhite`（托架和背板） |
-| `lamp_banker` | 银行家台灯：圆角矩形底座 + 细铜立柱 + 横向的绿色半筒形灯罩（lathe 或圆柱切半后封口，壁厚 ≥ 2 cm 或整体实心） | 底座 0.20 × 0.13 × 0.025；总高 0.40；灯罩长 0.32、半径 0.07 | `brass`、`lampGreen` |
-| `plant_small` | 陶盆 + 一丛 6–8 片厚叶（每片是压扁的椭球或加厚的叶形，最薄处 ≥ 2 cm；叶柄插进盆土 ≥ 2 cm） | 盆口直径 0.18、盆高 0.15；总高 ≤ 0.42 | `terracotta`、`leaf`；盆土用 `woodDark` |
-| `book_stack` | 三本大小不一、略微错开旋转的书，每本是倒角盒（封面色）+ 略小一圈的书页盒（`paper`，插入封面 ≥ 2 cm 或做成一个整体） | 最大的一本 0.24 × 0.18 × 0.045；总高 ≤ 0.16 | `fabricCoral`、`fabricSage`、`woodHoney`（封面）、`paper` |
+| `counter_window` | 参考图 2 的窗边长台：一块厚木台面 + 靠墙的背板条 + 每段窗间墙位置一个带弧线的木托架。前沿大圆角（倒角 ≥ 2.5 cm，3 段） | 宽、深取 `kit.obstacle("counter-window")`（12.4 × 0.65）；台面顶 = `DIMS.tableHeight`（0.66），板厚 0.06；托架从台面下到地面以上 0.25，位置在窗间墙中心（`LAYOUT` 里 `lib-s` 相邻开口之间的中点，换算到台面局部坐标）。原点在台面矩形的底面中心（地面高度） | `woodHoney` |
+| `lamp_brass` | 参考图 1 的黄铜台灯：圆形底座 + 细立柱 + 扁圆的穹顶灯罩（lathe，实心或壁厚 ≥ 2 cm）；灯罩下面露出一个发暖光的灯泡圆盘 | 底座直径 0.16、高 0.025；总高 0.42；灯罩直径 0.28、高 0.09 | `brass`；灯泡用特殊材质 `glow` |
+| `vase_hydrangea` | 白瓷瓶 + 三四个绣球花球（每个花球是一团挤在一起的小圆球或一个表面起伏的球，一半白一半淡蓝）+ 几片厚叶（最薄 ≥ 2 cm） | 瓶高 0.16、最大直径 0.13；总高 ≤ 0.42；花球直径 0.11–0.14 | `ceramic`、`petalWhite`、`petalBlue`、`leaf` |
+| `book_stack` | 三本大小不一、略微错开旋转的书，粉、蓝、奶油色封面（参考图里的书都是这种淡彩），书页是略小一圈的 `paper` 盒，插入封面 ≥ 2 cm 或做成一个整体 | 最大的一本 0.24 × 0.18 × 0.045；总高 ≤ 0.16 | `bookRose`、`bookBlue`、`fabricCream`、`paper` |
+| `curtain_l` / `curtain_r` | 白纱窗帘，在中段被系带束向一侧（参考图两张都有）：上段从杆上垂下、有 5–7 道竖褶；系带处收窄到约 0.18 宽；下段散开成扇形。做法：沿 x 的正弦褶皱曲线挤出成有厚度（≥ 2 cm）的布面，再用晶格或逐顶点函数按高度收窄。`_r` 是 `_l` 的镜像（**在 Blender 里镜像并重算法线**，不要靠运行时负缩放） | 顶 3.08（窗帘杆）到底 0.76（墙裙压条上方 2 cm）——原点在底面中心，所以资产本身高 2.32，摆放时 y = 0.76；宽 0.62，系带在资产高度的 0.38 处 | `fabricCream`；系带 `brass` 或 `fabricSage` |
 
 每件做完跑 `npm run assets`，看打印的面数；再用 Blender 的 Workbench 渲染各出一张四分之三视角的预览到 `blender/out/preview/<id>.png`（在 `build_furniture.py` 里加 `--preview` 分支：加一个相机和一盏日光，`scene.render.engine = "BLENDER_WORKBENCH"`，逐件隐藏其余资产渲染），**用 Read 工具看预览**：圆润、矮胖、没有破面、没有悬空零件。
 
@@ -1624,7 +1778,7 @@ export const ASSET_SPECS: Record<AssetId, AssetSpec> = {
 
 ```
 git add blender src/exports.test.ts src/world/assetSpecs.ts public/assets/models package.json .gitignore
-git commit -m "feat(assets): Blender kit, furniture build script and the five sample-bay assets"
+git commit -m "feat(assets): Blender kit, furniture build script and the seven sample-bay assets"
 ```
 
 ---
@@ -1639,7 +1793,7 @@ git commit -m "feat(assets): Blender kit, furniture build script and the five sa
 
 `src/world/assets.test.ts`：用 `node:fs` 读 `public/assets/models/furniture.glb`，解析 GLB 头（magic `glTF`、版本 2）和第一个块（JSON），断言：
 1. `images`、`textures`、`samplers` 都不存在或为空；任何 primitive 都没有 `TEXCOORD_0`。
-2. 每个材质名形如 `pal.<槽位>` 且槽位通过 `isSlotName`。
+2. 每个材质名形如 `pal.<槽位>` 且槽位通过 `isSlotName`，或者正好是 `pal.glow`。
 3. 根节点名集合 == `ASSET_SPECS` 的键集合 == `furniture.manifest.json` 的键集合；每个根节点的平移为 0。
 4. 对每件资产，用 manifest 的包围盒：`min.y` 在 ±2 mm 内为 0（原点在底面）；x、z 方向关于原点对称（±1 cm）；`ASSET_SPECS` 里非 null 的尺寸在 ±tol 内；`triangles ≤ maxTriangles`；有 `maxHeight` 的不超过；有 `seatY` 的与 manifest 的 `seatY` 相同。
 5. manifest 的三角面数与 GLB 里按 accessor 算出的一致（防止 manifest 过期）。
@@ -1658,21 +1812,21 @@ import { type AssetId } from "./assetSpecs";
 export type Placement = { asset: AssetId; x: number; y: number; z: number; yaw: number; /** 布局里被这件资产取代的座位或障碍物 id（灰盒不再画它）。装饰物为 null。 */ replaces: string | null };
 
 /** 哪种座位家具已经有模型了。没列出的继续用灰盒占位（M2b 补齐）。 */
-export const FIXTURE_ASSET: Partial<Record<Fixture, AssetId>> = { chairLow: "chair_low" };
+export const FIXTURE_ASSET: Partial<Record<Fixture, AssetId>> = { chairLow: "chair_spindle_low" };
 /** 哪个障碍物已经有模型了。 */
 export const OBSTACLE_ASSET: Record<string, AssetId> = { "counter-window": "counter_window" };
 
 export function furniturePlacements(layout: Layout): Placement[] { /* 座位 → 椅子（位置 seat.pos，yaw = seat.yaw）；障碍物 → 矩形中心，yaw 0；layout.decor → 原样 */ }
 ```
 
-`layout.ts` 加 `export type Decor = { id: string; asset: string; pos: Vec2; y: number; yaw: number }` 和 `Layout.decor: Decor[]`（本任务先给空数组，Task 11 填）。`asset` 在 `layout.ts` 里是 `string`（布局层不依赖内容层），`furniturePlacements` 里用 `ASSET_SPECS` 校验并收窄，未知的抛错。测试：8 个窗边座位各得到一把 `chair_low`、朝向等于座位朝向；`counter-window` 得到一件且位于矩形中心；`replaces` 的 id 都真实存在且不重复。
+`layout.ts` 加 `export type Decor = { id: string; asset: string; pos: Vec2; y: number; yaw: number }` 和 `Layout.decor: Decor[]`（本任务先给空数组，Task 11 填）。`asset` 在 `layout.ts` 里是 `string`（布局层不依赖内容层），`furniturePlacements` 里用 `ASSET_SPECS` 校验并收窄，未知的抛错。测试：8 个窗边座位各得到一把 `chair_spindle_low`、朝向等于座位朝向；`counter-window` 得到一件且位于矩形中心；`replaces` 的 id 都真实存在且不重复。
 
 - [ ] **Step 3：加载**
 
 `src/world/assets.ts`：
 
 ```ts
-export type AssetPart = { slot: SlotName; geometry: THREE.BufferGeometry; cast: boolean };
+export type AssetPart = { slot: SlotName | "glow"; geometry: THREE.BufferGeometry; cast: boolean };
 export type AssetLibrary = Map<AssetId, AssetPart[]>;
 
 /** 加载家具 GLB，失败重试一次；仍失败则抛错（调用方降级成灰盒）。 */
@@ -1691,7 +1845,7 @@ export type StaticBatch = { group: THREE.Group; meshes: THREE.Mesh[]; outline: T
 export function buildStaticBatch(lib: AssetLibrary, placements: Placement[]): StaticBatch
 ```
 
-每个摆放：对资产的每个零件 `geometry.clone().rotateY(yaw).translate(x, y, z)`，按 `${slot}|${cast}` 分组，`mergeGeometries` → `Mesh(merged, celMaterial(slot))`，`castShadow = cast`，`receiveShadow = true`，名字 `batch.<slot>`。全部几何体再传给 `outlineHull`。库里没有的资产 → 跳过并 `console.warn`（调用方据此保留灰盒）。测试（用手工构造的 `AssetLibrary`，不读文件）：两个槽位、三个摆放 → 两个网格；三角面总数守恒；yaw = π/2 的摆放其几何包围盒的 x / z 尺寸互换；`cast: false` 的零件单独成组且 `castShadow === false`。
+每个摆放：对资产的每个零件 `geometry.clone().rotateY(yaw).translate(x, y, z)`，按 `${slot}|${cast}` 分组，`mergeGeometries` → `Mesh(merged, celFor(slot))`（`glow` 组用 `MeshBasicMaterial({ color: FLAT.lampGlow })`，`castShadow = false`），`castShadow = cast`，`receiveShadow = true`，名字 `batch.<slot>`。全部几何体再传给 `outlineHull`。库里没有的资产 → 跳过并 `console.warn`（调用方据此保留灰盒）。测试（用手工构造的 `AssetLibrary`，不读文件）：两个槽位、三个摆放 → 两个网格；三角面总数守恒；yaw = π/2 的摆放其几何包围盒的 x / z 尺寸互换；`cast: false` 的零件单独成组且 `castShadow === false`。
 
 - [ ] **Step 5：接触贴片**
 
@@ -1717,7 +1871,7 @@ export function buildStaticBatch(lib: AssetLibrary, placements: Placement[]): St
 
 - [ ] **Step 9：验证并看截图**
 
-`lineup.png`（五件资产比例对、朝向对：四个朝向里正面那份朝向相机约定的 +Z；椅背矮于台面）、`seated-window.png`（台面在视野下沿，椅子不挡海）、`third-person.png`、`library-overview.png`（窗边是蜂蜜色台面和鼠尾草绿坐垫的矮椅，其余仍是淡紫占位盒，两者没有重叠）。放大看椅腿、台面托架与地面 / 墙的交线：没有虚线接缝；椅子脚下有一圈更深的接触贴片。gate：绘制调用和三角面写进报告，预算内。e2e 全过（含新加的两段）。
+`lineup.png`（七件资产比例对、朝向对：四个朝向里正面那份朝向相机约定的 +Z；椅背矮于台面）、`seated-window.png`（台面在视野下沿，椅子不挡海）、`third-person.png`、`library-overview.png`（窗边是蜂蜜色的厚木台面和带奶油色坐垫的矮背细杆椅，其余仍是淡紫占位盒，两者没有重叠）。放大看椅腿、台面托架与地面 / 墙的交线：没有虚线接缝；椅子脚下有一圈更深的接触贴片。gate：绘制调用和三角面写进报告，预算内。e2e 全过（含新加的两段）。
 
 - [ ] **Step 10：提交**
 
@@ -1735,9 +1889,10 @@ git add -A src tools && git commit -m "feat(world): asset gate, GLB loading with
 - [ ] **Step 1：装饰物进布局**
 
 台面上的东西 `y = DIMS.tableHeight`，z 取台面进深的后三分之一（靠窗一侧，`counter-window` 矩形的 `z1 − 0.18`）。位置全部由 `lib-s` 的开口**推导**（像 `windowSeats` 那样），不写死 x：
-- `lamp_banker` × 3：三段窗间墙的中点各一盏，灯罩长轴沿 x，正面朝室内（yaw = π）。
-- `plant_small` × 2：台面东西两端（距端头 0.25 m）。
+- `lamp_brass` × 3：三段窗间墙的中点各一盏，放在台面上。
+- `vase_hydrangea` × 2：台面东西两端（距端头 0.28 m）。
 - `book_stack` × 4：每扇窗一摞，放在两个座位之间偏向其中一侧（窗中心 ± 0.12），yaw 各不相同（由索引决定的固定小角度，不用随机数）。
+- `curtain_l` / `curtain_r` × 各 4：每扇窗左右各一幅，挂在南墙室内一侧（z = 墙内皮 − 0.09，正好在窗帘杆下），`y = 0.76`；外缘压在窗间墙上，内缘伸进窗洞不超过 0.30 m，束起的一侧朝向窗间墙。相邻两扇窗之间的窗间墙因此被两幅窗帘遮住大半（像参考图）。
 
 - [ ] **Step 2：把 critic 的约束写成测试**
 
@@ -1745,13 +1900,14 @@ git add -A src tools && git commit -m "feat(world): asset gate, GLB loading with
 1. 每个装饰物的 `asset` 都在 `ASSET_SPECS` 里；台面上的装饰物其 x–z 包围矩形完全落在 `counter-window` 矩形内。
 2. **海带净空（约束 a）**：台面上最高点超过台面 0.19 m 的装饰物（按 `ASSET_SPECS` 的高度），与每个窗边座位的 x 距离 ≥ 0.45 m，并且位于某段窗间墙的 x 范围内或台面端头 0.5 m 内。
 3. 高度 ≤ 0.19 m 的装饰物（书）与最近座位的 x 距离 ≥ 0.3 m（不放在人正前方的桌面上）。
-4. 装饰物两两的 x–z 包围矩形不重叠。
+4. 装饰物两两的 x–z 包围矩形不重叠（窗帘与它正前方台面上的台灯在 z 方向错开，按矩形判断即可）。
+5. **窗帘不挡海**：每幅窗帘的 x 范围伸进所属窗洞不超过 0.30 m；从每个窗边座位的入座眼睛看向本窗洞中心 ± 0.9 m 范围内的海平线，视线不碰任何窗帘的包围盒。
 
 变异验证：把一盏台灯挪到某个座位正前方 → 第 2 条失败。
 
 - [ ] **Step 3：验证并看截图**
 
-`seated-window.png`（海带里没有任何东西切进来；视野边缘能看到台灯或书，桌面不空）、`seated-longtable.png`（从长桌看过去，台灯站在窗间墙前，不挡拱窗里的海）、`third-person.png`、`library-overview.png`、`lineup.png`。用 Python 重新量 `seated-window.png` 和 `seated-longtable.png` 的海带像素高度，与 Task 6 的数字对比写进报告（不应变小）。
+`seated-window.png`（海带里没有任何东西切进来；视野边缘能看到窗帘、台灯或书，桌面不空；对照参考图 2 看整体像不像）、`seated-longtable.png`（从长桌看过去，台灯站在窗间墙前，不挡拱窗里的海）、`third-person.png`、`library-overview.png`、`lineup.png`。用 Python 重新量 `seated-window.png` 和 `seated-longtable.png` 的海带像素高度，与 Task 6 的数字对比写进报告（不应变小）。
 
 - [ ] **Step 4：提交**
 
@@ -1766,9 +1922,10 @@ git add src && git commit -m "feat(layout): dress the window counter — lamps a
 - [ ] **Step 1：写 `docs/critic-brief-m2.md`**
 
 结构沿用 M1 的 brief（场景是什么 / 参考素材 / 已接受的决定 / 工具限制 / 看什么 / 评分与输出格式），内容：
-- 阶段说明：**M2a 样板**。已是最终品质、要评的：调色板与平涂着色、描边、天空 / 云 / 海 / 沙、建筑（拱窗、窗框、踢脚线、梁、门套、地板、栏杆）、窗边这面墙（台面、矮椅、台灯、盆栽、书）。仍是占位、不评的：淡紫色的其余家具和小人、空的书架区、休息室和露台的家具、海面上还没有的小岛 / 灯塔 / 帆船。
-- 已接受的决定：M1 brief 第 3 节的全部空间结论（引用，不重抄）；两带 + 朝向带的平涂是风格选择；阴影硬边；建筑不描边；沙滩上没有建筑投影（已知限制）；美术简报见设计文档 §4.2（含反面清单）。
-- 评分维度（各 1–10，全部 ≥ 8 且无阻断问题才通过）：**氛围**（cozy、明亮、温暖）/ **风格统一**（各元素像出自同一只手）/ **海景吸引力**（坐下来想不想一直看）/ **造型与细节**（圆润、可爱、精细度够不够，是否像廉价 CG）/ **技术瑕疵**。
+- **参考素材**：`docs/reference/ref-1-library.webp` 和 `ref-2-window-counter.webp`（项目所有者指定的画风），以及计划第 0.5 节的实测表和 `npm run stats` 的并排数字。critic 的首要问题是"和参考图是不是同一种画"。要说明的差别：我们是 4 扇 2.6 m 的窗加窗间墙（参考图 2 是一整幅），窗外是沙滩（参考图是礁石和花丛），海面上的小岛、灯塔、帆船在 M2b。
+- 阶段说明：**M2a 样板**。已是最终品质、要评的：调色板与水彩层、描边、天空 / 云 / 海 / 沙、斑驳的叶影、建筑（木窗框、墙裙、梁、门套、地板、栏杆）、窗边这面墙（台面、细杆椅、窗帘、台灯、绣球花、书）。仍是占位、不评的：淡紫色的其余家具和小人、空的书架区、休息室和露台的家具、海面上还没有的小岛 / 灯塔 / 帆船。
+- 已接受的决定：M1 brief 第 3 节的全部空间结论（引用，不重抄）；受光 / 背光 / 深背光三带是实现方式；建筑不描边；沙滩上没有建筑投影（已知限制）；美术简报见设计文档 §4.2（含反面清单）。
+- 评分维度（各 1–10，全部 ≥ 8 且无阻断问题才通过）：**与参考图的接近程度**（色调、明暗对比、笔触感、光的斑驳感）/ **氛围**（cozy、明亮、温暖）/ **风格统一**（各元素像出自同一只手）/ **海景吸引力**（坐下来想不想一直看）/ **造型与细节**（圆润、可爱、精细度够不够，是否像廉价 CG）/ **技术瑕疵**。
 - 截图清单：`seated-window`、`seated-longtable`、`third-person`、`library-overview`、`sea`、`terrace`、`lounge-window`、`ref`、`lineup`。
 - 输出格式同 M1（VERDICT / SCORES / TOP ISSUES 带具体修法和依据 / NICE-TO-HAVES / WHAT ALREADY WORKS）。
 
@@ -1782,7 +1939,7 @@ git add src && git commit -m "feat(layout): dress the window counter — lamps a
 
 - [ ] **Step 4：沉淀与收尾**
 
-- 把本阶段实测到的经验写回 `building-threejs-scenes` skill（新增或扩充 reference；预计题目：室内场景的调色板驱动平涂与朝向带、无贴图的槽位资产管线、拱窗进解析模型、Blender 命令行建模的坑）。
+- 把本阶段实测到的经验写回 `building-threejs-scenes` skill（新增或扩充 reference；预计题目：先量参考图再定色板、调色板三带加一层可关的水彩层、用真实叶片烘出斑驳阳光、无贴图的槽位资产管线、Blender 命令行建模的坑）。
 - 整个分支做一次最终代码审查（跨模块、变异测试），修完再合并。
 - 更新 `README.md`（新命令 `npm run exports` / `npm run assets`、`?lineup=1`）和设计文档 §4.4（资产约定）。
 - 写 M2b 的实施计划。
@@ -1791,7 +1948,8 @@ git add src && git commit -m "feat(layout): dress the window counter — lamps a
 
 ## 自查记录
 
-- **设计文档覆盖（M2 行："建筑、海与天空、Blender 家具、展示件、露台、描边与阴影"）：** 建筑 → Task 7、8；海与天空 → Task 5、6；描边 → Task 4；阴影 → 沿用 M1 的一次性阴影贴图，Task 3 保留并由 gate 守着；Blender 家具 → Task 9–11 做管线和窗边样板，**其余家具、展示件、露台家具明确留给 M2b**；critic 循环 → Task 12（样板）与 M2b（全场）。
-- **与设计文档的出入（已在 Task 3 Step 6 同步文档）：** §4.3 的"平行光 + 半球光、`MeshToonMaterial`"改为"一盏选带的太阳 + 调色板三色"。项目所有者已同意按最终效果选做法。
-- **类型一致性：** `SlotName` / `isSlotName`（Task 2）被 Task 8、9、10 使用；`Fixture`（Task 1）被 Task 10 的 `FIXTURE_ASSET` 使用；`AssetId` / `ASSET_SPECS`（Task 9）被 Task 10、11 使用；`Animated`（Task 5）被 Task 6 的 `createOutdoor` 返回；`openingTopAt` / `ARCH_SEGMENTS`（Task 7）被 Task 8 的窗框使用；`Shell.walls` 在 Task 8 变成数组，Task 10 的拾取器按数组使用。
-- **没有写成完整代码的地方及原因：** `gate.mjs` 的两处新检查、`wallSurface` 的拱形分支、`outdoor.ts` 的网格搭建、四件资产的建模脚本给的是精确规格而不是成品代码——它们要么依赖执行时才读得到的现有实现细节，要么是会被 critic 循环反复修改的造型；每一处都配了能判定对错的测试或要量的数字。Blender 工具代码未在 5.2 上验证，已在该步骤里明说并给了核对办法。
+- **画风依据：** 项目所有者在计划初稿之后给了两张参考图。初稿的"平涂色块、奶油色抹灰墙、拱窗、白窗框"已按实测改为"蜂蜜色木头为主、水彩层、矩形木框窗、藤叶光影"（第 0.5 节）；拱窗任务整个换成了藤架叶影任务。
+- **设计文档覆盖（M2 行："建筑、海与天空、Blender 家具、展示件、露台、描边与阴影"）：** 建筑与叶影 → Task 7、8；海与天空 → Task 5、6；描边 → Task 4；阴影 → 沿用 M1 的一次性阴影贴图，Task 3 保留并由 gate 守着；Blender 家具 → Task 9–11 做管线和窗边样板，**其余家具、展示件、露台家具明确留给 M2b**；critic 循环 → Task 12（样板）与 M2b（全场）。
+- **与设计文档的出入（Task 3 Step 6 同步文档时一并改）：** §4.3 的"平行光 + 半球光、`MeshToonMaterial`"改为"一盏选带的太阳 + 调色板三色 + 水彩层"；§4.2 的色板（"奶油白墙"为主）改为以参考图为准（蜂蜜色木头为主）；§4.1 的"拱形留给美术阶段"改为矩形木框窗，并加上木墙裙、窗帘、藤架。项目所有者已同意按最终效果选做法，并指定了参考图。
+- **类型一致性：** `SlotName` / `isSlotName`（Task 2）被 Task 8、9、10 使用；`Fixture`（Task 1）被 Task 10 的 `FIXTURE_ASSET` 使用；`AssetId` / `ASSET_SPECS`（Task 9）被 Task 10、11 使用；`Animated`（Task 5）被 Task 6 的 `createOutdoor` 返回；`PAINT_GLSL` / `PAINT_UNIFORMS` / `celFor`（Task 2）被 Task 5、6、7、8、10 使用；`unionBounds` / `vinesBounds`（Task 7）被 `scene.ts` 使用；`Shell.walls` 在 Task 8 变成数组，Task 10 的拾取器按数组使用。
+- **没有写成完整代码的地方及原因：** `gate.mjs` 的新检查、`tools/stats.mjs`、`vines.ts` 与 `outdoor.ts` 的网格搭建、六件资产的建模脚本给的是精确规格而不是成品代码——它们要么依赖执行时才读得到的现有实现细节，要么是会被 critic 循环反复修改的造型；每一处都配了能判定对错的测试或要量的数字。Blender 工具代码未在 5.2 上验证，已在该步骤里明说并给了核对办法。
