@@ -66,6 +66,21 @@ describe("cel material", () => {
     expect(cap).toBeLessThan(out.indexOf("celCol * (1.0 + celMod * uPaint)"));
     expect(out).toContain("0.97 /");
   });
+  it("wood grain darkens by mixing toward the slot's own next band (shade when lit, deep in shade), gated by uPaint, not by a grey scalar", () => {
+    const out = injectFragment(FRAG);
+    expect(out).toContain("uShade * diffuseColor.rgb, celSun)");
+    expect(out).toContain("uDeep * diffuseColor.rgb, celAmb)");
+    expect(out).toContain("celCol = mix(celCol, celNext, clamp(-celGrain * 1.6, 0.0, 1.0) * uPaint);");
+    // 标量部分只剩变亮的一半（和 deep 带的温和标量），强度 2/3
+    expect(out).toContain("* 0.67;");
+    // 混合发生在选带之后、上限之前
+    expect(out.indexOf("celCol = mix(celCol, celNext")).toBeLessThan(out.indexOf("celMod = min(celMod,"));
+  });
+  it("the ~1.1 m plaster wash octave is 30 % weaker than the 0.2 it was (the finer octaves keep their weight)", () => {
+    expect(PAINT_GLSL).toContain("(paintNoise(r1 * q * 0.9) - 0.5) * 0.14 +");
+    expect(PAINT_GLSL).toContain("(paintNoise(r2 * q * 2.6 + 7.0) - 0.5) * 0.4 * k2");
+    expect(PAINT_GLSL).toContain("(paintNoise(r3 * q * 7.0 + 19.0) - 0.5) * 0.4 * k3");
+  });
   it("the shared noise hash has no sin() (large arguments gave hard straight edges on the GPU) and the wash can be called without screen derivatives", () => {
     expect(PAINT_GLSL).not.toMatch(/\bsin\s*\(/);
     expect(PAINT_GLSL).toContain("float paintWashM(vec2 q, float mpp)");

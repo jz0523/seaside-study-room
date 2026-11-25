@@ -96,7 +96,7 @@ float paintWashM(vec2 q, float mpp) {
 	const mat2 r3 = mat2(0.9397, -0.342, 0.342, 0.9397);
 	float k2 = 1.0 - smoothstep(0.05, 0.2, 2.6 * mpp);
 	float k3 = 1.0 - smoothstep(0.05, 0.2, 7.0 * mpp);
-	return (paintNoise(r1 * q * 0.9) - 0.5) * 0.2 + (paintNoise(r2 * q * 2.6 + 7.0) - 0.5) * 0.4 * k2 + (paintNoise(r3 * q * 7.0 + 19.0) - 0.5) * 0.4 * k3;
+	return (paintNoise(r1 * q * 0.9) - 0.5) * 0.14 + (paintNoise(r2 * q * 2.6 + 7.0) - 0.5) * 0.4 * k2 + (paintNoise(r3 * q * 7.0 + 19.0) - 0.5) * 0.4 * k3;
 }
 float paintWash(vec2 q) { return paintWashM(q, sqrt(length(dFdx(q)) * length(dFdy(q)))); }
 `;
@@ -137,8 +137,12 @@ const FRAG_BODY = /* glsl */ `
 	vec2 celQ = celA.y > 0.5 ? vCelWorld.xz : (celA.x > 0.5 ? vCelWorld.zy : vCelWorld.xy);
 	float celMod = paintWash(celQ) * uPaintAmt.x;
 	#if defined(CEL_WOOD) || defined(CEL_PLANKS)
-	// 木纹：沿 celQ.x 方向拉长的笔触
-	celMod += (paintNoise(vec2(celQ.x * 0.7, celQ.y * 22.0)) - 0.5) * uPaintAmt.z;
+	// 木纹：沿 celQ.x 方向拉长的笔触。变暗的那一半不是标量压暗（那会把 #fbe0b2 拉成灰褐色），而是向本槽位的下一个色带混合：
+	// 受光时混向 shade、在 shade 带时混向 deep，所以纹路越深越橙；deep 带没有下一档，退回温和的标量。变亮的一半仍是标量。强度约为原来的 2/3。
+	float celGrain = (paintNoise(vec2(celQ.x * 0.7, celQ.y * 22.0)) - 0.5) * uPaintAmt.z;
+	vec3 celNext = mix(mix(celCol, uDeep * diffuseColor.rgb, celAmb), uShade * diffuseColor.rgb, celSun);
+	celCol = mix(celCol, celNext, clamp(-celGrain * 1.6, 0.0, 1.0) * uPaint);
+	celMod += (max(celGrain, 0.0) + min(celGrain, 0.0) * (1.0 - max(celSun, celAmb))) * 0.67;
 	#endif
 	#ifdef CEL_PLANKS
 	float celRow = floor(vCelWorld.z / uPlank.x);
@@ -183,7 +187,7 @@ function build(slot: SlotName, variant: CelVariant, map: THREE.Texture | null): 
     shader.fragmentShader = injectFragment(shader.fragmentShader);
   };
   // 注入的源码对所有水彩材质都一样（defines 已经在 three 自己的缓存键里）；改了注入内容要改这个版本号。
-  m.customProgramCacheKey = () => "cel-v4";
+  m.customProgramCacheKey = () => "cel-v5";
   return m;
 }
 
