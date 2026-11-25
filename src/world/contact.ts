@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { celDecalMaterial } from "../env/cel";
+import { PAINT_GLSL, PAINT_UNIFORMS, celDecalMaterial } from "../env/cel";
 import { FLAT } from "../env/palette";
 import { type Layout } from "../layout";
 import { type Footprint } from "./assets";
@@ -45,6 +45,7 @@ export function contactPatches(placements: Placement[], footprints: Map<AssetId,
   for (const p of placements) {
     const f = footprints.get(p.asset);
     if (!f || p.y !== 0) continue;
+    if (p.asset === "lamp_brass") continue; // 灯脚下是它自己的光圈（lampPools，渐变），不再垫一块深色的接触贴片：两层叠起来像煎蛋
     geos.push(patchGeometry(f).rotateY(p.yaw).translate(p.x, CONTACT.y, p.z));
   }
   if (!geos.length) return null;
@@ -57,14 +58,54 @@ export function contactPatches(placements: Placement[], footprints: Map<AssetId,
   return mesh;
 }
 
-/** 台灯的暖光圈：半径 0.35 m 的 20 边形，抬高 3 mm 贴在灯所站的表面上。 */
-export const POOL = { radius: 0.35, sides: 20, lift: 0.003, edgeInset: 0.005 } as const;
+/**
+ * 台灯的暖光圈：半径 0.35 m 的圆盘（20 边形扇面），抬高 3 mm 贴在灯所站的表面上。
+ * 颜色 FLAT.lampPool，透明度从圆心的 alpha（0.6）平滑落到半径处的 0（逐像素算距离，所以边缘是圆的，不是多边形）。
+ */
+export const POOL = { radius: 0.35, sides: 20, lift: 0.003, edgeInset: 0.005, alpha: 0.6 } as const;
 
-let poolMaterial: THREE.MeshBasicMaterial | null = null;
-/** 不受光的暖黄材质，polygonOffset 和接触贴片一样（贴在台面上不闪烁）。共享一份实例。 */
-function lampPoolMaterial(): THREE.MeshBasicMaterial {
+const POOL_VERT = /* glsl */ `
+attribute vec2 aLocal;
+varying vec2 vLocal;
+varying vec3 vWorld;
+void main() {
+	vLocal = aLocal;
+	vec4 w = modelMatrix * vec4(position, 1.0);
+	vWorld = w.xyz;
+	gl_Position = projectionMatrix * viewMatrix * w;
+}
+`;
+// 纸纹：和所有水彩材质共用 PAINT_GLSL，晕染（世界坐标）加屏幕颗粒都乘在 alpha 上，渐变不再是干净的数字渐变；uPaint = 0 时是精确的渐变。
+const POOL_FRAG = /* glsl */ `
+uniform vec3 uColor;
+uniform float uAlpha;
+varying vec2 vLocal;
+varying vec3 vWorld;
+${PAINT_GLSL}
+void main() {
+	float r = length(vLocal);
+	float a = uAlpha * (1.0 - smoothstep(0.0, 1.0, r));
+	a *= 1.0 + (paintWash(vWorld.xz) * uPaintAmt.x * 1.2 + paintGrain(gl_FragCoord.xy) * uPaintAmt.y * 3.0) * uPaint;
+	gl_FragColor = vec4(uColor, clamp(a, 0.0, 1.0));
+	#include <colorspace_fragment>
+}
+`;
+
+let poolMaterial: THREE.ShaderMaterial | null = null;
+/** 不受光的暖黄径向渐变：alpha 混合、不写深度，polygonOffset 和接触贴片一样（贴在台面上不闪烁）。共享一份实例。 */
+function lampPoolMaterial(): THREE.ShaderMaterial {
   if (!poolMaterial) {
-    poolMaterial = new THREE.MeshBasicMaterial({ color: FLAT.lampPool, name: "flat.lampPool", polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    poolMaterial = new THREE.ShaderMaterial({
+      name: "flat.lampPool",
+      uniforms: { uColor: { value: new THREE.Color(FLAT.lampPool) }, uAlpha: { value: POOL.alpha }, ...PAINT_UNIFORMS },
+      vertexShader: POOL_VERT,
+      fragmentShader: POOL_FRAG,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
   }
   return poolMaterial;
 }
@@ -88,14 +129,21 @@ export function lampPools(placements: Placement[], obstacles: Layout["obstacles"
       ring.push([clampX(p.x + POOL.radius * Math.cos(a)), clampZ(p.z + POOL.radius * Math.sin(a))]);
     }
     const pos: number[] = [];
+    const local: number[] = [];
+    // aLocal = 顶点相对灯心的偏移 / 半径：片元里的 length(aLocal) 就是到灯心的真实距离（夹在台面里的顶点只是把圆盘截断，渐变仍然是圆的）
+    const loc = (x: number, z: number) => local.push((x - p.x) / POOL.radius, (z - p.z) / POOL.radius);
     for (let i = 0; i < POOL.sides; i++) {
       const a = ring[i]!;
       const b = ring[(i + 1) % POOL.sides]!;
       pos.push(p.x, y, p.z, b[0], y, b[1], a[0], y, a[1]); // (圆心, 下一点, 这一点)：法线朝上
+      loc(p.x, p.z);
+      loc(b[0], b[1]);
+      loc(a[0], a[1]);
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute("normal", new THREE.Float32BufferAttribute(new Array(pos.length / 3).fill(0).flatMap(() => [0, 1, 0]), 3));
+    g.setAttribute("aLocal", new THREE.Float32BufferAttribute(local, 2));
     geos.push(g);
   }
   if (!geos.length) return null;

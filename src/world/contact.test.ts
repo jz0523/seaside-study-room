@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { celDecalMaterial, celMaterial } from "../env/cel";
+import { PAINT_UNIFORMS, celDecalMaterial, celMaterial } from "../env/cel";
 import { FLAT } from "../env/palette";
 import { type Layout } from "../layout";
 import { CONTACT, POOL, contactPatches, lampPools, patchGeometry } from "./contact";
@@ -130,15 +130,43 @@ describe("lampPools", () => {
     });
   });
 
-  it("unlit FLAT.lampPool (MeshBasicMaterial), polygonOffset like the contact patches, never casts, never a picking target", () => {
-    const m = mesh.material as THREE.MeshBasicMaterial;
-    expect(m).toBeInstanceOf(THREE.MeshBasicMaterial);
-    expect(m.color.getHex()).toBe(FLAT.lampPool);
+  it("a soft radial gradient, not a flat polygon: alpha-blended, no depth write, colour FLAT.lampPool, centre alpha 0.6 falling to 0 at the 0.35 m radius, polygonOffset like the contact patches, never casts, never a picking target", () => {
+    const m = mesh.material as THREE.ShaderMaterial;
+    expect(m).toBeInstanceOf(THREE.ShaderMaterial);
+    expect(m.transparent).toBe(true);
+    expect(m.depthWrite).toBe(false);
+    expect(m.uniforms.uColor!.value.getHex()).toBe(FLAT.lampPool);
+    expect(m.uniforms.uAlpha!.value).toBeCloseTo(0.6, 9);
+    expect(POOL.alpha).toBeCloseTo(0.6, 9);
+    // 渐变在着色器里：alpha = uAlpha × (1 − smoothstep(0, 1, 到灯心的距离 / 半径))，圆心 0.6、半径处 0
+    expect(m.fragmentShader).toContain("float a = uAlpha * (1.0 - smoothstep(0.0, 1.0, r));");
+    // 共用的纸纹：晕染和屏幕颗粒都进 alpha，且受 uPaint 开关控制
+    expect(m.fragmentShader).toContain("paintGrain(gl_FragCoord.xy)");
+    expect(m.fragmentShader).toContain("paintWash(vWorld.xz)");
+    expect(m.fragmentShader).toContain("* uPaint;");
+    expect(m.uniforms.uPaint).toBe(PAINT_UNIFORMS.uPaint);
     expect(m.polygonOffset).toBe(true);
     expect(m.polygonOffsetFactor).toBe(-1);
     expect(mesh.castShadow).toBe(false);
     const ray = new THREE.Raycaster(new THREE.Vector3(4, 5, 9.55), new THREE.Vector3(0, -1, 0));
     expect(ray.intersectObject(mesh)).toHaveLength(0);
+  });
+
+  it("every vertex carries aLocal = offset from the lamp / radius: 0 at the centre, length 1 on an unclamped rim, shorter where the counter clamps the disc", () => {
+    const loc = mesh.geometry.getAttribute("aLocal");
+    expect(loc.count).toBe(pos.count);
+    const lens = Array.from({ length: loc.count }, (_, i) => Math.hypot(loc.getX(i), loc.getY(i)));
+    expect(Math.min(...lens)).toBeCloseTo(0, 9);
+    expect(Math.max(...lens)).toBeLessThanOrEqual(1 + 1e-6);
+    const free = lampPools([p("lamp_brass", 4, 0.66, 9.55)])!.geometry.getAttribute("aLocal");
+    expect(Math.max(...Array.from({ length: free.count }, (_, i) => Math.hypot(free.getX(i), free.getY(i))))).toBeCloseTo(1, 6);
+  });
+
+  it("a lamp standing on the floor (the lineup view) gets no contact patch: the soft pool replaces it", () => {
+    const lampFp: Footprint = { minX: -0.15, maxX: 0.15, minZ: -0.15, maxZ: 0.15 };
+    expect(contactPatches([p("lamp_brass", 0, 0, 0)], new Map([["lamp_brass", lampFp]]))).toBeNull();
+    const m = contactPatches([p("lamp_brass", 0, 0, 0), p("chair_spindle_low", 2, 0, 0)], new Map([["lamp_brass", lampFp], ["chair_spindle_low", lampFp]]))!;
+    expect(m.geometry.getAttribute("position").count / 3).toBe(8); // 只有椅子的一块八边形
   });
 
   it("no lamp -> null", () => {
