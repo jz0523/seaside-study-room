@@ -62,8 +62,13 @@ export const PLASTER_SLOTS: ReadonlySet<SlotName> = new Set(["wall", "ceiling"])
  * broad = 整块布上 0.3 m 量级的软斑（同样混向褶色）的最大混合比例：参考图的窗帘是"一整块亮布 + 几道细软的褶影 + 宽而慢的明暗"；broadDark = 软斑处额外压暗的比例（第 3 轮第 2 版：0.16 → 0.06，布要重新成为房间里最亮的东西）；wash = 纱槽位晕染幅度的倍数（1.0 → 0.6，减少发脏的晕染）。注：布在室内大部分时候不受阳光直射，渲染出来的是 fabricSheer 的 shade 带（#f7e2be，亮度 232，正好是参考图的 229–233）；褶影混向 fabricSheerFold 的 shade（亮度约 198），所以均值 ≈ 232 − 34 × 褶影占比。
  * 假设：窗帘只挂在南墙（celQ 固定取 xy 平面；按法线主轴选平面会在褶的陡侧跳变）。
  */
+/**
+ * 纱的软阴影（第 4 轮）：窗洞前那条被照亮的布原先是一块笔直竖边的亮矩形（three 的 PCF 半径只有 1 个阴影像素 ≈ 6.4 mm，窗洞边和叶影都是硬的）。
+ * taps = 圆盘取样点数，radius = 圆盘半径（阴影像素；10 ≈ 6.4 cm，边缘渐变约 8–10 cm），wobble = 阴影比例上叠的低频起伏幅度（让软边不是一条直线）。
+ * glow（SHEER_FOLD）= 整块布上向 lit 色混合的软亮斑：上半块布的"粗"起伏要 ≥ 10（参考图 12–17），而 lit 与 shade 只差 9 级亮度，起伏主要靠暗斑（broad），亮斑把均值拉回来（窗帘均值 ≥ 218）。
+ */
 export const SHEER_SOFT = { taps: 16, radius: 10, wobble: 0.6 } as const;
-export const SHEER_FOLD = { lo: 0.28, hi: 0.62, noise: 0.12, wash: 0.6, broad: 0.5, broadDark: 0.06 } as const;
+export const SHEER_FOLD = { lo: 0.28, hi: 0.62, noise: 0.12, wash: 0.6, broad: 0.82, broadDark: 0.0, glow: 1.0 } as const;
 
 /**
  * 地板 / 露台板（planks 变体）的"每块板自己的色调 + 细木纹笔触"（第 3 轮评审：地板细 sd 2.8–3.4 / 粗 4.6–6.0，参考图 6.9 / 10–30）：
@@ -280,7 +285,10 @@ const FRAG_BODY = /* glsl */ `
 	float celFold = smoothstep(${SHEER_FOLD.lo.toFixed(2)}, ${SHEER_FOLD.hi.toFixed(2)}, celFlank + (paintNoise(vCelWorld.xy * 1.6 + 11.0) - 0.5) * ${SHEER_FOLD.noise.toFixed(2)}) * uPaint;
 	vec3 celFoldCol = mix(mix(uFoldDeep, uFoldShade, celAmb), uFoldLit, celSun) * diffuseColor.rgb;
 	// 宽而软的明暗：整块布上 0.3 m 量级的暖色阴影斑（同样混向褶色，所以是更深的奶油色而不是发灰），边缘软
-	float celBroad = smoothstep(0.44, 0.70, paintNoise(vCelWorld.xy * vec2(3.2, 1.4) + 3.0) * 0.65 + paintNoise(vCelWorld.xy * vec2(6.5, 2.6) + 9.0) * 0.35) * ${SHEER_FOLD.broad.toFixed(2)} * uPaint;
+	float celBroad = smoothstep(0.50, 0.70, paintNoise(vCelWorld.xy * vec2(3.2, 1.4) + 3.0) * 0.65 + paintNoise(vCelWorld.xy * vec2(6.5, 2.6) + 9.0) * 0.35) * ${SHEER_FOLD.broad.toFixed(2)} * uPaint;
+	// 软亮斑：整块布上同样 0.3 m 量级、边缘很软的亮处（向本槽位的 lit 色混合），和暗斑一起让整块布都有"光和影"，而不是只有窗洞前那一条被照亮；均值基本不变
+	float celGlow = smoothstep(0.50, 0.76, paintNoise(vCelWorld.xy * vec2(4.1, 1.9) + 17.0) * 0.6 + paintNoise(vCelWorld.xy * vec2(8.3, 3.7) + 29.0) * 0.4) * ${SHEER_FOLD.glow.toFixed(2)} * uPaint;
+	celCol = mix(celCol, uLit * diffuseColor.rgb, celGlow);
 	celCol = mix(celCol, celFoldCol, max(celFold, celBroad));
 	#endif
 	float celMod = paintWashM(celQ, paintMpp(vCelWorld, celN)) * uPaintAmt.x * uWashK;

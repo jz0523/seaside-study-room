@@ -299,7 +299,7 @@ describe("asset gate: public/assets/models/furniture.glb", () => {
   });
 
   const CURTAIN_IDS = ["curtain_l", "curtain_r"] as const;
-  it("the curtains: a cloth in ONE sheer slot, a _noline fabricSheerFold tie, a brass hook, 0.656 wide, 2.32 tall, mirrored l / r", () => {
+  it("the curtains: a cloth in ONE sheer slot, a _noline fabricSheerFold tie, a brass hook, 0.665 wide, 2.32 tall, mirrored l / r", () => {
     const bx = (id: string) => assetsOf(json).find((a) => a.id === id)!;
     for (const id of CURTAIN_IDS) {
       const c = bx(id);
@@ -313,7 +313,7 @@ describe("asset gate: public/assets/models/furniture.glb", () => {
       const hooks = c.parts.filter((q) => q.name.includes("_hook"));
       expect(hooks.length).toBeGreaterThanOrEqual(2);
       for (const q of hooks) expect(slotOf(json, q.name), q.name).toBe("brass");
-      expect(c.max[0]! - c.min[0]!).toBeCloseTo(0.656, 2);
+      expect(c.max[0]! - c.min[0]!).toBeCloseTo(0.665, 2);
       expect(c.max[1]!).toBeCloseTo(2.32, 3);
       expect(c.min[1]!).toBeLessThanOrEqual(0.002);
       expect(c.max[2]! - c.min[2]!).toBeGreaterThanOrEqual(0.02); // 厚度
@@ -545,6 +545,27 @@ describe("runtime loader (libraryFromScene on the real GLB, parsed by GLTFLoader
       }
       expect(tris, a.id).toBe(a.triangles);
     }
+  });
+
+  it("curtain pleats run on into the upper half: 15-25 cm below the rod the cloth is still folded by >= 1 cm front-to-back (it used to fade to flat there), and the top 3 cm stays flat where the rod passes", async () => {
+    const lib = libraryFromScene(await parse(readFileSync(GLB)));
+    const cloth = lib.get("curtain_l")!.find((p) => p.slot === "fabricSheer")!;
+    const pos = cloth.geometry.getAttribute("position");
+    const zRange = (y0: number, y1: number) => {
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (let i = 0; i < pos.count; i++) {
+        const y = pos.getY(i);
+        if (y < y0 || y > y1) continue;
+        lo = Math.min(lo, pos.getZ(i));
+        hi = Math.max(hi, pos.getZ(i));
+      }
+      return hi - lo;
+    };
+    const thickness = 0.025; // 布厚（Blender 里 th = 2.5 cm；前后两层顶点）
+    const H = 2.32;
+    expect(zRange(H - 0.25, H - 0.15) - thickness, "folds 15-25 cm below the rod").toBeGreaterThanOrEqual(0.01);
+    expect(zRange(H - 0.03, H) - thickness, "flat at the rod").toBeLessThanOrEqual(0.006);
   });
 
   it("the _nocast suffix survives GLTFLoader's node-name sanitising: the hydrangea florets and leaves and the book covers do not cast (the spindles now cast)", async () => {

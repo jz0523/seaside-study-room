@@ -311,14 +311,14 @@ export const BOARDS = {
  * 窗边墙的摆件（台灯、花瓶、书、窗帘）：x 全部由 lib-s 的窗洞推出，不写死。
  * 窗帘：下边缘 y = 0.76（墙裙压条 0.72 之上），挂在窗帘杆（TRIM.rod.y = 3.08）下；
  *   z = 墙内皮 − 0.10：厚 0.143 的窗帘背面离墙 ≥ 2.8 cm（阴影规则：不贴着墙又不插进墙），杆（z 中心 − 0.08）穿过布的上沿；
- *   外缘压在窗间墙上，内缘伸进窗洞 curtainReach = 0.30 m（窗帘包围盒总宽 0.656：多出的宽度全部落在窗间墙一侧）；
- *   三道窗间墙和两端边距都是 0.72 m（窗 0.72–3.32 / 4.04–6.64 / 7.36–9.96 / 10.68–13.28）：相邻两幅窗帘在墙的中线相接，中间留 0.8 cm 墙缝（≤ 1 cm 读作相接）。
+ *   外缘压在窗间墙上，内缘伸进窗洞 curtainReach = 0.30 m（窗帘包围盒总宽 0.665：多出的宽度全部落在窗间墙一侧）；
+ *   三道窗间墙和两端边距都是 0.72 m（窗 0.72–3.32 / 4.04–6.64 / 7.36–9.96 / 10.68–13.28）：相邻两幅窗帘在墙的中线重叠约 1 cm（原先留 0.8 cm 墙缝时，两幅的边缘在 1 像素宽的缝里露出一道虚线），右幅再向室内挪 5 mm，重叠的两张布面不共面。
  * 台面上的东西 y = DIMS.tableHeight；z = 台面中线偏后（9.55）：站在窗帘正前方（窗帘前表面 9.73），与窗帘错开 ≥ 2 cm，
  *   台灯顶（0.66 + 0.49 = 1.15）高于窗帘下沿（0.76），所以必须在 z 上错开：灯的黄铜圈半径 0.172 → 后沿 9.722，窗帘前表面 ≥ 9.74。
  * 高的东西（台灯 0.49、花瓶 0.49）放在窗间墙正前方（灯）和台面两端（瓶），离每个座位 ≥ 0.45 m，不挡坐着看海的视线；
  * 书（0.12）放在每扇窗两个座位之间，偏向交替的一侧（窗中心 ± 0.12），yaw 由索引决定。
  */
-const CURTAIN = { y: 0.76, standoff: 0.1, reach: 0.3, innerHalf: 0.328 /* 窗帘包围盒内缘到本地原点的距离 = 包围盒总宽 0.656 的一半（manifest） */ };
+const CURTAIN = { y: 0.76, standoff: 0.1, reach: 0.3, innerHalf: 0.333 /* 窗帘包围盒内缘到本地原点的距离，略大于包围盒总宽 0.665 的一半（manifest） */, stagger: 0.005 /* 右幅比左幅向室内多挪的深度（m）：中线处两幅重叠约 1 cm，重叠的两张布面不共面 */ };
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 const COUNTER_DECOR_Z = 9.55;
 const VASE_FROM_END = 0.19; // 花瓶中心离台面端头（花头散开后包围盒半宽约 0.18，要完全落在台面矩形内）；再靠里会离座位不足 0.45 m
@@ -332,7 +332,7 @@ const libDecor = (): Decor[] => {
     const c = (o.from + o.to) / 2;
     // 从室内朝海看：左边的窗帘在窗洞 +x 一侧（外缘在本地 +X，朝窗间墙），右边的在 −x 一侧
     out.push({ id: `curtain-l-${i + 1}`, asset: "curtain_l", pos: { x: r3(o.to - CURTAIN.reach + CURTAIN.innerHalf), z: cz }, y: CURTAIN.y, yaw: 0 });
-    out.push({ id: `curtain-r-${i + 1}`, asset: "curtain_r", pos: { x: r3(o.from + CURTAIN.reach - CURTAIN.innerHalf), z: cz }, y: CURTAIN.y, yaw: 0 });
+    out.push({ id: `curtain-r-${i + 1}`, asset: "curtain_r", pos: { x: r3(o.from + CURTAIN.reach - CURTAIN.innerHalf), z: r3(cz - CURTAIN.stagger) }, y: CURTAIN.y, yaw: 0 });
     out.push({ id: `books-${i + 1}`, asset: "book_stack", pos: { x: r2(c + (i % 2 === 0 ? 0.12 : -0.12)), z: COUNTER_DECOR_Z }, y: DIMS.tableHeight, yaw: BOOK_YAWS[i % BOOK_YAWS.length]! });
   });
   for (let i = 0; i + 1 < wins.length; i++) out.push({ id: `lamp-${i + 1}`, asset: "lamp_brass", pos: { x: r2((wins[i]!.to + wins[i + 1]!.from) / 2), z: COUNTER_DECOR_Z }, y: DIMS.tableHeight, yaw: 0 });

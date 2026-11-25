@@ -225,6 +225,15 @@ describe("cel material", () => {
     expect(out).not.toContain("flat varying");
     expect(injectVertex(VERT)).not.toContain("flat varying");
   });
+  it("sheer broad light and shade: soft glows toward the slot's lit band and soft patches toward the fold colour, both gated by uPaint, applied before the fold mix; the glow patches stay soft", () => {
+    const out = injectFragment(FRAG);
+    expect(out).toMatch(/float celGlow = smoothstep\(0\.50, 0\.76, [^;]*\) \* 1\.00 \* uPaint;/);
+    expect(out).toContain("celCol = mix(celCol, uLit * diffuseColor.rgb, celGlow);");
+    expect(out.indexOf("celCol = mix(celCol, uLit * diffuseColor.rgb, celGlow);")).toBeLessThan(out.indexOf("celCol = mix(celCol, celFoldCol, max(celFold, celBroad));"));
+    expect(out).toMatch(/celBroad = smoothstep\(0\.50, 0\.70,/);
+    expect(SHEER_FOLD.glow).toBeGreaterThan(0);
+    expect(SHEER_FOLD.broad).toBeGreaterThanOrEqual(0.7);
+  });
   it("the shared noise hash has no sin() (large arguments gave hard straight edges on the GPU) and the shared GLSL has no screen-space derivatives (the wash fade uses the analytic paintMpp)", () => {
     expect(PAINT_GLSL).not.toMatch(/\bsin\s*\(/);
     expect(PAINT_GLSL).toContain("float paintWashM(vec2 q, float mpp)");

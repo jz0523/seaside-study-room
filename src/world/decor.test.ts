@@ -92,7 +92,7 @@ describe("decor (window wall)", () => {
       }
   });
 
-  it("4c. all three piers are equal and at each the two curtain panels meet at the centre line: wall gap <= 1 cm or overlap <= 2 cm", () => {
+  it("4c. all three piers are equal and at each the two curtain panels meet at the centre line: they overlap by 0.5-2 cm (no wall gap) and are staggered 3-10 mm in depth", () => {
     const pierGap: { w: number; gap: number }[] = [];
     for (let i = 0; i + 1 < windows.length; i++) {
       const l = footprint(curtains.find((d) => d.id === `curtain-l-${i + 1}`)!);
@@ -104,6 +104,12 @@ describe("decor (window wall)", () => {
       expect(l.x1, `pier ${i + 1} left panel reaches the centre line`).toBeGreaterThanOrEqual(centre - 0.05);
       pierGap.push({ w: pierW, gap: -overlapX });
       expect(-overlapX, `pier ${i + 1} (${pierW.toFixed(2)} m) wall gap`).toBeLessThanOrEqual(0.01 + 1e-9);
+      // 第 4 轮：不留墙缝（缝里会露出 1 像素宽的虚线），两幅在中线重叠 0.5–2 cm，右幅比左幅向室内多挪 >= 3 mm，重叠的两张布面不共面
+      expect(overlapX, `pier ${i + 1} overlaps (no wall gap)`).toBeGreaterThanOrEqual(0.005);
+      const lz = curtains.find((d) => d.id === `curtain-l-${i + 1}`)!.pos.z;
+      const rz = curtains.find((d) => d.id === `curtain-r-${i + 2}`)!.pos.z;
+      expect(lz - rz, `pier ${i + 1} right panel is nearer the room`).toBeGreaterThanOrEqual(0.003);
+      expect(lz - rz, `pier ${i + 1} stagger is small`).toBeLessThanOrEqual(0.01);
     }
     expect(pierGap).toHaveLength(3);
     // 三道窗间墙等宽，两端边距也一样（0.72 m）
