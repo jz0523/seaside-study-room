@@ -92,6 +92,27 @@ function makeContext(page, world) {
       await sleep(stepMs);
     }
   };
+  // 逐帧记录 HUD 提示：在页面里挂一个每帧一次的记录器（rAF 回调排在主循环那一帧之后，那一帧的 store 更新和 Preact 重渲染的微任务已经跑完），
+  // 每帧同时读玩家的实时阶段和 DOM 里有没有提示——两者是同一帧的快照，不会错位。
+  // 为什么不在 sampleUntil 里读：它的取样是 Node 侧每 50–100 ms 一次 evaluate，会插在"点击事件改了玩家阶段"和"下一帧更新 store / DOM"之间；
+  // 这台机器上单帧偶尔会卡 200–500 ms（见 tmp 复现：点座位后帧间隔 280 / 360 / 480 ms），这段时间里实时阶段是 path 而 DOM 还是点击前的提示，
+  // 于是"走路时没有提示"偶发地读到 1 个样本（原来靠 t > 200 的豁免压住，卡帧一长就压不住）。
+  c.watchHint = () =>
+    page.evaluate(() => {
+      const log = [];
+      let on = true;
+      const tick = () => {
+        if (!on) return;
+        log.push({ phase: window.__state().phase, hint: !!document.querySelector('[data-testid="hint"]') });
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+      window.__hintWatch = () => {
+        on = false;
+        return log;
+      };
+    });
+  c.stopHintWatch = () => page.evaluate(() => window.__hintWatch());
   // 真实的鼠标拖拽（按下、分段移动、抬起）。
   c.drag = async (x1, y1, x2, y2) => {
     await page.mouse.move(x1, y1);
@@ -266,16 +287,20 @@ async function stepSit(c) {
   const p = await c.seatScreen(seat.id);
   const again = await c.pickAt(p.x, p.y);
   if (again !== `seat:${seat.id}`) throw new Abort(`${seat.id} moved off the pick point before the click (pick = ${again})`);
+  await c.watchHint();
   const t0 = Date.now();
   await c.page.mouse.click(p.x, p.y);
   const samples = await c.sampleUntil((x) => x.phase === "seated", { t0 });
+  const hintLog = await c.stopHintWatch();
   const phases = dedupe(samples.map((x) => x.phase));
   check(phases.join(">") === "path>sitting>seated", `phase sequence is path > sitting > seated (saw ${phases.join(" > ")}, ${samples.length} samples)`);
   // 严格比较是安全的：main.ts 的同一个 step 里先改阶段再 rig.enterSeat，页面不可能观察到“sitting + 旧模式”。
   const firstSitting = samples.find((x) => x.phase === "sitting");
   check(firstSitting?.mode === "first", `mode is first in the first "sitting" sample (${firstSitting ? `at ${firstSitting.t} ms, mode ${firstSitting.mode}` : "no sitting sample"})`);
-  const leaked = samples.filter((x) => x.t > 200 && (x.phase === "path" || x.phase === "sitting") && x.hint);
-  check(leaked.length === 0, `no hint while walking to / sitting down (${leaked.length} offending sample(s))`);
+  // 逐帧（不是每 100 ms 一次）、没有 t > 200 的豁免：任何一帧里阶段是 path / sitting 而 HUD 在显示提示都算
+  const leaked = hintLog.filter((x) => (x.phase === "path" || x.phase === "sitting") && x.hint);
+  const walking = hintLog.filter((x) => x.phase === "path" || x.phase === "sitting").length;
+  check(walking >= 10 && leaked.length === 0, `no hint while walking to / sitting down (${leaked.length} offending of ${walking} frames in path / sitting)`);
   const s = await c.state();
   check(s.phase === "seated" && s.seatId === seat.id, `seated at ${seat.id} after ${samples.at(-1).t} ms (phase ${s.phase}, seat ${s.seatId})`);
   check(await c.standBtn.isVisible(), "the stand button is visible");
@@ -328,8 +353,10 @@ async function stepSeated(c) {
 async function stepStand(c) {
   const seat = c.chosenSeat;
   const t1 = Date.now();
+  await c.watchHint();
   await c.standBtn.click();
   const stand = await c.sampleUntil((x) => x.phase === "free", { stepMs: 50, limitMs: 15000, t0: t1 });
+  const standLog = await c.stopHintWatch();
   const firstStanding = stand.find((x) => x.phase === "standing");
   // leaveSeat 在点击后的下一帧才执行，所以第一个 standing 样本可能还是旧模式：
   // 断言意图 —— 模式在第一个 standing 样本之后 150 ms 内、且仍在 standing 阶段时变成 third。
@@ -340,9 +367,9 @@ async function stepStand(c) {
       ? `mode becomes third within 150 ms of "standing" and before "free" (${toThird ? `${toThird.t - firstStanding.t} ms after the first standing sample` : "never, while standing"})`
       : "no standing sample observed",
   );
-  const leaked = stand.filter((x) => x.t > 200 && x.phase === "standing" && x.hint);
-  const standingLate = stand.filter((x) => x.t > 200 && x.phase === "standing").length;
-  check(leaked.length === 0, `no hint while standing up (${leaked.length} offending of ${standingLate} samples taken > 200 ms after the click)`);
+  const leaked = standLog.filter((x) => x.phase === "standing" && x.hint);
+  const standingFrames = standLog.filter((x) => x.phase === "standing").length;
+  check(standingFrames >= 10 && leaked.length === 0, `no hint while standing up (${leaked.length} offending of ${standingFrames} frames in standing)`);
   const free = stand.at(-1);
   check(free.seatId === null, `standing up frees the seat (seat ${free.seatId})`);
   check(!(await c.standBtn.isVisible()), "the stand button is hidden again");
