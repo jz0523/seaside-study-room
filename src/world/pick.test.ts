@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { type AssetLibrary, type AssetPart } from "./assets";
 import { type Placement } from "./placements";
-import { buildPickIndex, pickFurniture, toLocal, type PickHit, type PickIndex } from "./pick";
+import { buildPickIndex, pickFurniture, type PickHit, type PickIndex } from "./pick";
 
 // 手搭的小资产库：不依赖 GLB。资产 id 借用现成的名字（Placement.asset 的类型要求），几何体与真资产无关。
 const box = (w: number, h: number, d: number, x = 0, y = h / 2, z = 0) => {
@@ -134,6 +134,23 @@ describe("buildPickIndex", () => {
     close(at(Math.PI / 4), [3 - h, 0.66, 5 - h, 3 + h, 1.46, 5 + h]);
   });
 
+  it("an off-centre asset: the box turns the same way as the geometry (local +x goes to world -z at yaw 90 degrees)", () => {
+    // 上一条的盒子以原点为中心，x、z 两个方向都对称：把世界 z 的旋转符号写反（−x sin 写成 +x sin）它量不出来。这里的盒子偏在局部 +x、+z 一角。
+    const l: AssetLibrary = new Map([["book_stack", [part(box(0.4, 0.8, 0.2, 0.5, 0.4, 0.3))]]]); // 局部 x ∈ [0.3, 0.7]，z ∈ [0.2, 0.4]
+    const at = (yaw: number) => [...buildPickIndex(l, [pl("book_stack", 3, 0.66, 5, yaw)]).boxes];
+    const close = (got: number[], want: number[]) => got.forEach((v, i) => expect(Math.abs(v - want[i]!), `component ${i}: ${v} vs ${want[i]}`).toBeLessThan(1e-4));
+    close(at(0), [3.3, 0.66, 5.2, 3.7, 1.46, 5.4]);
+    // 绕 Y 转 +90°：局部 +x → 世界 −z，局部 +z → 世界 +x（和 three 的 rotateY、批次合并时的变换一致）
+    close(at(Math.PI / 2), [3.2, 0.66, 4.3, 3.4, 1.46, 4.7]);
+    close(at(-Math.PI / 2), [2.6, 0.66, 5.3, 2.8, 1.46, 5.7]);
+    close(at(Math.PI), [2.3, 0.66, 4.6, 2.7, 1.46, 4.8]);
+    // 任意角度：和 three 自己转出来的包围盒比（独立的一条路：几何体整个 rotateY 之后再量）
+    for (const yaw of [0.3, -1.1, 2.5, 4.0]) {
+      const want = new THREE.Box3().setFromBufferAttribute(box(0.4, 0.8, 0.2, 0.5, 0.4, 0.3).rotateY(yaw).translate(3, 0.66, 5).getAttribute("position") as THREE.BufferAttribute);
+      close(at(yaw), [want.min.x, want.min.y, want.min.z, want.max.x, want.max.y, want.max.z]);
+    }
+  });
+
   it("the world box contains every triangle of the placement (never tighter than the geometry)", () => {
     const placements = scene();
     const l = lib();
@@ -147,19 +164,6 @@ describe("buildPickIndex", () => {
           expect(v.y >= b[1]! && v.y <= b[4]!).toBe(true);
           expect(v.z >= b[2]! && v.z <= b[5]!).toBe(true);
         }
-    }
-  });
-
-  it("toLocal undoes the placement transform (translate back, then rotate by −yaw)", () => {
-    const placements = scene();
-    const index = buildPickIndex(lib(), placements);
-    const local = new THREE.Vector3(0.21, 0.92, -0.21); // 椅背的一个角
-    const got = { x: 0, y: 0, z: 0 };
-    for (let e = 0; e < index.count; e++) {
-      const p = placements[index.placement[e]!]!;
-      const world = local.clone().applyMatrix4(new THREE.Matrix4().makeRotationY(p.yaw).setPosition(p.x, p.y, p.z));
-      toLocal(index, e, world, got);
-      expect(Math.hypot(got.x - local.x, got.y - local.y, got.z - local.z)).toBeLessThan(1e-12);
     }
   });
 
@@ -190,6 +194,34 @@ describe("pickFurniture", () => {
     expect(pickFurniture(index, { x: 3 + 0.19, y: 3, z: 1 }, { x: 0, y: -1, z: 0 })!.point.y).toBeCloseTo(0.42, 6);
     // 沿 +x 平射：先碰到第一把椅子
     expect(pickFurniture(index, { x: -2, y: 0.4, z: 1 }, { x: 1, y: 0, z: 0 })!.placementIndex).toBe(1);
+  });
+
+  it("takes the ray into each placement's own frame (translate back, then rotate by -yaw): a known off-centre feature is found where the placement transform puts it", () => {
+    // 这条原来测的是 toLocal——一个只有测试在用的函数，pickFurniture 自己另写了一遍同样的算式，所以测的不是生产路径。toLocal 已删，这里直接测 pickFurniture。
+    // 椅背偏在局部 −z 一侧：背顶的一点（局部 (0.1, 0.92, −0.19)）和座面上关于椅子中心对称的一点（局部 (−0.1, 0.42, +0.19)，那里没有椅背）。
+    // 各种 yaw（正、负、超过 π）和不在地面上的 y；每把椅子隔开 3 m，互不遮挡。
+    const yaws = [0, 0.3, -1.1, Math.PI / 2, 2.5, -Math.PI / 2, 4.0, Math.PI];
+    const placements = yaws.map((yaw, i) => pl("chair_spindle_low", 3 * i, 0.2 * (i % 3), 2, yaw));
+    const index = buildPickIndex(lib(), placements);
+    placements.forEach((p, i) => {
+      const m = new THREE.Matrix4().makeRotationY(p.yaw).setPosition(p.x, p.y, p.z);
+      const back = new THREE.Vector3(0.1, 0.92, -0.19).applyMatrix4(m);
+      const seat = new THREE.Vector3(-0.1, 0.42, 0.19).applyMatrix4(m);
+      for (const [target, what] of [[back, "back top"], [seat, "seat top"]] as const) {
+        const hit = pickFurniture(index, { x: target.x, y: 5, z: target.z }, { x: 0, y: -1, z: 0 });
+        expect(hit, `yaw ${p.yaw}: ${what}`).not.toBeNull();
+        expect(hit!.placementIndex, `yaw ${p.yaw}: ${what}`).toBe(i);
+        expect(Math.abs(hit!.point.y - target.y), `yaw ${p.yaw}: ${what} at y ${hit!.point.y}, expected ${target.y}`).toBeLessThan(1e-6);
+        expect(Math.abs(hit!.distance - (5 - target.y)), `yaw ${p.yaw}: ${what}`).toBeLessThan(1e-6);
+      }
+      // 斜着射向背顶那一点（方向也要转进局部坐标）
+      const from = new THREE.Vector3(back.x + 1.5, back.y + 2, back.z - 1);
+      const dir = back.clone().sub(from).normalize();
+      const hit = pickFurniture(index, from, dir);
+      expect(hit, `yaw ${p.yaw}: oblique`).not.toBeNull();
+      expect(hit!.placementIndex, `yaw ${p.yaw}: oblique`).toBe(i);
+      expect(Math.hypot(hit!.point.x - back.x, hit!.point.y - back.y, hit!.point.z - back.z), `yaw ${p.yaw}: oblique`).toBeLessThan(1e-6);
+    });
   });
 
   it("no hit -> null: a ray that misses everything, one that points away, and an empty index", () => {

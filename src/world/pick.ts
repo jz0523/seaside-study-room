@@ -20,7 +20,7 @@ export type PickIndex = {
   placement: Int32Array;
   /** 世界 AABB（资产局部包围盒按 yaw 旋转后取包围，再平移），每条 6 个数：minX, minY, minZ, maxX, maxY, maxZ。 */
   boxes: Float64Array;
-  /** 逆变换，每条 5 个数：x, y, z, cos yaw, sin yaw。局部 = 绕 Y 转 −yaw（世界 − (x, y, z)），见 toLocal。 */
+  /** 逆变换，每条 5 个数：x, y, z, cos yaw, sin yaw。局部 = 绕 Y 转 −yaw（世界 − (x, y, z)）：局部 x = dx cos − dz sin，局部 z = dx sin + dz cos（pickFurniture 里对射线的起点和方向各做一次）。 */
   inverse: Float64Array;
   /** 条目 → 资产局部包围盒（6 个数，同上顺序）；同种资产的摆放共用同一个数组。 */
   localBoxes: Float64Array[];
@@ -123,20 +123,6 @@ export function buildPickIndex(lib: AssetLibrary, placements: readonly Placement
   return index;
 }
 
-/** 世界坐标的点 → 第 e 条摆放的资产局部坐标（平移回去，再绕 Y 转 −yaw）。 */
-export function toLocal(index: PickIndex, e: number, world: Vec3, out: Vec3): Vec3 {
-  const k = e * 5;
-  const inv = index.inverse;
-  const x = world.x - inv[k]!;
-  const z = world.z - inv[k + 2]!;
-  const c = inv[k + 3]!;
-  const s = inv[k + 4]!;
-  out.y = world.y - inv[k + 1]!;
-  out.x = x * c - z * s;
-  out.z = x * s + z * c;
-  return out;
-}
-
 /**
  * 射线对 AABB 的 slab 测试。返回进入距离（起点在盒内为 0）；不相交或盒子整个在身后返回 −1。
  * 方向分量为 0 时不做除法（0 × ∞ 会出 NaN）：只看起点在不在那一对面之间。
@@ -188,7 +174,11 @@ const scratch: PickHit = { distance: 0, point: { x: 0, y: 0, z: 0 }, placementIn
 
 /**
  * 射线（origin，单位向量 dir，世界坐标）打到的最近的家具表面；没有返回 null。只算正面（三角面逆时针的一面朝着射线来的方向）。
- * placementIndex 是建索引时传入的 placements 数组的下标。循环里不分配任何对象：结果写进 out 并返回它。
+ * placementIndex 是建索引时传入的 placements 数组的下标。
+ * 分配：源码里循环不创建任何对象，结果写进 out 并返回它。引擎层面不保证是零——slab 返回的进入距离是 double，V8 没有把 slab 内联进来时，
+ * 射线每穿过一个包围盒就装箱一个 HeapNumber（没穿过时返回的 −1 是小整数，不装箱）。审查实测（2026-11-25，Node 22，真实的家具库和摆放，100 万次拾取）
+ * 约 58 字节 / 次。悬停每 3 帧拾取一次，60 fps 下约 1.2 kB / s，新生代几十分钟才多回收一次，可以接受；
+ * 把 slab 手工内联进两个调用点能去掉它，代价是 40 行重复两遍，没有做。
  */
 export function pickFurniture(index: PickIndex, origin: Vec3, dir: Vec3, out: PickHit = scratch): PickHit | null {
   const ox = origin.x;
