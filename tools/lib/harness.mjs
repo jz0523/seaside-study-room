@@ -121,14 +121,17 @@ export function serveDist() {
 // 只有单显卡的机器上这个开关没有效果。要在独显上对比读数时设环境变量 GATE_GPU=default 关掉它（那时帧哈希和读数可能与基线不同）。
 const GPU_ARGS = process.env.GATE_GPU === "default" ? [] : ["--force_low_power_gpu"];
 
-/** 打开页面并等它启动完成。页面抛错会立刻让这个函数 reject，并带上堆栈。 */
-export async function openPage(url, { width = 1280, height = 720 } = {}) {
+/**
+ * 打开页面并等它启动完成。页面抛错会立刻让这个函数 reject，并带上堆栈。
+ * width / height 是视口（CSS 像素）；deviceScaleFactor 是设备像素比（默认 1；灯光门的高分辨率帧代价检查用 1.5，让页面走真实的像素比路径）。
+ */
+export async function openPage(url, { width = 1280, height = 720, deviceScaleFactor = 1 } = {}) {
   const browser = await chromium.launch({
     channel: "chrome",
     headless: true,
     args: ["--use-angle=default", "--enable-gpu", "--ignore-gpu-blocklist", "--force-color-profile=srgb", ...GPU_ARGS],
   });
-  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
+  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor });
   const errors = [];
   let fail;
   const failed = new Promise((_, rej) => (fail = rej));

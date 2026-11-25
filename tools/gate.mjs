@@ -1,6 +1,7 @@
 // 用法：npm run gate（会先构建；加 --allow-software 允许软件渲染）
 // 灯光门（探针读数）+ 预算门（绘制调用与三角面、悬停拾取代价、帧代价），按 gate.json 里的 shots 逐个机位执行。任何一条不过，退出码为 1。
 // 拾取代价和帧代价依赖显卡：基准显卡是集显 Intel Arc（lib/harness.mjs 默认 --force_low_power_gpu），阈值和 changelog 里的读数都是在它上面定的。
+// 帧代价量两处：机位自己的页面（1280×720，像素比 1）和 hiRes 页面（gate.json 的 hiRes：2560×1600 的后备缓冲，走真实的像素比路径）。
 // 帧哈希有两条：deterministic（__shot 之后隔 400 ms 的两帧相同 = 冻住了）和 reproducible（全新页面等 1.5 s 再 __shot，哈希与第一页相同 = 冻在固定的时刻）。
 import fs from "node:fs";
 import { serveDist, withPage } from "./lib/harness.mjs";
@@ -14,7 +15,8 @@ const allowSoftware = process.argv.includes("--allow-software");
 const gate = JSON.parse(fs.readFileSync(new URL("./gate.json", import.meta.url), "utf8"));
 
 // ── 配置校验（先于任何浏览器）──
-const SHOT_KEYS = new Set(["url", "probeSource", "probes", "ladders", "equal", "warmth", "channels", "frame", "perLightTable", "budget", "palette", "paletteTol", "deterministic", "reproducible", "pickCostMaxMs", "frameCostMaxMs"]);
+const SHOT_KEYS = new Set(["url", "probeSource", "probes", "ladders", "equal", "warmth", "channels", "frame", "perLightTable", "budget", "palette", "paletteTol", "deterministic", "reproducible", "pickCostMaxMs", "frameCostMaxMs", "frameCostHiResMaxMs"]);
+const HIRES_KEYS = ["cssWidth", "cssHeight", "deviceScaleFactor", "bufferWidth", "bufferHeight"];
 // 调色板引用的写法："槽位.带"（带为 lit / shade / deep）或 "flat.名字"。槽位 / 带 / 名字是否存在，运行时对照页面的 __palette() 校验。
 const PALETTE_REF = /^[A-Za-z][A-Za-z0-9]*[.][A-Za-z][A-Za-z0-9]*$/;
 const BANDS = ["lit", "shade", "deep"];
@@ -22,9 +24,12 @@ const DEFAULT_PALETTE_TOL = 2;
 const DETERMINISM_WAIT_MS = 400;
 const REPRO_WAIT_MS = 1500; // reproducible：第二个页面启动后先让环境动画自己跑这么久，再 __shot
 const PALETTE_SD_MAX = 1.5;
-// 帧代价读数的下限：__frameCost 靠读回像素等 GPU 画完；不等 GPU 的同步方式（例如这台机器上的 gl.finish()）读数只有 0.0–0.3 ms、与场景无关。
-// 连 ?ref=1 的参考场景也有 1.6 ms，所以中位数 ≤ 0.5 ms 只能说明没量到 GPU，按失败处理（不许"量不到所以通过"）。
-const FRAME_COST_PLAUSIBLE_MIN_MS = 0.5;
+// 帧代价读数"确实等了 GPU"的判据：和同一页、同一机位上以 gl.finish() 为计时终点的读数相比（均值对均值）。
+// __frameCost 默认靠读回一个像素等 GPU 画完；gl.finish() 在 Chrome（ANGLE / D3D11）里不等 GPU，它的读数只是 CPU 提交这一帧的时间，与画了多少像素无关。
+// 默认终点的读数若不到它的 FRAME_COST_WAIT_RATIO 倍，说明默认终点也没等 GPU（比如有人把默认值改成了 "finish"），按失败处理——不许"量不到所以通过"。
+// 不用绝对下限：独显（RTX 4070）上 ?ref=1 只读 0.5 ms、library-overview 1.1 ms，任何绝对值不是误报就是没有余量。
+// 实测的比值（2026-11-25，默认 / finish，均值对均值）记在 gate.json 的 changelog 里。
+const FRAME_COST_WAIT_RATIO = 3;
 const CHANNELS = { r: "R", g: "G", b: "B" };
 // 子对象的键：required 必须是数字，optional 可省略（给了就必须是数字），其他键一律报错（例如把 callsMax 拼成 callsmax）。
 const SUB_KEYS = {
@@ -113,8 +118,11 @@ function validate(g) {
     // reproducible：另开一个全新的页面，等 1.5 s（环境动画照常在跑）再 __shot，帧哈希必须与第一个页面的相同——
     // deterministic 只证明"__shot 之后画面冻住了"，冻在哪个时刻它不管；这一条证明 __shot 把环境定到了固定的 STILL_T，而不是"调用那一刻的时间"。只能写 true。
     if (s.reproducible !== undefined && s.reproducible !== true) errs.push(`${at}.reproducible: must be true (omit the key to skip the check)`);
-    // pickCostMaxMs：__pickCost()（画面中心 200 次拾取的平均毫秒数）的上限。frameCostMaxMs：__frameCost() 中位数（毫秒）的上限，p95 只打印。
-    for (const k of ["pickCostMaxMs", "frameCostMaxMs"]) if (s[k] !== undefined && (!isNum(s[k]) || s[k] <= 0)) errs.push(`${at}.${k}: must be a number > 0`);
+    // pickCostMaxMs：__pickCost() 在 16 × 9 屏幕网格上最贵那一格（复测过的读数）的每次拾取毫秒数的上限（均值和 p95 只打印）。
+    // frameCostMaxMs：__frameCost() 中位数（毫秒）的上限，在机位自己的页面上量（1280×720）；p95 只打印。
+    // frameCostHiResMaxMs：同一个读数在 hiRes 页面（顶层的 hiRes：视口、像素比、期望的后备缓冲尺寸）上的上限。
+    for (const k of ["pickCostMaxMs", "frameCostMaxMs", "frameCostHiResMaxMs"]) if (s[k] !== undefined && (!isNum(s[k]) || s[k] <= 0)) errs.push(`${at}.${k}: must be a number > 0`);
+    if (s.frameCostHiResMaxMs !== undefined && !isObj(g.hiRes)) errs.push(`${at}.frameCostHiResMaxMs: set but there is no top-level hiRes`);
     if (s.perLightTable && !s.probeSource) errs.push(`${at}.perLightTable: requires probeSource`);
     for (const [sub, { required, optional }] of Object.entries(SUB_KEYS)) {
       if (s[sub] === undefined) continue;
@@ -127,8 +135,17 @@ function validate(g) {
       for (const k of optional) if (s[sub][k] !== undefined && !isNum(s[sub][k])) errs.push(`${at}.${sub}.${k}: must be a number`);
     }
     const hasProbes = isObj(probes) && Object.keys(probes).length > 0;
-    if (!hasProbes && s.frame === undefined && s.budget === undefined && s.deterministic !== true && s.reproducible !== true && s.pickCostMaxMs === undefined && s.frameCostMaxMs === undefined)
-      errs.push(`${at}: defines no checks (needs probes, frame, budget, deterministic, reproducible, pickCostMaxMs or frameCostMaxMs)`);
+    if (!hasProbes && s.frame === undefined && s.budget === undefined && s.deterministic !== true && s.reproducible !== true && s.pickCostMaxMs === undefined && s.frameCostMaxMs === undefined && s.frameCostHiResMaxMs === undefined)
+      errs.push(`${at}: defines no checks (needs probes, frame, budget, deterministic, reproducible, pickCostMaxMs, frameCostMaxMs or frameCostHiResMaxMs)`);
+  }
+  // hiRes：高分辨率帧代价检查用的页面。视口（CSS 像素）× 像素比 → 期望的后备缓冲尺寸；页面实际的缓冲尺寸不符就失败（像素比的路径变了）。
+  if (g.hiRes !== undefined) {
+    if (!isObj(g.hiRes)) errs.push("hiRes: must be an object");
+    else {
+      for (const k of Object.keys(g.hiRes)) if (!HIRES_KEYS.includes(k)) errs.push(`hiRes: unknown key "${k}"`);
+      for (const k of HIRES_KEYS) if (!isNum(g.hiRes[k]) || g.hiRes[k] <= 0) errs.push(`hiRes.${k}: must be a number > 0`);
+      if (!Object.values(g.shots ?? {}).some((s) => isObj(s) && s.frameCostHiResMaxMs !== undefined)) errs.push("hiRes: set but no shot has frameCostHiResMaxMs");
+    }
   }
   return errs;
 }
@@ -142,6 +159,7 @@ const fails = [];
 const check = (ok, msg) => {
   console.log((ok ? "  ok   " : "  FAIL ") + msg);
   if (!ok) fails.push(msg);
+  return ok;
 };
 const f1 = (n) => n.toFixed(1);
 const sign = (n) => (n >= 0 ? "+" : "") + f1(n);
@@ -157,6 +175,27 @@ function checkFrame(name, g, stats) {
       `${name}: ${stats.pctAnyChannelOver253.toFixed(2)}% pixels with a channel ≥ 253 (max ${g.pctChannelOver253Max}%)`,
     );
   else console.log(`  info ${name}: ${stats.pctAnyChannelOver253.toFixed(2)}% pixels with a channel ≥ 253 (no limit set)`);
+}
+
+/**
+ * 帧代价：量默认终点的读数，再在同一页、同一机位上量 gl.finish() 终点的读数作对照，然后判三件事：
+ * 读数不是 0；默认终点确实等了 GPU（见 FRAME_COST_WAIT_RATIO）；中位数不超过上限。帧数、终点、缓冲区尺寸都取钩子报回来的实际值。
+ */
+async function checkFrameCost(page, name, maxMs, where) {
+  const c = await page.evaluate(() => window.__frameCost());
+  const f = await page.evaluate((n) => window.__frameCost(n, "finish"), c.frames + c.warmup);
+  const how = `__frameCost: ${c.frames} frames after ${c.warmup} warm-up, timer ends at ${c.sync}, ${c.bufferWidth}x${c.bufferHeight} buffer`;
+  check(
+    c.frames > 0 && c.medianMs > 0 && c.meanMs > 0,
+    `${name}${where}: frame cost reading is not zero (median ${c.medianMs.toFixed(2)} ms, mean ${c.meanMs.toFixed(3)} ms over ${c.frames} frames; 0 means nothing was timed: no frames, or every frame finished inside one timer tick)`,
+  );
+  const ratio = f.meanMs > 0 ? c.meanMs / f.meanMs : Infinity;
+  check(
+    ratio >= FRAME_COST_WAIT_RATIO,
+    `${name}${where}: the frame timer waited for the GPU: mean ${c.meanMs.toFixed(3)} ms ending at "${c.sync}" is ${Number.isFinite(ratio) ? ratio.toFixed(1) : "∞"}x the ${f.meanMs.toFixed(3)} ms ending at "${f.sync}" on the same page (need ≥ ${FRAME_COST_WAIT_RATIO}x; gl.finish() does not wait for the GPU in Chrome, so a reading close to it is CPU submit time only: check the default sync of __frameCost, FRAME_COST in src/app/cost.ts)`,
+  );
+  check(c.medianMs <= maxMs, `${name}${where}: frame cost median ${c.medianMs.toFixed(2)} ms ≤ ${maxMs} ms (${how}; CPU submit + GPU execution, no compositing or vsync)`);
+  console.log(`  info ${name}${where}: frame cost p95 ${c.p95Ms.toFixed(2)} ms, mean ${c.meanMs.toFixed(2)} ms (not judged)`);
 }
 
 /** reproducible 机位在第一个页面上的帧哈希（机位名 → 哈希），留给跑完所有页面之后的第二个页面去比。 */
@@ -288,14 +327,27 @@ async function runShot(page, name, s) {
   }
   // 代价放在最后量：前面的检查（探针、帧哈希）已经读完，这里多画的帧不会影响它们。
   if (s.pickCostMaxMs !== undefined) {
-    const ms = await page.evaluate(() => window.__pickCost());
-    check(ms > 0 && ms <= s.pickCostMaxMs, `${name}: hover pick costs ${ms.toFixed(3)} ms per pick ≤ ${s.pickCostMaxMs} ms (__pickCost: 200 picks at the screen centre)`);
+    const c = await page.evaluate(() => window.__pickCost());
+    const how = `__pickCost: ${c.cols}x${c.rows} screen grid, ${c.picksPerCell} picks per cell, the ${c.recheckCells} most expensive cells re-measured with ${c.recheckPicks}`;
+    check(
+      c.meanMs > 0 && c.maxMs > 0,
+      `${name}: hover pick cost reading is not zero (mean ${c.meanMs.toFixed(3)} ms, max ${c.maxMs.toFixed(3)} ms; 0 means nothing was timed: every batch of picks finished inside one timer tick)`,
+    );
+    check(c.maxMs <= s.pickCostMaxMs, `${name}: hover pick costs at most ${c.maxMs.toFixed(3)} ms per pick ≤ ${s.pickCostMaxMs} ms (${how}; worst cell: column ${c.maxAt.col}, row ${c.maxAt.row})`);
+    console.log(`  info ${name}: hover pick mean ${c.meanMs.toFixed(3)} ms, p95 ${c.p95Ms.toFixed(3)} ms over the grid (not judged)`);
   }
   if (s.frameCostMaxMs !== undefined) {
-    const c = await page.evaluate(() => window.__frameCost());
-    check(c.medianMs > FRAME_COST_PLAUSIBLE_MIN_MS, `${name}: frame cost median ${c.medianMs.toFixed(2)} ms is a plausible reading (> ${FRAME_COST_PLAUSIBLE_MIN_MS} ms; less means the timer did not wait for the GPU)`);
-    check(c.medianMs <= s.frameCostMaxMs, `${name}: frame cost median ${c.medianMs.toFixed(2)} ms ≤ ${s.frameCostMaxMs} ms (__frameCost: 80 frames, CPU submit + GPU execution, no compositing or vsync)`);
-    console.log(`  info ${name}: frame cost p95 ${c.p95Ms.toFixed(2)} ms (not judged)`);
+    await checkFrameCost(page, name, s.frameCostMaxMs, "");
+    // 未知的计时终点必须抛错（悄悄按默认方式量的话，读数会被当成另一种量法的）
+    const threw = await page.evaluate(() => {
+      try {
+        window.__frameCost(12, "bogus");
+        return null;
+      } catch (e) {
+        return String(e.message ?? e);
+      }
+    });
+    check(threw !== null && /unknown sync/.test(threw), `${name}: __frameCost(12, "bogus") throws (${threw === null ? "it returned a reading instead" : threw})`);
   }
   if (s.perLightTable) {
     // 逐灯归零：只是诊断，不参与判定。调灯之前先看这张表，别心算。
@@ -366,6 +418,33 @@ try {
     } catch (e) {
       console.error(e);
       check(false, `${url} (fresh page): ${String(e.message ?? e).split("\n")[0]}`);
+    }
+  }
+  // 高分辨率帧代价：每个 URL 再开一个 hiRes 页面（视口和像素比来自 gate.json 的 hiRes），先核对后备缓冲的尺寸，再逐个机位量。
+  for (const [url, shots] of byUrl) {
+    const hi = shots.filter(([, s]) => s.frameCostHiResMaxMs !== undefined);
+    if (!hi.length) continue;
+    const h = gate.hiRes;
+    try {
+      await withPage(
+        server.url + url,
+        async ({ page }) => {
+          console.log(`\nHigh resolution (${url}): ${h.cssWidth}x${h.cssHeight} CSS px at device pixel ratio ${h.deviceScaleFactor}`);
+          for (const [name, s] of hi) {
+            const buf = await page.evaluate((n) => {
+              if (!window.__shot(n)) throw new Error("unknown shot " + n);
+              const c = document.getElementById("scene");
+              return [c.width, c.height];
+            }, name);
+            const sized = check(buf[0] === h.bufferWidth && buf[1] === h.bufferHeight, `${name}: back buffer is ${buf[0]}x${buf[1]}, expected ${h.bufferWidth}x${h.bufferHeight} (the pixel-ratio path: pixelRatio in src/env/renderer.ts)`);
+            if (sized) await checkFrameCost(page, name, s.frameCostHiResMaxMs, ` at ${buf[0]}x${buf[1]}`);
+          }
+        },
+        { width: h.cssWidth, height: h.cssHeight, deviceScaleFactor: h.deviceScaleFactor },
+      );
+    } catch (e) {
+      console.error(e);
+      check(false, `${url} (high resolution): ${String(e.message ?? e).split("\n")[0]}`);
     }
   }
 } catch (e) {

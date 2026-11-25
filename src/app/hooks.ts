@@ -15,6 +15,7 @@ import { type PlaceholderAvatar } from "../avatar/placeholder";
 import { sceneProbes, seaProbes, sphereProbes, type RefPlacement } from "./probes";
 import { type Store, type UiState } from "./store";
 import { SHOT_NAMES, isShotName, shotPose } from "./shots";
+import { FRAME_COST, PICK_GRID, frameSync, largestIndices, median, p95, pickGridPoints, spread, type FrameSync } from "./cost";
 
 type Sample = { r: number; g: number; b: number; luma: number; sd: number; onScreen: boolean };
 type Point = [number, number, number];
@@ -83,17 +84,25 @@ declare global {
      * covered = 被真模型取代的布局 id（座位 / 障碍物）；graybox = 灰盒实际画了占位盒的布局 id。两者不能有交集（端到端测试核对）。
      */
     __assets(): { loaded: boolean; ids: string[]; covered: string[]; graybox: string[] };
-    /** 对画面中心连续做 200 次拾取（pickAt），返回平均每次多少毫秒（悬停每 HOVER_EVERY 帧做一次，这是它的开销）。灯光门的 pickCostMaxMs 读它。 */
-    __pickCost(): number;
     /**
-     * 帧代价：在当前机位连续渲染 n 帧（n > 10），每帧渲染后强制同步、用 performance.now() 计时，丢掉前 10 帧，返回中位数和 p95（毫秒）。
-     * 这是"这一帧的 CPU 提交 + GPU 执行"的近似，不含合成和垂直同步（rAF 的帧间隔量到的是显示器的刷新周期，不是开销）。
-     * sync = 计时终点。默认 "readPixels"：读回 1×1 像素，GPU 必须先把这一帧画完才有像素可读。
-     * "finish" = gl.finish()，只留着做对照：在 Chrome（ANGLE / D3D11，Intel Arc）上它不等 GPU——实测（2026-11-25）library-overview 0.1–0.3 ms、
-     * 连 ?ref=1 的参考场景也是 0.0–0.1 ms，读数与场景无关，量到的只是 CPU 提交；同样的三处用 readPixels 是 3.8 / 3.0 / 1.4 ms。
-     * performance.now() 在这里的分辨率是 0.1 ms。只读：不动模拟、不动环境时钟，画的就是当前这一帧。灯光门的 frameCostMaxMs 读它。
+     * 悬停拾取（pickAt）一次多少毫秒（悬停每 HOVER_EVERY 帧做一次，这是它的开销），在当前机位的 16 × 9 屏幕网格上量（cost.ts 的 PICK_GRID）：
+     * 每格中心量 3 批、每批 10 次，取三批的中位数作为这一格的读数；读数最高的 8 格各再量 9 批复测（理由见 PICK_GRID）；
+     * 返回各格读数的均值、第 95 百分位和最大值，以及最大值在哪一格。
+     * 只量画面中心会低估约一半（中心常常落在地板上；打到家具批次包围盒多的地方更贵）。灯光门的 pickCostMaxMs 看 maxMs。
      */
-    __frameCost(n?: number, sync?: "finish" | "readPixels"): { medianMs: number; p95Ms: number };
+    __pickCost(): { meanMs: number; p95Ms: number; maxMs: number; maxAt: { col: number; row: number }; cols: number; rows: number; picksPerCell: number; recheckCells: number; recheckPicks: number };
+    /**
+     * 帧代价：在当前机位连续渲染 n 帧（默认 90，必须 > 10），每帧渲染后强制同步、用 performance.now() 计时，丢掉前 10 帧，返回中位数和 p95（毫秒）。
+     * 这是"这一帧的 CPU 提交 + GPU 执行"的近似，不含合成和垂直同步（rAF 的帧间隔量到的是显示器的刷新周期，不是开销）。
+     * sync = 计时终点（cost.ts 的 FRAME_SYNCS；别的值抛错）。默认 "readPixels"：读回 1×1 像素，GPU 必须先把这一帧画完才有像素可读。
+     * "finish" = gl.finish()，只留着做对照：在 Chrome（ANGLE / D3D11）上它不等 GPU——实测（2026-11-25，Intel Arc）library-overview 0.1–0.3 ms、
+     * 连 ?ref=1 的参考场景也是 0.0–0.1 ms，读数与场景无关，量到的只是 CPU 提交；同样的两处用 readPixels 是 3.8 / 1.4 ms。
+     * 灯光门拿同一页上两种终点的读数相比：默认终点的读数若不明显高于 "finish" 的，就是没等 GPU。
+     * meanMs = 计入的那些帧的总时长 / 帧数：performance.now() 在这里的分辨率是 0.1 ms，单帧读数（和它们的中位数）只有 0.05–0.1 ms 的精度，
+     * 均值的精度是 0.1 ms / 帧数，两个很小的读数相比时用它。frames / warmup / sync / 缓冲区尺寸原样报回，灯光门的消息里用的是这些实际值。
+     * 只读：不动模拟、不动环境时钟，画的就是当前这一帧。灯光门的 frameCostMaxMs / frameCostHiResMaxMs 读它。
+     */
+    __frameCost(n?: number, sync?: FrameSync): { medianMs: number; p95Ms: number; meanMs: number; frames: number; warmup: number; sync: FrameSync; bufferWidth: number; bufferHeight: number };
   }
 }
 
@@ -319,31 +328,47 @@ export function installHooks(ctx: HookContext): () => void {
   window.__uiText = (key) => t(store.get().lang, key as StringKey);
   window.__assets = () => ({ loaded: ctx.assets.loaded, ids: [...ctx.assets.ids], covered: [...ctx.assets.covered], graybox: [...ctx.assets.graybox] });
   window.__pickCost = () => {
-    const r = canvas.getBoundingClientRect();
-    const x = r.left + r.width / 2;
-    const y = r.top + r.height / 2;
-    ctx.pickAt(x, y); // 预热：第一次要算包围球
-    const t0 = performance.now();
-    for (let i = 0; i < 200; i++) ctx.pickAt(x, y);
-    return (performance.now() - t0) / 200;
+    const { cols, rows, batches, picks, recheck, recheckBatches } = PICK_GRID;
+    const cells = pickGridPoints(canvas.getBoundingClientRect(), cols, rows);
+    for (const c of cells) ctx.pickAt(c.x, c.y); // 预热：第一次要算包围球，各条代码路径也先跑热
+    /** 这一格每次拾取的毫秒数：n 批、每批 picks 次，取各批的中位数。 */
+    const cost = (c: { x: number; y: number }, n: number) => {
+      const perPick: number[] = [];
+      for (let b = 0; b < n; b++) {
+        const t0 = performance.now();
+        for (let i = 0; i < picks; i++) ctx.pickAt(c.x, c.y);
+        perPick.push((performance.now() - t0) / picks);
+      }
+      return median(perPick);
+    };
+    const perCell = cells.map((c) => cost(c, batches));
+    const again = largestIndices(perCell, recheck);
+    for (const i of again) perCell[i] = cost(cells[i]!, recheckBatches); // 复测最贵的几格：最大值不该由偶然被打扰的一格决定
+    const s = spread(perCell);
+    const worst = cells[s.maxIndex]!;
+    return { meanMs: s.mean, p95Ms: s.p95, maxMs: s.max, maxAt: { col: worst.col, row: worst.row }, cols, rows, picksPerCell: batches * picks, recheckCells: again.length, recheckPicks: recheckBatches * picks };
   };
-  window.__frameCost = (n = 90, sync = "readPixels") => {
-    const WARMUP = 10; // 头几帧里有着色器编译、缓冲区上传和上一帧没画完的排队
+  window.__frameCost = (n = FRAME_COST.frames, sync = FRAME_COST.sync) => {
+    const mode = frameSync(sync); // 不认识的值抛错，不悄悄按 readPixels 量
+    const WARMUP = FRAME_COST.warmup; // 头几帧里有着色器编译、缓冲区上传和上一帧没画完的排队
     if (!(n > WARMUP)) throw new Error(`__frameCost: n must be > ${WARMUP}`);
     const gl = renderer.getContext();
     const px = new Uint8Array(4);
     const ms: number[] = [];
+    let start = 0;
+    let end = 0;
     for (let i = 0; i < n; i++) {
       const t0 = performance.now();
+      if (i === WARMUP) start = t0;
       ctx.render();
-      if (sync === "finish") gl.finish();
+      if (mode === "finish") gl.finish();
       else gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); // 紧跟 render：同一个任务内绘图缓冲区还在
-      const dt = performance.now() - t0;
-      if (i >= WARMUP) ms.push(dt);
+      end = performance.now();
+      if (i >= WARMUP) ms.push(end - t0);
     }
-    ms.sort((a, b) => a - b);
-    const mid = ms.length >> 1;
-    return { medianMs: ms.length % 2 ? ms[mid]! : (ms[mid - 1]! + ms[mid]!) / 2, p95Ms: ms[Math.ceil(ms.length * 0.95) - 1]! };
+    // "finish" 不等 GPU：量完之后队列里还压着没画完的帧。读回一个像素把它排空，下一次测量才不会替这一次还账。
+    if (mode === "finish") gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    return { medianMs: median(ms), p95Ms: p95(ms), meanMs: (end - start) / ms.length, frames: ms.length, warmup: WARMUP, sync: mode, bufferWidth: gl.drawingBufferWidth, bufferHeight: gl.drawingBufferHeight };
   };
 
   return () => {

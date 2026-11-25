@@ -130,10 +130,32 @@
       "date": "2026-11-25",
       "what": "NEW check types (gate.mjs) on library-overview: \"pickCostMaxMs\": 0.5 (reads __pickCost(): mean ms of 200 picks at the screen centre) and \"frameCostMaxMs\": 8 (reads __frameCost(): median ms over 80 frames after 10 warm-up frames; p95 is printed, not judged; a median <= 0.5 ms fails as implausible). No existing check, band or limit changed",
       "why": "M2b Task 1. Neither cost had a gate: hover picking ran a Raycaster over the merged furniture batches, and the '4.2 ms frame time' quoted in the previous entry was the 240 Hz vsync interval, not a cost. Both checks depend on the GPU: baseline GPU is Intel Arc (the harness default --force_low_power_gpu), 1280x720, device pixel ratio 1, AC power. PICK, before (Raycaster over batch.meshes; __pickCost x3): library-overview 2.055 / 1.854 / 1.822 ms, seated-window 1.792 / 1.808 / 1.746, third-person 1.846 / 1.859 / 1.795. After (per-placement boxes + the placement's own triangles, src/world/pick.ts): library-overview 0.147 / 0.133 / 0.172, seated-window 0.121 / 0.187 / 0.139, third-person 0.168 / 0.129 / 0.138; inside the gate (measured right after the other checks) 0.216 / 0.237 / 0.266 over 3 gate runs. What is left is the Raycaster over the shell, the trims and the graybox: ?assets=fail (no batch at all) reads the same 0.13-0.25. 0.5 is the plan's target, about 2x the gate reading. FRAME: the plan's gl.finish() does NOT wait for the GPU in Chrome here (ANGLE / D3D11): it read 0.1-0.3 ms on library-overview and 0.0-0.1 ms on the ?ref=1 scene, independent of the scene, so __frameCost ends its timer with a 1x1 gl.readPixels instead (the same call with no render in between costs 0.3 ms). Readings, median / p95 in ms, 3 runs each. library-overview (55 draw calls, 116002 triangles): 4.80 / 5.50, 5.10 / 5.60, 4.40 / 5.10 on a fresh page; settling to 4.0-4.5 / 4.4-5.0 after about 400 frames (3 pages x 8 runs; the first run on each page read 4.8-5.05); inside the gate 4.05 / 4.80, 4.25 / 4.70, 4.20 / 5.10 over 3 gate runs. third-person 3.90 / 4.40, 3.75 / 4.40, 3.80 / 4.40. seated-window 4.70 / 5.50, 3.90 / 4.60, 3.90 / 4.30. ?ref=1 (7 draw calls, 6230 triangles) 2.10 / 2.60, 1.80 / 2.00, 1.90 / 2.20. With gl.finish() as the end point the same four read 0.20-2.30, 0.10-2.40, 0.10-0.20 and 0.00-0.10 (the 2.3-2.4 readings are the third run in a row, when the unfinished frames back up). By resolution (library-overview, warm): 640x360 3.0-3.2, 1280x720 3.9-4.2, 1920x1080 6.0; the paint layer off changes nothing (4.1). 8 ms is the plan's target (half of a 60 fps frame; the other half is kept for the M3 characters and the M4 interface). NOTE: the M2a sample alone already reads a median above 4 ms, which is the plan's stop-and-report line (half of this budget is used before the library is furnished); reported to the project owner in the Task 1 report"
+    },
+    {
+      "date": "2026-11-25",
+      "what": "Task 1b: the frame-cost plausibility check in gate.mjs is now RELATIVE. It was 'median > 0.5 ms' (FRAME_COST_PLAUSIBLE_MIN_MS); it is 'the mean of __frameCost() >= 3x the mean read on the same page and shot with gl.finish() as the timer end' (FRAME_COST_WAIT_RATIO = 3). It applies wherever a frame cost is judged (frameCostMaxMs and the new frameCostHiResMaxMs). Also: a reading of 0 now fails with its own message; __frameCost(12, \"bogus\") must throw (gate check; unknown sync values used to be measured as readPixels); the message takes the frame count, warm-up, sync and buffer size from what the hook reports instead of a hard-coded '80 frames'. No limit changed",
+      "why": "Task 1 review. The absolute floor was only valid on the integrated GPU: on the discrete GPU (RTX 4070, GATE_GPU=default) ?ref=1 reads 0.50 ms and library-overview 1.1 ms, so 0.5 either flags a good reading or has no margin. gl.finish() does not wait for the GPU in Chrome (ANGLE / D3D11): its reading is the CPU time to submit the frame and does not depend on how many pixels are shaded, so a default reading that is not clearly above it did not wait for the GPU either. Means, not medians, are compared: performance.now() ticks at 0.1 ms here, so two medians near 0.1-0.4 ms can differ by 2x from quantisation alone, while mean = total time / 80 frames resolves about 0.001 ms. After a finish-mode run the hook reads one pixel back so the unfinished frames do not delay the next measurement. Readings on the integrated GPU (Intel Arc), default mean / finish mean = ratio, three gate runs under load: library-overview at 1280x720 6.18 / 0.355 = 17.4x, 6.04 / 0.354 = 17.1x, 6.10 / 0.414 = 14.7x; library-overview at 2560x1600 11.36 / 0.396 = 28.7x, 10.81 / 0.369 = 29.3x, 11.45 / 0.429 = 26.7x; third-person at 2560x1600 10.14 / 0.490 = 20.7x, 9.96 / 0.409 = 24.4x, 9.97 / 0.426 = 23.4x. The mutation readings (default sync changed to \"finish\") and the discrete-GPU run are in the Task 1b report. Depends on: gl.finish() not waiting for the GPU in Chrome; if a browser change makes it wait, both readings become equal and this check fails although the timing is right (the failure message says what was compared). CONDITIONS: the three gate runs quoted as 'under load' were taken while a game (VALORANT, on the discrete GPU, total CPU about 50 %) was running on the development machine; it started at 16:52 local time and inflates every timing by roughly 1.5x. Readings marked 'quiet' were taken before it started"
+    },
+    {
+      "date": "2026-11-25",
+      "what": "Task 1b: __pickCost() now measures a 16x9 screen grid instead of the screen centre: per cell the median of 3 batches of 10 picks, then the 8 most expensive cells are measured again with 9 batches; it returns mean / p95 / max over the cells. pickCostMaxMs judges the MAX (mean and p95 are printed). The limit stays 0.5 ms. NEW shot third-person with pickCostMaxMs 0.5",
+      "why": "Task 1 review: the centre of the screen under-reads the worst case by about half (the reviewer's 16x9 maxima: library-overview 0.239, third-person 0.368, seated-window 0.290 ms, against 0.12-0.19 at the centre). The max is judged, not the p95, as asked; the re-measurement is what makes that possible: the max of 144 noisy readings mostly reports which cell happened to be disturbed, not which cell is expensive. Measured on one page, 8 repeats per shot, without / with the re-measurement (under load): library-overview max 0.29-0.45 ms (a different cell each time) / 0.28-0.30 ms (cells (7,3) and (8,4) again and again); third-person 0.34-0.46 / 0.30-0.38. A really expensive cell stays expensive when it is measured again, so this does not loosen the check. Gate readings before the re-measurement was added (under load, 3 runs, max): library-overview 0.440, 0.330, 0.380; third-person 0.390, 0.510 (FAILED the 0.5 limit), 0.430. With it (under load, 3 runs), max / p95 / mean: library-overview 0.290 / 0.260 / 0.235, 0.280 / 0.260 / 0.231, 0.290 / 0.280 / 0.236; third-person 0.310 / 0.280 / 0.237, 0.290 / 0.270 / 0.235, 0.300 / 0.270 / 0.236. Old centre-only reading for comparison (quiet, same day): 0.169. Depends on: PICK_GRID in src/app/cost.ts (16x9, 3x10 picks, recheck 8 cells x 9 batches). CONDITIONS: the three gate runs quoted as 'under load' were taken while a game (VALORANT, on the discrete GPU, total CPU about 50 %) was running on the development machine; it started at 16:52 local time and inflates every timing by roughly 1.5x. Readings marked 'quiet' were taken before it started"
+    },
+    {
+      "date": "2026-11-25",
+      "what": "Task 1b: NEW check frameCostHiResMaxMs: 12 on library-overview and third-person, and the top-level hiRes block (CSS viewport 1707x1067 at device pixel ratio 1.5 = a 2560x1600 back buffer, checked before measuring). The gate opens one more page per URL for it. frameCostMaxMs: 8 at 1280x720 is unchanged",
+      "why": "Project owner's decision. 1280x720 at pixel ratio 1 is not what the player sees: the real screen is 2560x1600 (CSS 1707x1067 x 1.5, the renderer's pixel-ratio cap), and the frame cost is fragment-bound (about 2.0-2.4 ms per megapixel on the integrated GPU). 12 ms = the 16.7 ms of a 60 fps frame, minus about 1 ms for presenting, minus about 3.5 ms kept for simulation, interface and characters. Readings, median ms on a fresh 2560x1600 page (quiet, paired measurement of the Task 1b report, 6 pages each): before the draw-order change of this task (commit 9bd7e65) library-overview 10.31 (10.07-10.62), third-person 10.85 (10.72-11.08 on the four undisturbed pages); after it (commit 88af381) library-overview 7.34 (7.12-7.78), third-person 7.41 (7.35-7.46 on the four undisturbed pages). In the gate, under load, 3 runs, median / p95: library-overview 10.80 / 14.40, 10.50 / 11.60, 11.15 / 13.20; third-person 10.10 / 10.80, 9.80 / 11.80, 9.90 / 10.60 (the load costs about 3 ms here; the margin to 12 is 4.6 ms on a quiet machine and under 1 ms with the game running). Depends on: the pixel-ratio cap 1.5 in src/env/renderer.ts, 4x MSAA, and the draw order in src/env/renderOrder.ts. CONDITIONS: the three gate runs quoted as 'under load' were taken while a game (VALORANT, on the discrete GPU, total CPU about 50 %) was running on the development machine; it started at 16:52 local time and inflates every timing by roughly 1.5x. Readings marked 'quiet' were taken before it started"
     }
   ],
   "maxProbeSd": 10,
   "minBackgroundDistance": 30,
+  "hiRes": {
+    "cssWidth": 1707,
+    "cssHeight": 1067,
+    "deviceScaleFactor": 1.5,
+    "bufferWidth": 2560,
+    "bufferHeight": 1600
+  },
   "lights": [
     "sun"
   ],
@@ -237,6 +259,7 @@
       },
       "pickCostMaxMs": 0.5,
       "frameCostMaxMs": 8,
+      "frameCostHiResMaxMs": 12,
       "perLightTable": true
     },
     "terrace": {
@@ -273,6 +296,11 @@
       },
       "deterministic": true,
       "reproducible": true
+    },
+    "third-person": {
+      "url": "/",
+      "pickCostMaxMs": 0.5,
+      "frameCostHiResMaxMs": 12
     }
   }
 }
