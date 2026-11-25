@@ -35,6 +35,19 @@ describe("sheer slots", () => {
   });
 });
 
+describe("acceptance round 6: whites stay white in back-light, the rail is white paint", () => {
+  it("porcelain and white petals are the brightest things in the room even in the deep band (seen from inside, the vases are always back-lit): deep luma >= 226 for ceramic, >= 224 for petalWhite, shade >= 232, and the blue petals' deep band is #8fb0e0", () => {
+    expect(luma(SLOTS.ceramic.deep)).toBeGreaterThanOrEqual(226);
+    expect(luma(SLOTS.ceramic.shade)).toBeGreaterThanOrEqual(232);
+    expect(luma(SLOTS.petalWhite.deep)).toBeGreaterThanOrEqual(224);
+    expect(luma(SLOTS.petalWhite.shade)).toBeGreaterThanOrEqual(232);
+    expect(SLOTS.petalWhite.shade).toBe(0xf3f0e2);
+    expect(SLOTS.petalWhite.deep).toBe(0xe6e2d0);
+    expect(SLOTS.petalBlue.deep).toBe(0x8fb0e0);
+    expect(SLOTS.ceramic.shade).toBe(0xf2ebdc);
+  });
+});
+
 describe("palette contract", () => {
   it("every slot steps down lit → shade → deep by at least 6 luma", () => {
     for (const [name, c] of entries) {
