@@ -70,7 +70,10 @@ export const FLAT = {
   skyTop: 0x6cb5fa,
   skyHorizon: 0xbcdaf6,
   cloud: 0xfaf7f2,
-  cloudShade: 0xd8e0ee,
+  /** 云内的冷白：暖白（cloud）和蓝灰（cloudShade）之间的过渡色。 */
+  cloudCool: 0xdddcf0,
+  /** 云内的蓝灰阴影：参考图 2 的云影实测约 #b8d7fa（取平均偏亮一点，免得低云的阴影和地平线的雾蓝糊在一起）。 */
+  cloudShade: 0xc2d8f8,
   seaFar: 0x4eb8ec,
   seaMid: 0x63cae7,
   seaNear: 0xa6d6e4,

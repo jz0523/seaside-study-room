@@ -1,8 +1,8 @@
 import * as THREE from "three";
 import { FLAT } from "./palette";
 import { PAINT_GLSL, PAINT_UNIFORMS } from "./cel";
-import { type Animated } from "./clock";
-import { SHORE } from "../layout";
+import { STILL_T, type Animated } from "./clock";
+import { LAYOUT, SHORE } from "../layout";
 import { SEA_LEVEL, SHORE_GLSL, beachHeight, washAt } from "./shore";
 import { sunDir } from "./sun";
 
@@ -17,22 +17,69 @@ import { sunDir } from "./sun";
 
 /**
  * 云场：x 向东、y 向上、z 向南（朝海）；云在 x 方向上带回绕地漂移（y 是云的平底高度）。
- * 两个尺寸级：大云高高在上，小云一小带贴在地平线上方（参考图 2 的积云带）。
- * 小云的取值范围是反推出来的：从出生点附近（眼高 1.2 m）看，云场 x ∈ [−260, 300]、z ∈ [330, 380] 里任何一点，
- * 平底的仰角都落在 2.4°–7.9°，所以漂到哪里都不会碰到地平线（也不会和海面的远端重叠），也不会爬到窗上沿以外。
+ * 布局不是"两排均匀的馒头"，而是参考图 2 的样子：三小群松散的云 + 一朵高耸的积云 + 几朵落单的，高低差很大，大片的空天。
+ * 每朵云都按"截图时刻（STILL_T）从出生点看到的平底仰角和 x"手写在表里（CLOUD_GROUPS / CLOUD_LONERS / CLOUD_TOWER），
+ * 再反推出锚点 x（让它在 STILL_T 正好漂到表里的位置）和平底高度 y；种子只做小幅抖动，所以换种子构图的骨架不变。
+ * 平底仰角分布在 2°–25°：最低的几朵贴着地平线（2° 以下会碰到海），最高的在窗外看不到、露台和第三人称视角里才进画。
+ * 漂移会改变仰角（离出生点的距离变了），所以 y 还要保证"漂到云场最远端时仍 ≥ CLOUD_MIN_ELEVATION"。
  */
-export const CLOUD_FIELD = { xMin: -260, xMax: 300, count: 16, large: 5 } as const;
-export const CLOUD_LARGE = { yMin: 40, yMax: 75, zMin: 220, zMax: 380, wMin: 110, wMax: 170 } as const;
-export const CLOUD_SMALL = { yMin: 20, yMax: 44, zMin: 330, zMax: 380, wMin: 28, wMax: 64 } as const;
-/** 云的最低仰角（度）：低于这个就贴地平线了。 */
+export const CLOUD_FIELD = { xMin: -260, xMax: 300, count: 14 } as const;
+/** 云的最低 / 最高仰角（度，出生点眼高处看平底中心）。 */
 export const CLOUD_MIN_ELEVATION = 2;
+export const CLOUD_MAX_ELEVATION = 25;
+/** 量仰角用的眼高（m）：出生点站姿附近。 */
+export const CLOUD_EYE_Y = 1.2;
 /** 默认布局的种子。换它等于换所有截图里的云（和 STILL_T 一样是构图的一部分）。 */
 export const CLOUD_SEED = 7;
-/** 云的形状数：0–3 是大云的形状，4–7 是小云的形状；全部画在同一张图集里。 */
-export const CLOUD_SHAPES = 8;
+/** 云的形状数：0–3 是大云（含中等的）的形状，4–7 是小云的形状，8 是高耸的积云；全部画在同一张图集里。 */
+export const CLOUD_SHAPES = 9;
 export const LARGE_SHAPES = 4;
+export const TOWER_SHAPE = 8;
 
-export type Cloud = { x: number; y: number; z: number; width: number; speed: number; shape: number; flip: boolean };
+export type CloudKind = "large" | "small" | "tower";
+/** group：所属的小群序号，落单的和高耸积云是 −1。 */
+export type Cloud = { x: number; y: number; z: number; width: number; speed: number; shape: number; kind: CloudKind; group: number };
+
+type Member = { kind: CloudKind; dx: number; e: number; w: number };
+/** 三个小群：cx 是群中心在 STILL_T 时的 x；e 是平底仰角（度）；w 是云宽（m）。群里的云共用一个漂速（± 0.02），所以群会一起走。 */
+export const CLOUD_GROUPS: { cx: number; speed: number; members: Member[] }[] = [
+  {
+    cx: -85,
+    speed: 0.3,
+    members: [
+      { kind: "large", dx: 0, e: 6.5, w: 130 },
+      { kind: "large", dx: -70, e: 3.9, w: 100 },
+      { kind: "small", dx: 60, e: 11.0, w: 50 },
+      { kind: "large", dx: -25, e: 16.0, w: 100 },
+    ],
+  },
+  {
+    cx: 75,
+    speed: 0.42,
+    members: [
+      { kind: "large", dx: 0, e: 12.5, w: 150 },
+      { kind: "small", dx: -65, e: 2.6, w: 70 },
+      { kind: "large", dx: 50, e: 17.8, w: 110 },
+    ],
+  },
+  {
+    cx: 195,
+    speed: 0.36,
+    members: [
+      { kind: "large", dx: 0, e: 7.8, w: 120 },
+      { kind: "small", dx: -55, e: 5.2, w: 50 },
+      { kind: "large", dx: 40, e: 14.3, w: 100 },
+    ],
+  },
+];
+/** 落单的：x 是 STILL_T 时的位置。 */
+export const CLOUD_LONERS: { x: number; speed: number; member: Member }[] = [
+  { x: -190, speed: 0.27, member: { kind: "small", dx: 0, e: 19.8, w: 46 } },
+  { x: 250, speed: 0.5, member: { kind: "large", dx: 0, e: 22.0, w: 90 } },
+  { x: 20, speed: 0.33, member: { kind: "small", dx: 0, e: 24.4, w: 44 } },
+];
+/** 高耸的积云：云底在 9.3°，内容高度约是普通大云的 2.5 倍（图集格子里它是窄而高的，所以云宽取得大）。 */
+export const CLOUD_TOWER = { x: -5, speed: 0.18, e: 9.3, w: 330, z: 345 } as const;
 
 export function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -45,35 +92,70 @@ export function mulberry32(seed: number): () => number {
   };
 }
 
-/** 同一个种子得到同一批云。x 在整个云场里分层均匀取，避免几朵云叠在一起；形状按序轮换，相邻的云不会用同一个形状。 */
+const SPAN = CLOUD_FIELD.xMax - CLOUD_FIELD.xMin;
+const wrapX = (x: number) => ((((x - CLOUD_FIELD.xMin) % SPAN) + SPAN) % SPAN) + CLOUD_FIELD.xMin;
+/** 出生点（x、z 取布局里的 spawn）到云场里 (x, z) 的水平距离。 */
+const spawnDist = (x: number, z: number) => Math.hypot(x - LAYOUT.spawn.pos.x, z - LAYOUT.spawn.pos.z);
+const rad = (deg: number) => (deg * Math.PI) / 180;
+
+/**
+ * 同一个种子得到同一批云。返回顺序：z 从远到近（合并网格里后画的盖在先画的上面，所以远的先画）。
+ * 形状按 x 顺序在各自的类里轮换，相邻的云不会用同一个形状。
+ */
 export function cloudLayout(seed: number): Cloud[] {
   const rnd = mulberry32(seed);
-  const F = CLOUD_FIELD;
-  const span = F.xMax - F.xMin;
-  const out: Cloud[] = [];
-  const pass = (n: number, R: { yMin: number; yMax: number; zMin: number; zMax: number; wMin: number; wMax: number }, shapeBase: number, shapeCount: number) => {
-    const first = Math.floor(rnd() * shapeCount);
-    for (let i = 0; i < n; i++) {
-      out.push({
-        x: F.xMin + ((i + 0.15 + rnd() * 0.7) / n) * span,
-        y: R.yMin + rnd() * (R.yMax - R.yMin),
-        z: R.zMin + rnd() * (R.zMax - R.zMin),
-        width: R.wMin + rnd() * (R.wMax - R.wMin),
-        speed: 0.25 + rnd() * 0.35,
-        shape: shapeBase + ((first + i) % shapeCount),
-        flip: rnd() < 0.5,
-      });
-    }
+  type Draft = { obsX: number; e: number; w: number; z: number; speed: number; kind: CloudKind; group: number };
+  const drafts: Draft[] = [];
+  const add = (obsX: number, m: Member, speed: number, group: number) => {
+    drafts.push({
+      obsX: Math.min(CLOUD_FIELD.xMax - 20, Math.max(CLOUD_FIELD.xMin + 20, obsX + (rnd() - 0.5) * 20)),
+      e: m.e + (rnd() - 0.5) * 0.3,
+      w: m.w * (0.92 + rnd() * 0.16),
+      z: 300 + rnd() * 80,
+      speed: speed + (rnd() - 0.5) * 0.04,
+      kind: m.kind,
+      group,
+    });
   };
-  pass(F.large, CLOUD_LARGE, 0, LARGE_SHAPES);
-  pass(F.count - F.large, CLOUD_SMALL, LARGE_SHAPES, CLOUD_SHAPES - LARGE_SHAPES);
-  return out;
+  CLOUD_GROUPS.forEach((g, gi) => g.members.forEach((m) => add(g.cx + m.dx, m, g.speed, gi)));
+  for (const l of CLOUD_LONERS) add(l.x, l.member, l.speed, -1);
+  const T = CLOUD_TOWER;
+  const tower: Draft = { obsX: T.x + (rnd() - 0.5) * 12, e: T.e + (rnd() - 0.5) * 0.4, w: T.w, z: T.z, speed: T.speed, kind: "tower", group: -1 };
+  drafts.push(tower);
+
+  // 形状：每个类里按 x 从西到东轮换
+  const shapeOf = new Map<Draft, number>();
+  for (const [kind, base, count] of [["large", 0, LARGE_SHAPES], ["small", LARGE_SHAPES, CLOUD_SHAPES - 1 - LARGE_SHAPES]] as const) {
+    const first = Math.floor(rnd() * count);
+    drafts
+      .filter((d) => d.kind === kind)
+      .sort((a, b) => a.obsX - b.obsX)
+      .forEach((d, i) => shapeOf.set(d, base + ((first + i) % count)));
+  }
+  shapeOf.set(tower, TOWER_SHAPE);
+
+  const far = Math.max(Math.abs(CLOUD_FIELD.xMin - LAYOUT.spawn.pos.x), Math.abs(CLOUD_FIELD.xMax - LAYOUT.spawn.pos.x));
+  const out = drafts.map((d): Cloud => {
+    // 平底高度：STILL_T 时的仰角正好是 e；再保证漂到云场最远端（离出生点最远）时仍 ≥ CLOUD_MIN_ELEVATION
+    const yWant = CLOUD_EYE_Y + Math.tan(rad(d.e)) * spawnDist(d.obsX, d.z);
+    const yFloor = CLOUD_EYE_Y + Math.tan(rad(CLOUD_MIN_ELEVATION + 0.05)) * Math.hypot(far, d.z - LAYOUT.spawn.pos.z);
+    return {
+      x: wrapX(d.obsX - STILL_T * d.speed),
+      y: Math.max(yWant, yFloor),
+      z: d.z,
+      width: d.w,
+      speed: d.speed,
+      shape: shapeOf.get(d)!,
+      kind: d.kind,
+      group: d.group,
+    };
+  });
+  return out.sort((a, b) => b.z - a.z);
 }
 
 /** 云在环境时间 t 的 x：向东漂，出了云场东边从西边回来。（顶点着色器里是同一个式子。） */
 export function cloudAt(c: Cloud, t: number): number {
-  const span = CLOUD_FIELD.xMax - CLOUD_FIELD.xMin;
-  return ((c.x - CLOUD_FIELD.xMin + t * c.speed) % span) + CLOUD_FIELD.xMin;
+  return ((c.x - CLOUD_FIELD.xMin + t * c.speed) % SPAN) + CLOUD_FIELD.xMin;
 }
 
 // ───────────────────────── 云的形状与图集（纯函数，node 里也能跑） ─────────────────────────
@@ -82,79 +164,104 @@ export function cloudAt(c: Cloud, t: number): number {
 export const CLOUD_TEX = { w: 768, h: 336 } as const;
 export const CLOUD_ASPECT = CLOUD_TEX.h / CLOUD_TEX.w;
 /** 图集的排布：列 × 行（形状 s 在第 s % cols 列、第 floor(s / cols) 行；行 0 在图集最下面）。 */
-export const CLOUD_ATLAS = { cols: 4, rows: 2 } as const;
-/** 平底在格子里的高度（以云宽为单位）：底下留一点空白，边缘永远是透明的。 */
+export const CLOUD_ATLAS = { cols: 4, rows: 3 } as const;
+/** 云底最低处在格子里的高度（以云宽为单位）：底下留一点空白，边缘永远是透明的。 */
 export const CLOUD_BASE_Y = 0.02;
-/** 平底的起伏幅度（云宽的比例，峰峰值）：不是一条尺子线。 */
-export const CLOUD_BASE_WAVE = 0.028;
-/** 阴影带的厚度：占该处云高（沿着瓣的外形）的这么多，所以整朵云只有下面约四分之一是阴影。 */
-export const CLOUD_SHADE_FRAC = 0.24;
+/** 云底的起伏幅度（占云高 top − base 的比例，峰峰值上限）：两个倍频的噪声，不是一条直线。 */
+export const CLOUD_BASE_WAVE = 0.5;
+/** 外缘的两倍频噪声幅度：占该瓣半径的比例（15–25 %）。 */
+export const CLOUD_EDGE_NOISE = 0.2;
+/** 三个色调占不透明面积的目标比例（暖白 / 冷白 / 蓝灰）：阈值按每朵云自己的"暗度"分位数定，所以大小云、高低云的三色比例都一样。 */
+export const CLOUD_TONE_SHARE = { warm: 0.55, cool: 0.28, shade: 0.17 } as const;
 
 /** 格子坐标：x 以云宽为 1，y 向上、同样的单位（格子的上沿 y = CLOUD_ASPECT）。 */
 export type Blob = { cx: number; cy: number; r: number };
-export type Wisp = { cx: number; cy: number; rx: number; ry: number };
 export type CloudShape = {
-  /** 云瓣：一排互相重叠的圆，大小差别明显。 */
+  /** 主瓣：互相重叠的圆，大小差别明显（高耸积云是几层堆起来的）。 */
   blobs: Blob[];
-  /** 絮：细长的椭圆，贴在云的两侧（有的连着、有的断开）。 */
-  wisps: Wisp[];
-  /** 平底：最高的那个圆底（max(cy − r)）。所有圆都在这条线上被切平（带起伏）。 */
+  /** 小凸起：长在主瓣上缘的小圆（花椰菜的小疙瘩），让轮廓不是一串光滑的馒头。 */
+  bumps: Blob[];
+  /** 云底基准：最底下一排主瓣里最高的那个圆底（max(cy − r)）。云底线在它之上带起伏（见 CLOUD_BASE_WAVE），不是平的。 */
   base: number;
-  /** 填缝矩形：下边 = base，上边 = 最低的那个圆心（min cy），左右 = 最左 / 最右圆心。都是从圆推出来的。 */
+  /** 填缝矩形：下边 = base，上边 = 最底一排里最低的圆心，左右 = 最底一排最左 / 最右圆心。都是从圆推出来的。 */
   rect: { x0: number; x1: number; y0: number; y1: number };
-  /** 云的最高点（max(cy + r)，含絮）。 */
+  /** 最底一排的主瓣数（排在 blobs 的最前面）。 */
+  ground: number;
+  /** 云的最高点（max(cy + r)，含凸起）。 */
   top: number;
 };
 
 /**
- * 第 shape 种云。大云（0–3）：5–7 个瓣，中间大两头小，其中一个再放大 35 %，高矮不齐；小云（4–7）：5–6 个较矮的瓣。
- * 相邻瓣的圆心距 ≤ 1.3 × 较小的半径（互相叠住连成一体，但上缘有明显的凹口，不是一个光滑的馒头）；絮的数量 = shape % 3。
+ * 第 shape 种云。大云（0–3）：5–7 个瓣，中间大两头小，其中一个再放大 35 %，高矮不齐；小云（4–7）：5–6 个较矮的瓣；
+ * 8 是高耸的积云：底下一排 4 瓣，往上堆三层越来越窄。
+ * 相邻瓣的圆心距 ≤ 1.3 × 较小的半径（互相叠住连成一体，但上缘有明显的凹口）；每个够大的瓣上缘再长 1–2 个小凸起。
  */
 export function cloudShape(shape: number): CloudShape {
   const rnd = mulberry32(1000 + shape * 77);
-  const small = shape >= LARGE_SHAPES;
-  const n = small ? 5 + (shape % 2) : 5 + (shape % 3);
-  const boost = Math.floor(n * (0.3 + 0.4 * rnd()));
+  const tower = shape === TOWER_SHAPE;
+  const small = shape >= LARGE_SHAPES && !tower;
   const raw: Blob[] = [];
-  let x = 0;
-  for (let i = 0; i < n; i++) {
-    const bell = 0.3 + 0.7 * Math.sin((Math.PI * (i + 0.5)) / n);
-    const r = 0.2 * bell * (0.8 + 0.4 * rnd()) * (i === boost ? 1.35 : 1) * (small ? 0.8 : 1);
-    if (i > 0) {
-      const prev = raw[i - 1]!;
-      x += (1.0 + 0.3 * rnd()) * Math.min(prev.r, r);
+  let ground = 0;
+  if (tower) {
+    const rows: [number, number, number][] = [
+      [0.0, 0.18, 0.18], [0.3, 0.2, 0.24], [0.62, 0.19, 0.22], [0.9, 0.17, 0.17], // 底排
+      [0.28, 0.48, 0.24], [0.56, 0.46, 0.22], // 二层
+      [0.36, 0.74, 0.2], [0.56, 0.78, 0.17], // 三层
+      [0.45, 0.98, 0.15], // 顶
+    ];
+    ground = 4;
+    for (const [cx, cy, r] of rows) {
+      const j = 0.9 + 0.2 * rnd();
+      raw.push({ cx: cx + (rnd() - 0.5) * 0.03, cy: cy + (rnd() - 0.5) * 0.03, r: r * j });
     }
-    raw.push({ cx: x, cy: r * (small ? 0.62 + 0.2 * rnd() : 0.7 + 0.25 * rnd()), r });
+  } else {
+    const n = small ? 5 + (shape % 2) : 5 + (shape % 3);
+    const boost = Math.floor(n * (0.3 + 0.4 * rnd()));
+    let x = 0;
+    for (let i = 0; i < n; i++) {
+      const bell = 0.3 + 0.7 * Math.sin((Math.PI * (i + 0.5)) / n);
+      const r = 0.2 * bell * (0.8 + 0.4 * rnd()) * (i === boost ? 1.35 : 1) * (small ? 0.8 : 1);
+      if (i > 0) {
+        const prev = raw[i - 1]!;
+        x += (1.0 + 0.3 * rnd()) * Math.min(prev.r, r);
+      }
+      raw.push({ cx: x, cy: r * (small ? 0.62 + 0.2 * rnd() : 0.7 + 0.25 * rnd()), r });
+    }
+    ground = n;
   }
-  const base0 = Math.max(...raw.map((b) => b.cy - b.r));
-  const left0 = Math.min(...raw.map((b) => b.cx - b.r));
-  const right0 = Math.max(...raw.map((b) => b.cx + b.r));
-  const rawWisps: Wisp[] = [];
-  const side = rnd() < 0.5 ? -1 : 1;
-  for (let j = 0; j < shape % 3; j++) {
-    const rx = 0.05 + 0.05 * rnd();
-    const ry = 0.018 + 0.01 * rnd();
-    const edge = side * (j % 2 === 0 ? 1 : -1) < 0 ? left0 : right0;
-    const dir = edge === left0 ? -1 : 1;
-    rawWisps.push({ cx: edge + dir * rx * (0.1 + 0.5 * rnd()), cy: base0 + (0.35 + 0.35 * rnd()) * 0.2, rx, ry });
-  }
-  // 归一化：整体缩放并居中，留出边距，保证格子四边永远是透明的
-  const left = Math.min(left0, ...rawWisps.map((w) => w.cx - w.rx));
-  const right = Math.max(right0, ...rawWisps.map((w) => w.cx + w.rx));
-  const top0 = Math.max(...raw.map((b) => b.cy + b.r), ...rawWisps.map((w) => w.cy + w.ry));
-  const s = Math.min(0.92 / (right - left), (CLOUD_ASPECT - CLOUD_BASE_Y - 0.05) / (top0 - base0));
+  // 小凸起：主瓣上缘（偏上方的弧上）的小圆，圆心在瓣内 0.8 r 处，凸出瓣外约 0.15–0.35 r
+  const rawBumps: Blob[] = [];
+  const rMax = Math.max(...raw.map((b) => b.r));
+  raw.forEach((b, i) => {
+    if (b.r < 0.45 * rMax || (tower && i < ground)) return;
+    const k = 2 + Math.floor(rnd() * 2);
+    for (let q = 0; q < k; q++) {
+      const th = rad(25 + 130 * rnd());
+      const br = b.r * (0.38 + 0.17 * rnd());
+      rawBumps.push({ cx: b.cx + Math.cos(th) * b.r * 0.8, cy: b.cy + Math.sin(th) * b.r * 0.8, r: br });
+    }
+  });
+  const base0 = Math.max(...raw.slice(0, ground).map((b) => b.cy - b.r));
+  const all0 = [...raw, ...rawBumps];
+  const left = Math.min(...all0.map((b) => b.cx - b.r));
+  const right = Math.max(...all0.map((b) => b.cx + b.r));
+  const top0 = Math.max(...all0.map((b) => b.cy + b.r));
+  // 归一化：整体缩放并居中，留出边距（再留出外缘噪声的余量），保证格子四边永远是透明的
+  const s = Math.min(0.9 / (right - left), (CLOUD_ASPECT - CLOUD_BASE_Y - 0.06) / (top0 - base0));
   const ox = (1 - (right - left) * s) / 2;
   const X = (v: number) => (v - left) * s + ox;
   const Y = (v: number) => (v - base0) * s + CLOUD_BASE_Y;
   const blobs = raw.map((b) => ({ cx: X(b.cx), cy: Y(b.cy), r: b.r * s }));
-  const wisps = rawWisps.map((w) => ({ cx: X(w.cx), cy: Y(w.cy), rx: w.rx * s, ry: w.ry * s }));
-  const base = Math.max(...blobs.map((b) => b.cy - b.r));
+  const bumps = rawBumps.map((b) => ({ cx: X(b.cx), cy: Y(b.cy), r: b.r * s }));
+  const g = blobs.slice(0, ground);
+  const base = Math.max(...g.map((b) => b.cy - b.r));
   return {
     blobs,
-    wisps,
+    bumps,
     base,
-    rect: { x0: Math.min(...blobs.map((b) => b.cx)), x1: Math.max(...blobs.map((b) => b.cx)), y0: base, y1: Math.min(...blobs.map((b) => b.cy)) },
-    top: Math.max(...blobs.map((b) => b.cy + b.r), ...wisps.map((w) => w.cy + w.ry)),
+    rect: { x0: Math.min(...g.map((b) => b.cx)), x1: Math.max(...g.map((b) => b.cx)), y0: base, y1: Math.min(...g.map((b) => b.cy)) },
+    ground,
+    top: Math.max(...blobs.map((b) => b.cy + b.r), ...bumps.map((b) => b.cy + b.r)),
   };
 }
 
@@ -179,61 +286,95 @@ function vnoise(x: number, y: number): number {
 
 const bytes = (hex: number): [number, number, number] => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
 
+/** 云底线：这一列（x 以云宽为 1）的云底高度。两个倍频的噪声，峰峰值 ≤ CLOUD_BASE_WAVE × 云高。 */
+export function cloudFloor(sh: CloudShape, x: number, seed: number): number {
+  const H = sh.top - sh.base;
+  // 噪声的横向尺度跟着最底一排的宽度走（高耸积云的底排很窄，按云宽取频率的话整个底排只看到噪声的一小段）
+  const xs = x * (0.7 / (sh.rect.x1 - sh.rect.x0));
+  return sh.base + H * CLOUD_BASE_WAVE * (0.7 * vnoise(xs * 5.5 + seed, 3.1) + 0.3 * vnoise(xs * 17 + seed * 2, 7.7));
+}
+
+const cloudCache = new Map<string, Uint8Array>();
+
 /**
  * 画一朵云的 RGBA 像素（行 0 是格子的最下一行，DataTexture 不翻转）。
- * 两个值：FLAT.cloud 和下面偏冷的 FLAT.cloudShade。阴影只在下面约四分之一，分界线跟着云瓣的外形走（每一列的阴影厚度
- * 是该列云高的 CLOUD_SHADE_FRAC），再带噪声起伏；平底也带起伏（CLOUD_BASE_WAVE），外缘带两个倍频的噪声。
- * 每个像素的 RGB 都写成云色（包括透明处），所以双线性 / mipmap 采样不会在边缘混进黑边；alpha 只有约 1 像素的软边。
+ * 外缘：每个瓣的有向距离再加两个倍频的噪声（幅度 CLOUD_EDGE_NOISE × 该瓣半径），所以边缘是毛的；
+ * 云底：没有平底，云底线是两个倍频的噪声（cloudFloor）；没有"絮"（细长的水平小椭圆，曾在云底两侧戳出 2–3 像素高的尖刺）。
+ * 内部三个色调（FLAT.cloud 暖白 / FLAT.cloudCool 冷白 / FLAT.cloudShade 蓝灰）按噪声摆：
+ *   每个像素归属"最靠里的那个圆"，在圆内的位置越低、越靠右（背离太阳的一侧，太阳在屏幕左边）越暗，再加两个倍频的噪声，
+ *   所以每个瓣有自己的亮顶暗底，瓣与瓣交界处出现暗缝，而不是整朵云一条暗带。
+ * 每个像素的 RGB 都写成色调（包括透明处），所以双线性 / mipmap 采样不会在边缘混进黑边；alpha 有约 1 像素的软边，
+ * 着色器里再用 fwidth 做真正的抗锯齿混合。结果按 (shape, w, h) 缓存：调用方不许改它。
  */
 export function cloudPixels(shape: number, w: number = CLOUD_TEX.w, h: number = CLOUD_TEX.h): Uint8Array {
+  const key = `${shape}:${w}:${h}`;
+  const hit = cloudCache.get(key);
+  if (hit) return hit;
   const sh = cloudShape(shape);
-  const lit = bytes(FLAT.cloud);
+  const warm = bytes(FLAT.cloud);
+  const cool = bytes(FLAT.cloudCool);
   const dim = bytes(FLAT.cloudShade);
   const out = new Uint8Array(w * h * 4);
   const seed = shape * 13.7;
-  const px = 1 / w; // 一个像素的宽（云宽为 1）
+  const px = 1 / w;
+  const circles = [...sh.blobs, ...sh.bumps];
+  const rMean = sh.blobs.reduce((a, b) => a + b.r, 0) / sh.blobs.length;
+  const H = sh.top - sh.base;
+  const f1 = 1.3 / rMean; // 噪声倍频：周期约一个瓣半径的 0.8 倍和 0.25 倍
+  const f2 = 4.2 / rMean;
+  const ghK = shape === TOWER_SHAPE ? 0.7 : 0.2; // 高耸积云由许多小瓣堆成，每个小瓣都有暗底，要靠整体的高度项把上半部提亮
+  const dark = new Float32Array(w * h); // 每个像素的"暗度" D（越大越暗）
+  const ds: number[] = []; // 不透明像素的 D，用来取分位数
   for (let i = 0; i < w; i++) {
     const x = (i + 0.5) * px;
-    // 这一列里云的最高处：各瓣圆顶的上包络（絮也算）；列外没有云就等于平底
-    let colTop = sh.base;
-    for (const b of sh.blobs) {
-      const dx = x - b.cx;
-      if (Math.abs(dx) < b.r) colTop = Math.max(colTop, b.cy + Math.sqrt(b.r * b.r - dx * dx));
-    }
-    for (const q of sh.wisps) {
-      const dx = (x - q.cx) / q.rx;
-      if (Math.abs(dx) < 1) colTop = Math.max(colTop, q.cy + q.ry * Math.sqrt(1 - dx * dx));
-    }
-    const wave = (vnoise(x * 9 + seed, 5.5) - 0.5) * CLOUD_BASE_WAVE * 0.7 + (vnoise(x * 26 + seed * 2, 8.2) - 0.5) * CLOUD_BASE_WAVE * 0.3;
-    const shadeH = CLOUD_SHADE_FRAC * (colTop - sh.base);
+    const floor = cloudFloor(sh, x, seed);
     for (let j = 0; j < h; j++) {
       const y = (j + 0.5) * px;
-      // 外缘：圆的并集 + 填缝矩形的有向距离，再加两个倍频的噪声（周期约 0.07 和 0.025 个云宽）；絮的噪声小一些，免得被啃断
-      const dn = (vnoise(x * 14 + seed, y * 14) - 0.5) * 0.02 + (vnoise(x * 40, y * 40 + seed) - 0.5) * 0.006;
-      let d = Infinity;
-      for (const b of sh.blobs) d = Math.min(d, Math.hypot(x - b.cx, y - b.cy) - b.r);
-      d = Math.min(d, Math.max(sh.rect.x0 - x, x - sh.rect.x1, y - sh.rect.y1));
-      d += dn;
-      for (const q of sh.wisps) d = Math.min(d, (Math.hypot((x - q.cx) / q.rx, (y - q.cy) / q.ry) - 1) * Math.min(q.rx, q.ry) + dn * 0.4);
-      // 平底：y 低于 base（带起伏）的部分被切掉
-      const floorDist = y - sh.base - wave;
-      const cover = Math.min(0.5 - d * w * 0.8, 0.5 + floorDist * w * 0.8);
+      // 外缘噪声（约 −1..1）
+      const nz = (vnoise(x * f1 + seed, y * f1) - 0.5) * 2.2 + (vnoise(x * f2 - seed, y * f2 + seed) - 0.5) * 1.5;
+      let d = Math.max(sh.rect.x0 - x, x - sh.rect.x1, y - sh.rect.y1) + CLOUD_EDGE_NOISE * rMean * nz;
+      let own = circles[0]!;
+      let ownD = Infinity;
+      for (const b of circles) {
+        const raw = Math.hypot(x - b.cx, y - b.cy) - b.r;
+        d = Math.min(d, raw + CLOUD_EDGE_NOISE * b.r * nz);
+        if (raw < ownD) {
+          ownD = raw;
+          own = b;
+        }
+      }
+      // 云底：噪声的云底线以下切掉
+      const cover = Math.min(0.5 - d * w * 0.8, 0.5 + (y - floor) * w * 0.8);
       const alpha = Math.max(0, Math.min(1, cover));
-      // 阴影：沿着瓣的外形的下部，分界线带噪声，并跟着平底一起起伏
-      const shaded = y - sh.base < shadeH + wave * 0.6 + (vnoise(x * 9 + seed, 3.0) - 0.5) * 0.03 + (vnoise(x * 30, y * 30) - 0.5) * 0.01;
-      const c = shaded ? dim : lit;
+      // 暗度：在所属圆里越低越暗、越靠右越暗；再加整朵云的高度项和噪声
+      const v = Math.max(-1.6, Math.min(1.6, (y - own.cy) / own.r));
+      const u = Math.max(-1, Math.min(1, (x - own.cx) / own.r));
+      const gh = Math.max(0, Math.min(1, (y - sh.base) / H));
+      const D = -0.42 * v + 0.16 * u + ghK * (0.55 - gh) + 0.5 * (vnoise(x * f1 * 0.8 + 31 + seed, y * f1 * 0.8) - 0.5) + 0.18 * (vnoise(x * f2 * 0.8 + 57, y * f2 * 0.8 + seed) - 0.5);
+      dark[j * w + i] = D;
       const o = (j * w + i) * 4;
-      out[o] = c[0];
-      out[o + 1] = c[1];
-      out[o + 2] = c[2];
       out[o + 3] = Math.round(alpha * 255);
+      if (alpha >= 0.5) ds.push(D);
     }
   }
+  ds.sort((p, q) => p - q);
+  const tCool = ds[Math.floor(ds.length * CLOUD_TONE_SHARE.warm)]!;
+  const tShade = ds[Math.floor(ds.length * (CLOUD_TONE_SHARE.warm + CLOUD_TONE_SHARE.cool))]!;
+  for (let k = 0; k < w * h; k++) {
+    const D = dark[k]!;
+    const c = D > tShade ? dim : D > tCool ? cool : warm;
+    out[k * 4] = c[0];
+    out[k * 4 + 1] = c[1];
+    out[k * 4 + 2] = c[2];
+  }
+  cloudCache.set(key, out);
   return out;
 }
 
+let atlasCache: Uint8Array | null = null;
 /** 整张图集（所有形状拼在一起）的像素；行 0 在最下面。 */
 export function cloudAtlasPixels(): Uint8Array {
+  if (atlasCache) return atlasCache;
   const { w, h } = CLOUD_TEX;
   const { cols, rows } = CLOUD_ATLAS;
   const W = w * cols;
@@ -244,12 +385,13 @@ export function cloudAtlasPixels(): Uint8Array {
     const r0 = Math.floor(s / cols) * h;
     for (let j = 0; j < h; j++) out.set(cell.subarray(j * w * 4, (j + 1) * w * 4), ((r0 + j) * W + c0) * 4);
   }
+  atlasCache = out;
   return out;
 }
 
 /**
- * 所有云合并成一个几何（一次绘制）：每朵云 4 个顶点。position 是相对云锚点的偏移（平底在 y = 0 之上 CLOUD_BASE_Y 个云宽处的格子下沿）；
- * aAnchor = (x0, 平底高度, z, 漂移速度)，顶点着色器用共享的时间 uniform 算出当前的 x；aShape = 形状序号；uv 是格子内 0..1（已按 flip 镜像）。
+ * 所有云合并成一个几何（一次绘制）：每朵云 4 个顶点。position 是相对云锚点的偏移（云底基准在 y = 0 之上 CLOUD_BASE_Y 个云宽处的格子下沿）；
+ * aAnchor = (x0, 云底高度, z, 漂移速度)，顶点着色器用共享的时间 uniform 算出当前的 x；aShape = 形状序号；uv 是格子内 0..1。
  * 朝北（法线 −z，面向建筑）：从建筑往南看，屏幕右边是 −x，所以格子的 u 从 +x 侧长到 −x 侧。
  */
 export function cloudGeometry(clouds: Cloud[]): THREE.BufferGeometry {
@@ -271,7 +413,7 @@ export function cloudGeometry(clouds: Cloud[]): THREE.BufferGeometry {
     ];
     for (const [x, y, u, v] of corners) {
       pos.push(x, y, 0);
-      uv.push(c.flip ? 1 - u : u, v);
+      uv.push(u, v);
       anchor.push(c.x, c.y, c.z, c.speed);
       shape.push(c.shape);
     }
@@ -393,13 +535,15 @@ varying vec2 vLocal;
 ${PAINT_GLSL}
 void main() {
 	vec4 t = texture2D(map, vAtlas);
-	if (t.a < 0.5) discard;
+	float aaw = max(fwidth(t.a) * 0.75, 0.02);
+	float cover = smoothstep(0.5 - aaw, 0.5 + aaw, t.a);
+	if (cover < 0.004) discard;
 	vec3 outgoingLight = t.rgb;
 	float cloudMod = paintWashM(vLocal * vec2(4.0, 1.8), 0.0) * uPaintAmt.x * ${CLOUD_WASH_K.toFixed(1)} + paintGrain(gl_FragCoord.xy) * uPaintAmt.y;
 	outgoingLight *= 1.0 - ${CLOUD_BIAS.toFixed(2)} * uPaint;
 	cloudMod = min(cloudMod, max(0.0, 0.97 / max(max(outgoingLight.r, outgoingLight.g), max(outgoingLight.b, 0.004)) - 1.0));
 	outgoingLight *= 1.0 + cloudMod * uPaint;
-	gl_FragColor = vec4(outgoingLight, 1.0);
+	gl_FragColor = vec4(outgoingLight, cover);
 	#include <colorspace_fragment>
 }
 `;
@@ -648,13 +792,15 @@ export function createOutdoor(scene: THREE.Scene): Animated {
   const cloudMat = new THREE.ShaderMaterial({
     name: "cloud",
     fog: false,
+    transparent: true, // 边缘抗锯齿混合；depthWrite 关掉，云之间的先后由合并网格里的顺序（远的先画）决定
+    depthWrite: false,
     uniforms: { map: { value: cloudAtlasTexture() }, uTime: cloudTime, ...PAINT_UNIFORMS },
     vertexShader: CLOUD_VERT,
     fragmentShader: CLOUD_FRAG,
   });
   const clouds = new THREE.Mesh(cloudGeometry(cloudLayout(CLOUD_SEED)), cloudMat);
   clouds.name = "clouds";
-  clouds.renderOrder = -1;
+  clouds.renderOrder = -1; // 透明队列里最先画（天空球在不透明队列里更早）
   clouds.frustumCulled = false; // 位置在着色器里算，包围球不可信
   scene.add(clouds);
 
