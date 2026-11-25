@@ -77,7 +77,8 @@ export const SHEER_FOLD = { lo: 0.28, hi: 0.62, noise: 0.12, wash: 0.6, broad: 0
  * amount = 笔触向下一色带混合的最大比例；widthM = 笔触全宽的近似值（m），用来按屏幕上的像素宽度淡出（窄于约 1.5 px 就消失，免得混叠，和板缝的淡出一样）。
  * 第 4 轮：窗边台面、柜台背板、墙裙底板各有自己的槽位（woodCounter / woodPanel / woodWainscot）和变体，见下面的 COUNTER_BOARD / VBOARD。
  */
-export const PLANK_BOARD = { tone: 0.35, amount: 0.6, halfMin: 0.06, halfMax: 0.1, wave: 0.035, widthM: 0.04 } as const;
+/** 第 4 轮 4b：每块板的色调幅度 0.35 → 0.315（−10 %）：全景图左下角的地板读成拼花地板。 */
+export const PLANK_BOARD = { tone: 0.315, amount: 0.6, halfMin: 0.06, halfMax: 0.1, wave: 0.035, widthM: 0.04 } as const;
 
 /**
  * 窗边台面（"counter" 变体，planks 的逻辑只画朝上的面）：3 块沿墙的长板（板宽 = 台面进深 / 3，行从台面前沿对齐），端缝约每 joint m 一道；
