@@ -6,7 +6,19 @@ import { FLAT } from "./palette";
 export const OUTLINE_PX = 1.6;
 export const OUTLINE_MAX_WORLD = 0.03;
 
+/**
+ * 描边随距离变细：视空间深度 ≤ near 时宽度系数 1，≥ far 时 minScale，之间按 smoothstep。
+ * 远处的椅子有 7 根细杆、每根两条墨线，不变细就融成一团暗色。上面的世界尺寸上限照旧生效（取两者较小）。
+ */
+export const OUTLINE_FADE = { near: 4, far: 9, minScale: 0.5 } as const;
+/** 与着色器里的同一条曲线（测试用）。 */
+export function outlineDistanceScale(depth: number): number {
+  const t = Math.min(1, Math.max(0, (depth - OUTLINE_FADE.near) / (OUTLINE_FADE.far - OUTLINE_FADE.near)));
+  return 1 + (OUTLINE_FADE.minScale - 1) * (t * t * (3 - 2 * t));
+}
+
 const uniforms = {
+  uOutlineFade: { value: new THREE.Vector3(OUTLINE_FADE.near, OUTLINE_FADE.far, OUTLINE_FADE.minScale) },
   uOutlineNdc: { value: (OUTLINE_PX * 2) / 720 }, // 屏幕高度方向上的 NDC 宽度，与分辨率无关
   uOutlineAspect: { value: 16 / 9 },
   uOutlineMaxWorld: { value: OUTLINE_MAX_WORLD },
@@ -68,7 +80,7 @@ export function injectOutlineVertex(src: string): string {
   return src
     .replace(
       "#include <common>",
-      "#include <common>\nattribute vec3 outlineNormal;\nuniform float uOutlineNdc;\nuniform float uOutlineAspect;\nuniform float uOutlineMaxWorld;",
+      "#include <common>\nattribute vec3 outlineNormal;\nuniform float uOutlineNdc;\nuniform float uOutlineAspect;\nuniform float uOutlineMaxWorld;\nuniform vec3 uOutlineFade;",
     )
     .replace(
       "#include <project_vertex>",
@@ -77,7 +89,8 @@ export function injectOutlineVertex(src: string): string {
 	vec4 oClip = projectionMatrix * vec4(normalize(normalMatrix * outlineNormal), 0.0);
 	vec2 oDir = oClip.xy / max(length(oClip.xy), 1e-6);
 	float worldPerNdc = gl_Position.w / projectionMatrix[1][1];
-	float ndc = min(uOutlineNdc, uOutlineMaxWorld / max(worldPerNdc, 1e-4));
+	float oScale = mix(1.0, uOutlineFade.z, smoothstep(uOutlineFade.x, uOutlineFade.y, gl_Position.w));
+	float ndc = min(uOutlineNdc * oScale, uOutlineMaxWorld / max(worldPerNdc, 1e-4));
 	gl_Position.xy += oDir * vec2(1.0 / uOutlineAspect, 1.0) * ndc * gl_Position.w;
 }`,
     );
@@ -92,7 +105,7 @@ export function outlineMaterial(): THREE.MeshBasicMaterial {
       Object.assign(shader.uniforms, uniforms);
       shader.vertexShader = injectOutlineVertex(shader.vertexShader);
     };
-    material.customProgramCacheKey = () => "outline-v1";
+    material.customProgramCacheKey = () => "outline-v2";
   }
   return material;
 }

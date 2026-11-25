@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { injectOutlineVertex, outlineHull, outlineMaterial, withOutlineNormals } from "./outline";
+import { injectOutlineVertex, outlineDistanceScale, outlineHull, outlineMaterial, withOutlineNormals } from "./outline";
 import { FLAT } from "./palette";
 
 describe("outline", () => {
@@ -35,6 +35,22 @@ describe("outline", () => {
     expect(hull.receiveShadow).toBe(false);
     expect((hull.material as THREE.Material).side).toBe(THREE.BackSide);
     expect(hull.geometry.getAttribute("outlineNormal").count).toBe(hull.geometry.getAttribute("position").count);
+  });
+  it("thins with distance: full width up to 4 m, half width from 9 m, smooth in between, and the shader uses the same constants", () => {
+    expect(outlineDistanceScale(0.5)).toBe(1);
+    expect(outlineDistanceScale(4)).toBe(1);
+    expect(outlineDistanceScale(9)).toBeCloseTo(0.5, 12);
+    expect(outlineDistanceScale(30)).toBeCloseTo(0.5, 12);
+    expect(outlineDistanceScale(6.5)).toBeCloseTo(0.75, 12);
+    let prev = 1;
+    for (let d = 4; d <= 9; d += 0.25) {
+      const v = outlineDistanceScale(d);
+      expect(v).toBeLessThanOrEqual(prev + 1e-12);
+      prev = v;
+    }
+    const src = injectOutlineVertex("#include <common>\n#include <project_vertex>");
+    expect(src).toContain("smoothstep(uOutlineFade.x, uOutlineFade.y, gl_Position.w)");
+    expect(src).toContain("min(uOutlineNdc * oScale, uOutlineMaxWorld");
   });
   it("throws when the vertex shader anchors are missing", () => {
     expect(() => injectOutlineVertex("void main() {}")).toThrow();
