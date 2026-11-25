@@ -85,7 +85,7 @@ export const PLANK_BOARD = { tone: 0.315, amount: 0.6, halfMin: 0.06, halfMax: 0
  * toneK / strokeK = 相对地板的每块板色调幅度 / 木纹笔触强度（地板 = 1）。台面离眼睛近，要比地板弱（评审：约地板的 70 %），不能和海抢。
  * 板行与端缝的原点来自 layout.ts 的 BOARDS（世界坐标，台面矩形的 z0），板宽 / 缝宽沿用地板的缝宽与加深比例。
  */
-export const COUNTER_BOARD = { boards: 3, joint: 2.5, seam: { line: 0.014, darken: 0.3 }, toneK: 0.8, strokeK: 1.6, farK: 0.55, grain: 1.0, wash: 2.2, band: 0.6, fibre: { along: 3.0, across: 95, amp: 2.0 }, fibre2: { across: 300, amp: 0.9 }, strokes: { min: 3, range: 3 }, halfMin: 0.014, halfMax: 0.03, widthM: 0.012 } as const;
+export const COUNTER_BOARD = { boards: 3, joint: 2.5, seam: { line: 0.014, darken: 0.3 }, toneK: 0.8, strokeK: 1.25, farK: 0.55, grain: 1.0, wash: 2.2, band: 0.6, fibre: { along: 3.0, across: 95, amp: 1.6 }, fibre2: { across: 300, amp: 0.9 }, strokes: { min: 3, range: 3 }, halfMin: 0.014, halfMax: 0.03, widthM: 0.012 } as const;
 /**
  * 竖向板（"vboards" 柜台背板、"wainscot" 墙裙底板）：每块板按板序号向本槽位的 lit 或 deep 色混合 0–tone，再画 1–3 条竖向细笔触（板上的位置、宽度、轻微起伏由板序号哈希）。
  * 板序号沿墙的水平方向：板缝 = 世界坐标 (u − origin) / pitch − phase 的整数线。
