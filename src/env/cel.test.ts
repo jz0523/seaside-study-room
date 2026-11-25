@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { CEL_AMBIENT, PAINT_GLSL, PAINT_UNIFORMS, celFor, celMaterial, injectFragment, injectVertex, setPaint } from "./cel";
+import { CEL_AMBIENT, PAINT_GLSL, PAINT_UNIFORMS, PLASTER_SLOTS, PLASTER_WASH_CUT, WOOD_GRAIN, celFor, celMaterial, injectFragment, injectVertex, setPaint } from "./cel";
 import { SLOTS } from "./palette";
 
 const FRAG = "#include <common>\nvoid main() {\n\tvec3 outgoingLight = vec3(0.0);\n\t#include <normal_fragment_begin>\n\t#include <opaque_fragment>\n}";
@@ -94,8 +94,8 @@ describe("cel material", () => {
     expect(celFor("fabricCream").defines ?? {}).not.toHaveProperty("CEL_SHEER");
     expect(celFor("woodHoney").defines).not.toHaveProperty("CEL_SHEER");
   });
-  it("the program cache key was bumped for the injected source (cel-v7)", () => {
-    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v7");
+  it("the program cache key was bumped for the injected source (cel-v8)", () => {
+    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v8");
   });
   it("separates the shadow fraction from N·L: shadow edge = smoothstep(0.15, 0.85, key / N·L), terminator = smoothstep(0.02, 0.12, N·L), never a threshold on the product", () => {
     const out = injectFragment(FRAG);
@@ -104,6 +104,22 @@ describe("cel material", () => {
     expect(out).toContain("float celSun = smoothstep(0.15, 0.85, celShadow) * smoothstep(0.02, 0.12, celNL);");
     // 受光权重不再对 key 本身取阈值（#else 分支是没有平行光时的退路）
     expect(out.slice(0, out.indexOf("#else"))).not.toContain("smoothstep(uCelAt");
+  });
+  it("wood grain is stretched along the wood at least 8:1 and is half as strong on lit surfaces (the terrace deck read as 30-60 px cloud stains)", () => {
+    expect(WOOD_GRAIN.across / WOOD_GRAIN.along).toBeGreaterThanOrEqual(8);
+    expect(WOOD_GRAIN.litScale).toBe(0.5);
+    const out = injectFragment(FRAG);
+    expect(out).toContain("paintNoise(vec2(celQ.x * 0.50, celQ.y * 22.0))");
+    expect(out).toContain("* uPaintAmt.z * mix(1.0, 0.50, celSun);");
+  });
+  it("plaster (wall, ceiling) gets 20 % less wash through a per-material uniform; every other slot keeps 1", () => {
+    expect(PLASTER_WASH_CUT).toBeCloseTo(0.2, 9);
+    expect([...PLASTER_SLOTS].sort()).toEqual(["ceiling", "wall"]);
+    for (const s of ["wall", "ceiling"] as const) expect(celMaterial(s).userData.cel.uniforms.uWashK.value).toBeCloseTo(0.8, 9);
+    for (const s of ["floor", "woodHoney", "fabricCream", "deck"] as const) expect(celMaterial(s).userData.cel.uniforms.uWashK.value).toBe(1);
+    const out = injectFragment(FRAG);
+    expect(out).toContain("float celMod = paintWash(celQ) * uPaintAmt.x * uWashK;");
+    expect(out).toContain("uniform float uWashK;");
   });
   it("the shared noise hash has no sin() (large arguments gave hard straight edges on the GPU) and the wash can be called without screen derivatives", () => {
     expect(PAINT_GLSL).not.toMatch(/\bsin\s*\(/);

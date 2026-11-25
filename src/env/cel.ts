@@ -42,6 +42,15 @@ export const CEL_SOFT = 0.02;
  */
 export const PAINT = { wash: 0.42, grain: 0.2, wood: 0.55 } as const;
 
+/**
+ * 木纹噪声的形状：沿木头方向（celQ.x）每米 along 个周期、垂直方向 across 个周期，比值 ≥ 8:1 才读成"木纹"而不是"云斑"；
+ * litScale = 受光面上木纹强度的倍数（受光时暗纹是向 shade 带混合，反差最大，第 2 轮评审里露台的亮甲板读成 30–60 像素宽的云状污渍，再减半）。
+ */
+export const WOOD_GRAIN = { along: 0.5, across: 22, litScale: 0.5 } as const;
+/** 灰泥槽位（墙、天花板）的晕染幅度再减的比例：第 2 轮评审里 wall.png 仍读成"旧皮革"。 */
+export const PLASTER_WASH_CUT = 0.2;
+export const PLASTER_SLOTS: ReadonlySet<SlotName> = new Set(["wall", "ceiling"]);
+
 export type CelVariant = "plain" | "wood" | "planks" | "sheer";
 /** 木地板拼缝：板宽、缝宽、端缝间距（m）、缝的加深比例，以及缝从多远开始淡出、到多远消失（m）。 */
 export const PLANKS = { width: 0.18, line: 0.012, joint: 1.6, darken: 0.16, fadeNear: 6, fadeFar: 16 } as const;
@@ -122,6 +131,7 @@ uniform float uCelSoft;
 uniform vec3 uCelAmbient;
 uniform vec4 uPlank;
 uniform vec2 uPlankFade;
+uniform float uWashK;
 varying vec3 vCelWorld;
 ` + PAINT_GLSL;
 
@@ -151,11 +161,11 @@ const FRAG_BODY = /* glsl */ `
 	// 把世界坐标投到这个面所在的平面上：朝上 / 朝下的面用 xz，朝东西的面用 zy，朝南北的面用 xy
 	vec3 celA = abs(celN);
 	vec2 celQ = celA.y > 0.5 ? vCelWorld.xz : (celA.x > 0.5 ? vCelWorld.zy : vCelWorld.xy);
-	float celMod = paintWash(celQ) * uPaintAmt.x;
+	float celMod = paintWash(celQ) * uPaintAmt.x * uWashK;
 	#if defined(CEL_WOOD) || defined(CEL_PLANKS)
 	// 木纹：沿 celQ.x 方向拉长的笔触。变暗的那一半不是标量压暗（那会把 #fbe0b2 拉成灰褐色），而是向本槽位的下一个色带混合：
 	// 受光时混向 shade、在 shade 带时混向 deep，所以纹路越深越橙；deep 带没有下一档，退回温和的标量。变亮的一半仍是标量。强度约为原来的 2/3。
-	float celGrain = (paintNoise(vec2(celQ.x * 0.7, celQ.y * 22.0)) - 0.5) * uPaintAmt.z;
+	float celGrain = (paintNoise(vec2(celQ.x * ${WOOD_GRAIN.along.toFixed(2)}, celQ.y * ${WOOD_GRAIN.across.toFixed(1)})) - 0.5) * uPaintAmt.z * mix(1.0, ${WOOD_GRAIN.litScale.toFixed(2)}, celSun);
 	vec3 celNext = mix(mix(celCol, uDeep * diffuseColor.rgb, celAmb), uShade * diffuseColor.rgb, celSun);
 	celCol = mix(celCol, celNext, clamp(-celGrain * 1.6, 0.0, 1.0) * uPaint);
 	celMod += (max(celGrain, 0.0) + min(celGrain, 0.0) * (1.0 - max(celSun, celAmb))) * 0.67;
@@ -184,7 +194,7 @@ export function injectFragment(src: string): string {
   return out;
 }
 
-type CelUniforms = { uLit: { value: THREE.Color }; uShade: { value: THREE.Color }; uDeep: { value: THREE.Color } };
+type CelUniforms = { uLit: { value: THREE.Color }; uShade: { value: THREE.Color }; uDeep: { value: THREE.Color }; uWashK: { value: number } };
 
 function build(slot: SlotName, variant: CelVariant, map: THREE.Texture | null): THREE.MeshLambertMaterial {
   const c = SLOTS[slot];
@@ -194,6 +204,7 @@ function build(slot: SlotName, variant: CelVariant, map: THREE.Texture | null): 
     uLit: { value: new THREE.Color(c.lit) },
     uShade: { value: new THREE.Color(c.shade) },
     uDeep: { value: new THREE.Color(c.deep) },
+    uWashK: { value: PLASTER_SLOTS.has(slot) ? 1 - PLASTER_WASH_CUT : 1 },
   };
   m.userData.cel = { slot, variant, uniforms };
   if (variant === "wood") m.defines = { CEL_WOOD: "" };
@@ -205,7 +216,7 @@ function build(slot: SlotName, variant: CelVariant, map: THREE.Texture | null): 
     shader.fragmentShader = injectFragment(shader.fragmentShader);
   };
   // 注入的源码对所有水彩材质都一样（defines 已经在 three 自己的缓存键里）；改了注入内容要改这个版本号。
-  m.customProgramCacheKey = () => "cel-v7";
+  m.customProgramCacheKey = () => "cel-v8";
   return m;
 }
 
