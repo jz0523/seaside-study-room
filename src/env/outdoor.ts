@@ -439,8 +439,11 @@ const SKY_WASH_K = 1.6;
 /** 渐变走完时 k 的上限：留一点余量，让高天的晕染两个方向都能起伏（k = 1 会把一半的晕染 clamp 掉，高天变成平涂）。 */
 const SKY_K_MAX = 0.88;
 const SKY_WASH_PALE = 0.25;
-const SKY_WASH_MID = 1.3;
-const SKY_WASH_FINE = 1.3;
+const SKY_WASH_MID = 0.65; // 最低频的一层：原 1.3，减半（实测 40–80 像素的圆斑读成豹纹）
+/** 晕染沿方位角横向拉长约 2:1：每圈的格子数（整数，噪声沿方位角周期回绕，所以北边没有接缝）。原来两层在地平线附近各是每弧度约 20 / 32.5 格。 */
+const SKY_WASH_CELLS_MID = 63; // 每弧度约 10 格（竖向仍是约 20 格）
+const SKY_WASH_CELLS_FINE = 102; // 每弧度约 16 格（竖向约 32.5 格）
+const SKY_WASH_FINE = 1.7;
 /** 云（近白色）上只能往暗处调制：晕染小一点，否则整朵云发灰。 */
 const CLOUD_WASH_K = 0.3; // 原 0.4，同样约减半（绝对幅度）
 /**
@@ -477,26 +480,27 @@ float skyHash(vec2 p) {
 	h ^= h >> 16u;
 	return float(h >> 8u) / 16777216.0;
 }
-float skyNoise(vec2 p) {
+// 沿 x 方向周期为 period（整数格）的值噪声：x 是方位角方向，格点序号对 period 取模，所以 ±π 处连续
+float skyHashP(vec2 i, float period) { return skyHash(vec2(mod(i.x, period), i.y)); }
+float skyNoiseP(vec2 p, float period) {
 	vec2 i = floor(p);
 	vec2 f = fract(p);
 	vec2 u = f * f * (3.0 - 2.0 * f);
-	return mix(mix(skyHash(i), skyHash(i + vec2(1.0, 0.0)), u.x), mix(skyHash(i + vec2(0.0, 1.0)), skyHash(i + vec2(1.0, 1.0)), u.x), u.y);
+	return mix(mix(skyHashP(i, period), skyHashP(i + vec2(1.0, 0.0), period), u.x), mix(skyHashP(i + vec2(0.0, 1.0), period), skyHashP(i + vec2(1.0, 1.0), period), u.x), u.y);
 }
 void main() {
 	vec3 dir = normalize(vDir);
 	// 渐变在仰角约 12.7°（dir.y = 0.22）处走完：从窗里能看到的天只到十几度（实测坐在长桌位，窗上沿是仰角 12.8°），原来的 pow(dir.y, 0.55) 在这个范围内 k 到不了 0.5，
 	// 天顶的深蓝从来没有上过屏
 	float k = ${SKY_K_MAX.toFixed(2)} * pow(clamp(dir.y / 0.22, 0.0, 1.0), 0.85);
-	// 晕染坐标：视线方向的体视投影（保角：处处各向同性，天顶没有接缝，地平线附近也不会被拉成横条），
-	// 一个单位约 0.2 弧度（屏幕上约 140 像素）；贴在天上而不是屏幕上
-	vec2 q = 5.0 * dir.xz / (1.0 + max(dir.y, -0.3));
+	// 晕染坐标：横向是方位角、竖向是体视投影的径向距离（地平线附近竖向每弧度约 5 个单位；天顶没有接缝，因为只用径向距离和周期回绕的方位角）。
+	// 横向的格子比竖向宽约一倍，所以晕染读成横向的笔触而不是圆斑；贴在天上而不是屏幕上
+	float azim = atan(dir.x, dir.z);
+	float rad = 5.0 * length(dir.xz) / (1.0 + max(dir.y, -0.3));
 	// 晕染不是把颜色变暗，而是沿"地平线 → 天顶"的渐变前后挪：同一片天里有的地方蓝得深一点、有的地方浅一点，
 	// 颜料洇开的感觉，色相始终在色板的两端之间；地平线上（k = 0）仍然精确是地平线色，和 scene.background 接得上。
-	// 两个倍频：周期约 35 像素和约 21 像素的软斑（blotch 20–40 像素）（水彩的"洇"），没有 20 像素以下的细倍频（那是砂纸感），也没有大尺度的明暗（那像第二层云）
-	const mat2 r2 = mat2(0.5, 0.866, -0.866, 0.5);
-	const mat2 r3 = mat2(0.9397, -0.342, 0.342, 0.9397);
-	float skyWash = (skyNoise(r2 * q * 4.0 + 7.0) - 0.5) * ${SKY_WASH_MID.toFixed(2)} + (skyNoise(r3 * q * 6.5 + 19.0) - 0.5) * ${SKY_WASH_FINE.toFixed(2)};
+	// 两个倍频（竖向周期约 35 / 21 像素、横向约两倍宽）的软笔触（水彩的"洇"），没有 20 像素以下的细倍频（那是砂纸感），也没有大尺度的明暗（那像第二层云）
+	float skyWash = (skyNoiseP(vec2(azim * ${(SKY_WASH_CELLS_MID / (2 * Math.PI)).toFixed(4)}, rad * 4.0 + 7.0), ${SKY_WASH_CELLS_MID.toFixed(1)}) - 0.5) * ${SKY_WASH_MID.toFixed(2)} + (skyNoiseP(vec2(azim * ${(SKY_WASH_CELLS_FINE / (2 * Math.PI)).toFixed(4)} + 19.0, rad * 6.5 + 19.0), ${SKY_WASH_CELLS_FINE.toFixed(1)}) - 0.5) * ${SKY_WASH_FINE.toFixed(2)};
 	// 往浅（地平线色）一侧的起伏压到 SKY_WASH_PALE：高天的 k 已经接近上限，深蓝一侧没有余地，浅一侧不压的话就是深蓝底上一片片发白的雾斑，像第二层云
 	skyWash = skyWash < 0.0 ? skyWash * ${SKY_WASH_PALE.toFixed(2)} : skyWash;
 	k = clamp(k + skyWash * uPaintAmt.x * ${SKY_WASH_K.toFixed(2)} * uPaint, 0.0, 1.0);
@@ -510,8 +514,11 @@ void main() {
 `;
 
 /**
- * 云：一个合并的网格，顶点着色器里按共享时间漂移（x = 锚点 x 在云场里绕回），片元着色器从图集取色、alpha < 0.5 丢弃；
- * 水彩层加纸纹和一点晕染（晕染坐标是格子内的 uv，每朵云各自一份）。uPaint = 0 时输出正好是图集里的色板值。
+ * 云：一个合并的网格，顶点着色器里按共享时间漂移（x = 锚点 x 在云场里绕回），片元着色器从图集取色。
+ * 边缘做真正的抗锯齿混合：图集 alpha 的 0.5 等值线两侧用 fwidth(alpha) 宽的 smoothstep 换成覆盖率，输出 alpha = 覆盖率
+ * （材质 transparent、depthWrite = false；云在天空球之后、其余一切之前画——天空球是不透明的先画，云排在透明队列最前，
+ * 窗框、窗帘、藤叶等近处的东西靠深度测试挡住云，远海在地平线以下，和云不在屏幕同一处）。
+ * 水彩层加纸纹和一点晕染（晕染坐标是格子内的 uv，每朵云各自一份）。uPaint = 0 时内部输出正好是图集里的色板值。
  */
 export const CLOUD_VERT = /* glsl */ `
 uniform float uTime;

@@ -441,7 +441,11 @@ describe("sky and cloud shaders", () => {
     expect(k(13)).toBeGreaterThanOrEqual(0.87);
     expect(k(17)).toBeGreaterThan(0.87);
     // 晕染坐标来自视线方向，不是屏幕坐标；解析坐标、不用屏幕导数（导数在球的三角形边上有折角）
-    expect(SKY_FRAG).toContain("vec2 q = 5.0 * dir.xz / (1.0 + max(dir.y, -0.3))");
+    // 横向是方位角（沿 x 周期回绕，北边无接缝）、竖向是体视投影的径向距离：横向的格子比竖向宽约 2 倍，读成横向笔触
+    expect(SKY_FRAG).toContain("float azim = atan(dir.x, dir.z);");
+    expect(SKY_FRAG).toContain("float rad = 5.0 * length(dir.xz) / (1.0 + max(dir.y, -0.3));");
+    expect(SKY_FRAG).toContain("float skyHashP(vec2 i, float period)");
+    expect(SKY_FRAG).toContain("skyHash(vec2(mod(i.x, period), i.y))");
     expect(SKY_FRAG).toContain("k = clamp(k + skyWash * uPaintAmt.x");
     expect(SKY_FRAG).toContain("float k = 0.88 * pow("); // 渐变上限留余量，高天的晕染两个方向都能起伏
     const main = SKY_FRAG.slice(SKY_FRAG.indexOf("void main"));
@@ -450,7 +454,11 @@ describe("sky and cloud shaders", () => {
     // 晕染的噪声用整数哈希（uint 运算，格点值处处精确一致）：共用的 fract 型哈希在回绕点上会让同一个格点从相邻两个格子里算出相差 1.0 的值，天上出现直边
     expect(main).not.toContain("paintNoise(");
     expect(SKY_FRAG).toContain("uvec2 u = uvec2(ivec2(p));");
-    expect(SKY_FRAG).toContain("skyNoise(r2 * q * 4.0 + 7.0)");
+    // 最低频的一层（竖向 4.0）：每弧度横向约 10 格 vs 竖向约 20 格 = 2:1；幅度 0.65（原 1.3 的一半）
+    expect(SKY_FRAG).toContain("skyNoiseP(vec2(azim * 10.0268, rad * 4.0 + 7.0), 63.0)");
+    expect(SKY_FRAG).toContain("* 0.65 + (skyNoiseP(");
+    expect(Math.round(10.0268 * 2 * Math.PI)).toBe(63); // 周期是整数格，正好绕一圈
+    expect(Math.round(16.2338 * 2 * Math.PI)).toBe(102);
     expect(SKY_FRAG).not.toMatch(/sin\s*\(dot/);
   });
   it("the cloud shaders drift from a shared time uniform and per-vertex speed, discard the transparent texels, and gate paint by uPaint", () => {
