@@ -83,8 +83,17 @@ declare global {
      * covered = 被真模型取代的布局 id（座位 / 障碍物）；graybox = 灰盒实际画了占位盒的布局 id。两者不能有交集（端到端测试核对）。
      */
     __assets(): { loaded: boolean; ids: string[]; covered: string[]; graybox: string[] };
-    /** 对画面中心连续做 200 次拾取（pickAt），返回平均每次多少毫秒（悬停每帧做一次，这是它的开销）。 */
+    /** 对画面中心连续做 200 次拾取（pickAt），返回平均每次多少毫秒（悬停每 HOVER_EVERY 帧做一次，这是它的开销）。灯光门的 pickCostMaxMs 读它。 */
     __pickCost(): number;
+    /**
+     * 帧代价：在当前机位连续渲染 n 帧（n > 10），每帧渲染后强制同步、用 performance.now() 计时，丢掉前 10 帧，返回中位数和 p95（毫秒）。
+     * 这是"这一帧的 CPU 提交 + GPU 执行"的近似，不含合成和垂直同步（rAF 的帧间隔量到的是显示器的刷新周期，不是开销）。
+     * sync = 计时终点。默认 "readPixels"：读回 1×1 像素，GPU 必须先把这一帧画完才有像素可读。
+     * "finish" = gl.finish()，只留着做对照：在 Chrome（ANGLE / D3D11，Intel Arc）上它不等 GPU——实测（2026-11-25）library-overview 0.1–0.3 ms、
+     * 连 ?ref=1 的参考场景也是 0.0–0.1 ms，读数与场景无关，量到的只是 CPU 提交；同样的三处用 readPixels 是 3.8 / 3.0 / 1.4 ms。
+     * performance.now() 在这里的分辨率是 0.1 ms。只读：不动模拟、不动环境时钟，画的就是当前这一帧。灯光门的 frameCostMaxMs 读它。
+     */
+    __frameCost(n?: number, sync?: "finish" | "readPixels"): { medianMs: number; p95Ms: number };
   }
 }
 
@@ -139,6 +148,7 @@ const HOOK_NAMES = [
   "__uiText",
   "__assets",
   "__pickCost",
+  "__frameCost",
 ] as const;
 
 const toPoints = (o: Record<string, { x: number; y: number; z: number }>): Record<string, Point> =>
@@ -316,6 +326,24 @@ export function installHooks(ctx: HookContext): () => void {
     const t0 = performance.now();
     for (let i = 0; i < 200; i++) ctx.pickAt(x, y);
     return (performance.now() - t0) / 200;
+  };
+  window.__frameCost = (n = 90, sync = "readPixels") => {
+    const WARMUP = 10; // 头几帧里有着色器编译、缓冲区上传和上一帧没画完的排队
+    if (!(n > WARMUP)) throw new Error(`__frameCost: n must be > ${WARMUP}`);
+    const gl = renderer.getContext();
+    const px = new Uint8Array(4);
+    const ms: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const t0 = performance.now();
+      ctx.render();
+      if (sync === "finish") gl.finish();
+      else gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); // 紧跟 render：同一个任务内绘图缓冲区还在
+      const dt = performance.now() - t0;
+      if (i >= WARMUP) ms.push(dt);
+    }
+    ms.sort((a, b) => a - b);
+    const mid = ms.length >> 1;
+    return { medianMs: ms.length % 2 ? ms[mid]! : (ms[mid - 1]! + ms[mid]!) / 2, p95Ms: ms[Math.ceil(ms.length * 0.95) - 1]! };
   };
 
   return () => {

@@ -4,6 +4,7 @@ import { celFor } from "../env/cel";
 import { outlineHull } from "../env/outline";
 import { FLAT, NO_CAST_SLOTS, NO_OUTLINE_SLOTS } from "../env/palette";
 import { type AssetLibrary, type AssetPart } from "./assets";
+import { buildPickIndex, type PickIndex } from "./pick";
 import { type Placement } from "./placements";
 
 export type StaticBatch = {
@@ -12,6 +13,11 @@ export type StaticBatch = {
   outline: THREE.Mesh | null;
   /** 真正并进批次的摆放的 replaces id（库里缺的资产不在内）：调用方据此决定灰盒跳过哪些占位盒。 */
   covered: Set<string>;
+  /**
+   * 拾取索引：并进批次的每件摆放一条（包围盒 + 逆变换 + 资产局部三角面），给 world/pick.ts 的 pickFurniture 用。
+   * 拾取家具走它，不要把 meshes 交给 Raycaster（合并后的网格只能逐个三角面去试）。
+   */
+  pick: PickIndex;
 };
 
 /** 只留 position / normal 的非索引副本：合并要求所有几何体属性一致。 */
@@ -68,5 +74,5 @@ export function buildStaticBatch(lib: AssetLibrary, placements: Placement[]): St
     outline = outlineHull(all);
     group.add(outline);
   }
-  return { group, meshes, outline, covered };
+  return { group, meshes, outline, covered, pick: buildPickIndex(lib, placements) };
 }

@@ -353,9 +353,10 @@ async function checkSeatedView(c, seat) {
 }
 
 // 窗边座位（group "win"）：必须有一把从当前位置点得中（转镜头找）、悬停出 pointer 光标和入座提示、点了能坐下，入座后朝向和眼高正确。
-// 正常页上它们是真模型（家具批次网格），降级页上是灰盒椅子；两边跑的是同一段。座位 id 和坐标都不写死：按 group 从 __world() 取。
-// 为什么要单独一步：前面的 Hover / Click to sit 挑的是"第一个点得中的 study 座位"——如果窗边椅一把都点不中（例如批次网格没进拾取目标），
-// 它会悄悄绕到长桌座位，整个脚本照样全绿（最终审查的变异 N）。
+// 正常页上它们是真模型（家具批次，拾取走 src/world/pick.ts 的拾取索引，不走 Raycaster），降级页上是灰盒椅子（Raycaster）；两边跑的是同一段。
+// 座位 id 和坐标都不写死：按 group 从 __world() 取。
+// 为什么要单独一步：前面的 Hover / Click to sit 挑的是"第一个点得中的 study 座位"——如果窗边椅一把都点不中（例如批次没进拾取目标、
+// 或 pickFurniture 什么都打不中），它会悄悄绕到长桌座位，整个脚本照样全绿（最终审查的变异 N；M2b Task 1 用"pickFurniture 恒返回 null"又证了一次）。
 async function stepWindowSeat(c, what) {
   const wins = c.world.seats.filter((x) => x.group === "win");
   check(wins.length > 0, `the layout has window seats (group "win"): ${wins.length}`);

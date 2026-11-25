@@ -125,6 +125,11 @@
       "date": "2026-11-25",
       "what": "library-overview budget: trianglesMax 150000 -> 300000. callsMax (60) and every lighting check unchanged",
       "why": "project owner's decision at the end of M2a. 150000 was a conservative guess made before any final-quality art existed; the M2a sample (one window wall at final quality: 8 sheer curtains, about 1240 ivy leaves, 8 chairs, the counter, lamps, vases, books, the merged outline hull of about 26000 triangles) already reads 55 draw calls and 116002 triangles, so the full scene cannot fit. Measured headroom at that load: steady frame time about 4.2 ms; on the integrated GPU (Intel Arc) 20 s with hovering gave 4751 frames, p99 6.4 ms, max 16 ms, no long tasks. The owner chose to keep the leaves and curtains as accepted by the critic and to raise the limit; the real criterion stays 60 fps on the integrated GPU, to be measured when M2b is furnished (cut geometry then if it is not met). callsMax is to be re-derived in the M2b plan (55 of 60 used)."
+    },
+    {
+      "date": "2026-11-25",
+      "what": "NEW check types (gate.mjs) on library-overview: \"pickCostMaxMs\": 0.5 (reads __pickCost(): mean ms of 200 picks at the screen centre) and \"frameCostMaxMs\": 8 (reads __frameCost(): median ms over 80 frames after 10 warm-up frames; p95 is printed, not judged; a median <= 0.5 ms fails as implausible). No existing check, band or limit changed",
+      "why": "M2b Task 1. Neither cost had a gate: hover picking ran a Raycaster over the merged furniture batches, and the '4.2 ms frame time' quoted in the previous entry was the 240 Hz vsync interval, not a cost. Both checks depend on the GPU: baseline GPU is Intel Arc (the harness default --force_low_power_gpu), 1280x720, device pixel ratio 1, AC power. PICK, before (Raycaster over batch.meshes; __pickCost x3): library-overview 2.055 / 1.854 / 1.822 ms, seated-window 1.792 / 1.808 / 1.746, third-person 1.846 / 1.859 / 1.795. After (per-placement boxes + the placement's own triangles, src/world/pick.ts): library-overview 0.147 / 0.133 / 0.172, seated-window 0.121 / 0.187 / 0.139, third-person 0.168 / 0.129 / 0.138; inside the gate (measured right after the other checks) 0.216 / 0.237 / 0.266 over 3 gate runs. What is left is the Raycaster over the shell, the trims and the graybox: ?assets=fail (no batch at all) reads the same 0.13-0.25. 0.5 is the plan's target, about 2x the gate reading. FRAME: the plan's gl.finish() does NOT wait for the GPU in Chrome here (ANGLE / D3D11): it read 0.1-0.3 ms on library-overview and 0.0-0.1 ms on the ?ref=1 scene, independent of the scene, so __frameCost ends its timer with a 1x1 gl.readPixels instead (the same call with no render in between costs 0.3 ms). Readings, median / p95 in ms, 3 runs each. library-overview (55 draw calls, 116002 triangles): 4.80 / 5.50, 5.10 / 5.60, 4.40 / 5.10 on a fresh page; settling to 4.0-4.5 / 4.4-5.0 after about 400 frames (3 pages x 8 runs; the first run on each page read 4.8-5.05); inside the gate 4.05 / 4.80, 4.25 / 4.70, 4.20 / 5.10 over 3 gate runs. third-person 3.90 / 4.40, 3.75 / 4.40, 3.80 / 4.40. seated-window 4.70 / 5.50, 3.90 / 4.60, 3.90 / 4.30. ?ref=1 (7 draw calls, 6230 triangles) 2.10 / 2.60, 1.80 / 2.00, 1.90 / 2.20. With gl.finish() as the end point the same four read 0.20-2.30, 0.10-2.40, 0.10-0.20 and 0.00-0.10 (the 2.3-2.4 readings are the third run in a row, when the unfinished frames back up). By resolution (library-overview, warm): 640x360 3.0-3.2, 1280x720 3.9-4.2, 1920x1080 6.0; the paint layer off changes nothing (4.1). 8 ms is the plan's target (half of a 60 fps frame; the other half is kept for the M3 characters and the M4 interface). NOTE: the M2a sample alone already reads a median above 4 ms, which is the plan's stop-and-report line (half of this budget is used before the library is furnished); reported to the project owner in the Task 1 report"
     }
   ],
   "maxProbeSd": 10,
@@ -230,6 +235,8 @@
         "callsMax": 60,
         "trianglesMax": 300000
       },
+      "pickCostMaxMs": 0.5,
+      "frameCostMaxMs": 8,
       "perLightTable": true
     },
     "terrace": {

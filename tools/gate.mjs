@@ -1,5 +1,6 @@
 // 用法：npm run gate（会先构建；加 --allow-software 允许软件渲染）
-// 灯光门（探针读数）+ 预算门（绘制调用与三角面），按 gate.json 里的 shots 逐个机位执行。任何一条不过，退出码为 1。
+// 灯光门（探针读数）+ 预算门（绘制调用与三角面、悬停拾取代价、帧代价），按 gate.json 里的 shots 逐个机位执行。任何一条不过，退出码为 1。
+// 拾取代价和帧代价依赖显卡：基准显卡是集显 Intel Arc（lib/harness.mjs 默认 --force_low_power_gpu），阈值和 changelog 里的读数都是在它上面定的。
 // 帧哈希有两条：deterministic（__shot 之后隔 400 ms 的两帧相同 = 冻住了）和 reproducible（全新页面等 1.5 s 再 __shot，哈希与第一页相同 = 冻在固定的时刻）。
 import fs from "node:fs";
 import { serveDist, withPage } from "./lib/harness.mjs";
@@ -13,7 +14,7 @@ const allowSoftware = process.argv.includes("--allow-software");
 const gate = JSON.parse(fs.readFileSync(new URL("./gate.json", import.meta.url), "utf8"));
 
 // ── 配置校验（先于任何浏览器）──
-const SHOT_KEYS = new Set(["url", "probeSource", "probes", "ladders", "equal", "warmth", "channels", "frame", "perLightTable", "budget", "palette", "paletteTol", "deterministic", "reproducible"]);
+const SHOT_KEYS = new Set(["url", "probeSource", "probes", "ladders", "equal", "warmth", "channels", "frame", "perLightTable", "budget", "palette", "paletteTol", "deterministic", "reproducible", "pickCostMaxMs", "frameCostMaxMs"]);
 // 调色板引用的写法："槽位.带"（带为 lit / shade / deep）或 "flat.名字"。槽位 / 带 / 名字是否存在，运行时对照页面的 __palette() 校验。
 const PALETTE_REF = /^[A-Za-z][A-Za-z0-9]*[.][A-Za-z][A-Za-z0-9]*$/;
 const BANDS = ["lit", "shade", "deep"];
@@ -21,6 +22,9 @@ const DEFAULT_PALETTE_TOL = 2;
 const DETERMINISM_WAIT_MS = 400;
 const REPRO_WAIT_MS = 1500; // reproducible：第二个页面启动后先让环境动画自己跑这么久，再 __shot
 const PALETTE_SD_MAX = 1.5;
+// 帧代价读数的下限：__frameCost 靠读回像素等 GPU 画完；不等 GPU 的同步方式（例如这台机器上的 gl.finish()）读数只有 0.0–0.3 ms、与场景无关。
+// 连 ?ref=1 的参考场景也有 1.6 ms，所以中位数 ≤ 0.5 ms 只能说明没量到 GPU，按失败处理（不许"量不到所以通过"）。
+const FRAME_COST_PLAUSIBLE_MIN_MS = 0.5;
 const CHANNELS = { r: "R", g: "G", b: "B" };
 // 子对象的键：required 必须是数字，optional 可省略（给了就必须是数字），其他键一律报错（例如把 callsMax 拼成 callsmax）。
 const SUB_KEYS = {
@@ -109,6 +113,8 @@ function validate(g) {
     // reproducible：另开一个全新的页面，等 1.5 s（环境动画照常在跑）再 __shot，帧哈希必须与第一个页面的相同——
     // deterministic 只证明"__shot 之后画面冻住了"，冻在哪个时刻它不管；这一条证明 __shot 把环境定到了固定的 STILL_T，而不是"调用那一刻的时间"。只能写 true。
     if (s.reproducible !== undefined && s.reproducible !== true) errs.push(`${at}.reproducible: must be true (omit the key to skip the check)`);
+    // pickCostMaxMs：__pickCost()（画面中心 200 次拾取的平均毫秒数）的上限。frameCostMaxMs：__frameCost() 中位数（毫秒）的上限，p95 只打印。
+    for (const k of ["pickCostMaxMs", "frameCostMaxMs"]) if (s[k] !== undefined && (!isNum(s[k]) || s[k] <= 0)) errs.push(`${at}.${k}: must be a number > 0`);
     if (s.perLightTable && !s.probeSource) errs.push(`${at}.perLightTable: requires probeSource`);
     for (const [sub, { required, optional }] of Object.entries(SUB_KEYS)) {
       if (s[sub] === undefined) continue;
@@ -121,8 +127,8 @@ function validate(g) {
       for (const k of optional) if (s[sub][k] !== undefined && !isNum(s[sub][k])) errs.push(`${at}.${sub}.${k}: must be a number`);
     }
     const hasProbes = isObj(probes) && Object.keys(probes).length > 0;
-    if (!hasProbes && s.frame === undefined && s.budget === undefined && s.deterministic !== true && s.reproducible !== true)
-      errs.push(`${at}: defines no checks (needs probes, frame, budget, deterministic or reproducible)`);
+    if (!hasProbes && s.frame === undefined && s.budget === undefined && s.deterministic !== true && s.reproducible !== true && s.pickCostMaxMs === undefined && s.frameCostMaxMs === undefined)
+      errs.push(`${at}: defines no checks (needs probes, frame, budget, deterministic, reproducible, pickCostMaxMs or frameCostMaxMs)`);
   }
   return errs;
 }
@@ -279,6 +285,17 @@ async function runShot(page, name, s) {
     check(m.info.calls > 3, `${name}: ${m.info.calls} draw calls is a plausible reading (> 3)`);
     check(m.info.calls <= s.budget.callsMax, `${name}: ${m.info.calls} draw calls ≤ ${s.budget.callsMax}`);
     check(m.info.triangles <= s.budget.trianglesMax, `${name}: ${m.info.triangles} triangles ≤ ${s.budget.trianglesMax}`);
+  }
+  // 代价放在最后量：前面的检查（探针、帧哈希）已经读完，这里多画的帧不会影响它们。
+  if (s.pickCostMaxMs !== undefined) {
+    const ms = await page.evaluate(() => window.__pickCost());
+    check(ms > 0 && ms <= s.pickCostMaxMs, `${name}: hover pick costs ${ms.toFixed(3)} ms per pick ≤ ${s.pickCostMaxMs} ms (__pickCost: 200 picks at the screen centre)`);
+  }
+  if (s.frameCostMaxMs !== undefined) {
+    const c = await page.evaluate(() => window.__frameCost());
+    check(c.medianMs > FRAME_COST_PLAUSIBLE_MIN_MS, `${name}: frame cost median ${c.medianMs.toFixed(2)} ms is a plausible reading (> ${FRAME_COST_PLAUSIBLE_MIN_MS} ms; less means the timer did not wait for the GPU)`);
+    check(c.medianMs <= s.frameCostMaxMs, `${name}: frame cost median ${c.medianMs.toFixed(2)} ms ≤ ${s.frameCostMaxMs} ms (__frameCost: 80 frames, CPU submit + GPU execution, no compositing or vsync)`);
+    console.log(`  info ${name}: frame cost p95 ${c.p95Ms.toFixed(2)} ms (not judged)`);
   }
   if (s.perLightTable) {
     // 逐灯归零：只是诊断，不参与判定。调灯之前先看这张表，别心算。

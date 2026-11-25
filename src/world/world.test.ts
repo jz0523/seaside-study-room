@@ -4,7 +4,10 @@ import { DIMS, LAYOUT, SHORE, TRIM, seatById } from "../layout";
 import { shellSolidAt } from "../env/sun";
 import { buildGraybox, chairGeometries } from "./graybox";
 import { hoverRingAnchor } from "./hover";
+import { type AssetLibrary } from "./assets";
+import { buildPickIndex } from "./pick";
 import { Picker } from "./picking";
+import { type Placement } from "./placements";
 import { buildShell, wallBoxes, wallSurface } from "./shell";
 
 const wall = (id: string) => LAYOUT.walls.find((w) => w.id === id)!;
@@ -118,6 +121,41 @@ describe("Picker", () => {
   test("a wall or a table top picks nothing", () => {
     expect(look([3, 1.5, 6.8], [0, 1.5, 6.8])).toBeNull();
     expect(look([4.6, 3, 5.0], [4.6, 0, 5.0], [0, 0, -1])).toBeNull();
+  });
+
+  // 真模型（家具批次）不走 Raycaster：Picker 用批次的拾取索引（world/pick.ts）求最近命中，再和 Raycaster 对外壳 / 灰盒的第一个命中比远近。
+  describe("furniture batch through the pick index", () => {
+    const chair = (): AssetLibrary => new Map([["chair_spindle_low", [{ slot: "woodHoney", geometry: new THREE.BoxGeometry(0.42, 0.42, 0.42).toNonIndexed().translate(0, 0.21, 0), cast: true }]]]);
+    const at = (x: number, z: number): Placement => ({ asset: "chair_spindle_low", x, y: 0, z, yaw: 0.4, replaces: null });
+    const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.05, 100);
+    const pickWith = (placements: Placement[], from: [number, number, number], to: [number, number, number], up: [number, number, number] = [0, 1, 0]) => {
+      const p = new Picker(cam, { floors: shell.floors, walls: [...shell.walls, shell.ceilings], furniture: [], batch: buildPickIndex(chair(), placements), seats: LAYOUT.seats });
+      cam.up.set(...up);
+      cam.position.set(...from);
+      cam.lookAt(...to);
+      cam.updateMatrixWorld(true);
+      return p.pick(0, 0);
+    };
+    const win1 = seatById("win-1");
+
+    test("a batch chair in front of the floor picks its seat (the batch hit is nearer than the floor behind it)", () => {
+      expect(pickWith([at(win1.pos.x, win1.pos.z)], [win1.pos.x, 3, win1.pos.z], [win1.pos.x, 0, win1.pos.z], [0, 0, -1])).toEqual({ kind: "seat", seatId: "win-1" });
+      // 同一条视线、没有那把椅子：打到的是地面
+      expect(pickWith([], [win1.pos.x, 3, win1.pos.z], [win1.pos.x, 0, win1.pos.z], [0, 0, -1])?.kind).toBe("floor");
+    });
+
+    test("batch furniture that is not within a seat's pick radius picks nothing, not the floor under it", () => {
+      expect(pickWith([], [1.2, 3, 6.5], [1.2, 0, 6.5], [0, 0, -1])?.kind).toBe("floor");
+      expect(pickWith([at(1.2, 6.5)], [1.2, 3, 6.5], [1.2, 0, 6.5], [0, 0, -1])).toBeNull();
+    });
+
+    test("a batch chair behind a wall is not picked (the wall is the first hit); from inside the room the same chair is", () => {
+      // 长桌 B 上离 (10.6, 5.95) 最近的座位：从休息室隔着中墙的实心段看过去，和从自习室里看过去
+      const seat = LAYOUT.seats.reduce((a, b) => (Math.hypot(b.pos.x - 10.6, b.pos.z - 5.95) < Math.hypot(a.pos.x - 10.6, a.pos.z - 5.95) ? b : a));
+      const target: [number, number, number] = [seat.pos.x, 0.3, seat.pos.z];
+      expect(pickWith([at(seat.pos.x, seat.pos.z)], [15.5, 1.0, seat.pos.z + 0.05], target)).toBeNull();
+      expect(pickWith([at(seat.pos.x, seat.pos.z)], [seat.pos.x + 1.5, 1.0, seat.pos.z + 0.05], target)).toEqual({ kind: "seat", seatId: seat.id });
+    });
   });
 
   test("a seat hidden behind a wall is not picked", () => {

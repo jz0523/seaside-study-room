@@ -4,6 +4,7 @@ import { buildStaticBatch } from "./batch";
 import { type AssetLibrary, type AssetPart } from "./assets";
 import { type Placement } from "./placements";
 import { celFor } from "../env/cel";
+import { pickFurniture } from "./pick";
 
 const box = (w: number, h: number, d: number, x = 0, y = h / 2, z = 0) => {
   const g = new THREE.BoxGeometry(w, h, d).toNonIndexed().translate(x, y, z);
@@ -146,5 +147,56 @@ describe("buildStaticBatch", () => {
     const b = buildStaticBatch(lib(), []);
     expect(b.meshes).toHaveLength(0);
     expect(b.outline).toBeNull();
+    expect(b.pick.count).toBe(0);
+  });
+
+  it("pick covers exactly the placements that went into the batch (assets missing from the library have no entry)", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const b = buildStaticBatch(lib(), [pl("counter_window", 0, 0), pl("chair_spindle_low", 1, 0), pl("lamp_brass", 2, 0), pl("counter_window", 3, 0)]);
+    expect([...b.pick.placement]).toEqual([1, 2]);
+    warn.mockRestore();
+  });
+
+  // 拾取换了实现（world/pick.ts），语义不许变：对同一批摆放，b.pick 的最近命中 = 对批次网格用 Raycaster 的第一个命中。
+  // 批次的顶点是变换后再存成单精度的世界坐标，所以距离只要求差 < 1e-4 m（与双精度暴力法的 1e-6 比对在 pick.test.ts）。
+  it("pick gives the same first hit as a Raycaster over the batch meshes (all parts: glow, no-cast and no-outline ones too)", () => {
+    const l = lib();
+    l.set("counter_window", [
+      { slot: "woodHoney", geometry: box(1.6, 0.66, 0.5), cast: true },
+      { slot: "woodPanel", geometry: box(1.5, 0.3, 0.02, 0, 0.2, -0.26), cast: false, line: false },
+    ]);
+    l.set("curtain_l", [{ slot: "fabricSheer", geometry: box(0.5, 2, 0.1), cast: true }]);
+    const placements: Placement[] = [
+      pl("counter_window", 2, 2, 0.4),
+      { asset: "lamp_brass", x: 2.2, y: 0.66, z: 2.1, yaw: 1.3, replaces: null },
+      pl("curtain_l", 1, 3.5, -0.8),
+      pl("chair_spindle_low", 2, 1.2, 2.5),
+      pl("chair_spindle_low", 3.1, 1.4, -1.1),
+      pl("chair_spindle_low", 0.8, 1.6, 0.2),
+    ];
+    const b = buildStaticBatch(l, placements);
+    const ray = new THREE.Raycaster();
+    let seed = 12345;
+    const r = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+    let hits = 0;
+    let misses = 0;
+    for (let i = 0; i < 1500; i++) {
+      const o = new THREE.Vector3(r() * 4, r() * 2.5, r() * 4);
+      const p = placements[Math.floor(r() * placements.length)]!;
+      const d = new THREE.Vector3(p.x + (r() - 0.5) * 1.2, p.y + r() * 1.2, p.z + (r() - 0.5) * 1.2).sub(o).normalize();
+      ray.set(o, d);
+      const want = ray.intersectObjects(b.meshes, false)[0];
+      const got = pickFurniture(b.pick, o, d);
+      if (!want) {
+        misses++;
+        expect(got).toBeNull();
+        continue;
+      }
+      hits++;
+      expect(got).not.toBeNull();
+      expect(Math.abs(got!.distance - want.distance)).toBeLessThan(1e-4);
+    }
+    expect(hits).toBeGreaterThan(500);
+    expect(misses).toBeGreaterThan(200);
   });
 });

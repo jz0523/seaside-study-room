@@ -67,8 +67,9 @@ async function boot(): Promise<App> {
   const picker = new Picker(camera, {
     floors: shell.floors,
     walls: [...shell.walls, shell.ceilings, ...architecture],
-    // 家具目标：批次网格（真模型）+ 剩下的灰盒；描边外壳不在里面
-    furniture: [...(batch?.meshes ?? []), ...(graybox ? [graybox] : [])],
+    // 家具目标：剩下的灰盒交给 Raycaster；真模型（批次）走拾取索引，批次网格和描边外壳都不进 Raycaster
+    furniture: graybox ? [graybox] : [],
+    batch: batch?.pick ?? null,
     seats: refMode ? [] : LAYOUT.seats,
   });
   // 阴影贴图只在 scene.ts 里手动更新过一次（autoUpdate = false）。WebGL 上下文丢失再恢复后贴图是空的，
@@ -138,10 +139,12 @@ async function boot(): Promise<App> {
     return DIMS.eyeStand + (seatedEye - DIMS.eyeStand) * s.sit;
   };
 
-  // 悬停拾取每 HOVER_EVERY 帧做一次，其余帧沿用上一次的结果：家具批次网格没有 BVH，射线要逐个三角面去试。
-  // 实测（2026-11-25 最终审查，__pickCost，library-overview / seated-window / third-person）：一次拾取 2.0–2.4 ms，
-  // 每 3 帧一次摊下来约 0.7 ms——已经超过这里原先给自己定的每帧 0.5 ms 预算（当初的 0.9 ms / 0.3 ms 是家具还少的时候量的）。
-  // M2b 铺满家具之前要改成对代理体（包围盒）拾取或加 BVH，并把 __pickCost 接进 gate，让这个数有门看着。
+  // 悬停拾取每 HOVER_EVERY 帧做一次，其余帧沿用上一次的结果。
+  // 实测（2026-11-25，M2b Task 1，集显 Intel Arc，__pickCost，library-overview / seated-window / third-person）：
+  // 改之前（Raycaster 对合并后的家具批次逐个三角面去试）一次拾取 1.75–2.06 ms；家具批次改走拾取索引（world/pick.ts：逐件包围盒粗筛 +
+  // 该件自己的三角面）之后 0.12–0.20 ms（gate 里紧跟在别的检查后面量是 0.22–0.27 ms）。剩下的几乎全是 Raycaster 对外壳、建筑细部和灰盒的开销：
+  // ?assets=fail（没有批次）读数相同。这个数现在有门看着：tools/gate.json 的 pickCostMaxMs = 0.5。
+  // HOVER_EVERY 先保持 3：等 M2b 铺满之后量过再决定要不要改回每帧。
   const HOVER_EVERY = 3;
   let hoverTick = 0;
   let hoverSeat: string | null = null;

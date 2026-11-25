@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { type Seat, type Vec2 } from "../layout";
 import { FIXTURES } from "./fixtures";
+import { pickFurniture, type PickIndex } from "./pick";
 
 export type Pick = { kind: "seat"; seatId: string } | { kind: "floor"; point: Vec2 } | null;
 
@@ -9,8 +10,13 @@ export type PickTargets = {
   floors: THREE.Object3D[];
   /** 墙和天花板：只挡住射线，从不被选中。 */
   walls: THREE.Object3D[];
-  /** 家具（现在是占位盒，以后是真家具）：射线打到它时，按落点就近映射到座位。 */
+  /** 家具里交给 Raycaster 的那部分（灰盒占位盒）：射线打到它时，按落点就近映射到座位。 */
   furniture: THREE.Object3D[];
+  /**
+   * 家具里的真模型（合并成批次的那些）：不交给 Raycaster，用批次的拾取索引求最近命中（world/pick.ts），语义同上。
+   * 没有批次（参考模式、家具加载失败）时不给或给 null。
+   */
+  batch?: PickIndex | null;
   seats: Seat[];
 };
 
@@ -45,18 +51,27 @@ export class Picker {
     return null;
   }
 
-  /** ndcX, ndcY ∈ [-1, 1]，y 向上为正。调用前相机的 matrixWorld 必须是最新的。只看射线打到的第一个面。 */
+  /**
+   * ndcX, ndcY ∈ [-1, 1]，y 向上为正。调用前相机的 matrixWorld 必须是最新的。只看射线打到的第一个面：
+   * Raycaster 对外壳 / 建筑细部 / 灰盒的第一个命中，和拾取索引对家具批次的最近命中，两者取更近的那个（一样远时算前者）。
+   */
   pick(ndcX: number, ndcY: number): Pick {
     this.ray.setFromCamera(this.ndc.set(ndcX, ndcY), this.camera);
     const first = this.ray.intersectObjects(this.targets, true)[0];
-    if (!first) return null;
-    const role = this.roleOf(first.object);
-    if (role === "floor") return { kind: "floor", point: { x: first.point.x, z: first.point.z } };
-    if (role !== "furniture") return null;
+    const hit = this.t.batch ? pickFurniture(this.t.batch, this.ray.ray.origin, this.ray.ray.direction) : null;
+    let point: { x: number; z: number };
+    if (hit && (!first || hit.distance < first.distance)) point = hit.point;
+    else {
+      if (!first) return null;
+      const role = this.roleOf(first.object);
+      if (role === "floor") return { kind: "floor", point: { x: first.point.x, z: first.point.z } };
+      if (role !== "furniture") return null;
+      point = first.point;
+    }
     let best: Seat | null = null;
     let bestD = Infinity;
     for (const s of this.t.seats) {
-      const d = Math.hypot(s.pos.x - first.point.x, s.pos.z - first.point.z);
+      const d = Math.hypot(s.pos.x - point.x, s.pos.z - point.z);
       if (d < bestD) {
         bestD = d;
         best = s;

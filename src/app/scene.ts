@@ -33,7 +33,7 @@ export type SceneHandles = {
   ref: RefPlacement;
   /** 天空、云、沙滩和海；参考模式下是空环境。 */
   outdoor: Animated;
-  /** 家具 GLB 按槽位合并后的批次；没加载（参考模式、加载失败）时为 null。拾取器的家具目标 = batch.meshes + graybox。 */
+  /** 家具 GLB 按槽位合并后的批次；没加载（参考模式、加载失败）时为 null。拾取器的家具目标 = batch.pick（拾取索引，不是 batch.meshes）+ graybox。 */
   batch: StaticBatch | null;
   /** 家具库是否加载成功（失败 = 全部灰盒）。 */
   assetsLoaded: boolean;
