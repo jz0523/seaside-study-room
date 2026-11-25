@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { CEL_AMBIENT, PAINT_UNIFORMS, celFor, celMaterial, injectFragment, injectVertex, setPaint } from "./cel";
+import { CEL_AMBIENT, PAINT_GLSL, PAINT_UNIFORMS, celFor, celMaterial, injectFragment, injectVertex, setPaint } from "./cel";
 import { SLOTS } from "./palette";
 
 const FRAG = "#include <common>\nvoid main() {\n\tvec3 outgoingLight = vec3(0.0);\n\t#include <opaque_fragment>\n}";
@@ -65,5 +65,10 @@ describe("cel material", () => {
     expect(cap).toBeGreaterThan(0);
     expect(cap).toBeLessThan(out.indexOf("celCol * (1.0 + celMod * uPaint)"));
     expect(out).toContain("0.97 /");
+  });
+  it("the shared noise hash has no sin() (large arguments gave hard straight edges on the GPU) and the wash can be called without screen derivatives", () => {
+    expect(PAINT_GLSL).not.toMatch(/\bsin\s*\(/);
+    expect(PAINT_GLSL).toContain("float paintWashM(vec2 q, float mpp)");
+    expect(PAINT_GLSL).toContain("float paintWash(vec2 q) { return paintWashM(q, sqrt(length(dFdx(q)) * length(dFdy(q)))); }");
   });
 });

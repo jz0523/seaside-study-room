@@ -32,13 +32,13 @@ export const CEL_SOFT = 0.02;
  * 实测用 `node tools/patch.mjs <shot> --split x y 48`（sigma = 2 像素高斯模糊把方块拆成"细"= 像素减模糊、"粗"= 模糊后）。
  * 参考图：天空 细 3.2–4.8 / 粗 4.3–6.1；窗帘 6.2 / 9.7–16.8；木头 5.9–10.9 / 6.0–23.7——粗都大于细。
  * 目标和结果（library-overview、third-person 的灰泥：天花板与窗间墙，单一表面单一色带的 48 像素方块）：
- *   灰泥 细 2.2–3.4（实测 2.4–2.9）、粗 4.5–7.0（实测 4.5–6.2），每块都是粗 > 细；
- *   wood 变体的背光地板 细 3–5（实测 2.6–4.5）、粗 7–12（实测 8.2–12.1），木纹沿 x 方向（地板的长边）。
+ *   灰泥 细 2.2–3.4（实测 2.3–2.9）、粗 4.5–7.0（实测 12 块里 4.6–6.6，另有两块 3.4 / 4.4 偏低），每块都是粗 > 细；
+ *   wood 变体的背光地板 细 3–5（实测 2.0–3.8，近处偏低）、粗 7–12（实测 5.0–12.4），木纹沿 x 方向（地板的长边）。
  * 上一版只卡"24 像素内总 sd"，结果细颗粒占了大头，看起来像砂纸；现在能量主要在软斑（晕染）里，纸纹只是点缀。
  * 纸纹是 3 像素的平滑噪声掺一点 2 像素硬颗粒；晕染三个倍频（约 1.1 m / 0.4 m / 0.14 m，各转不同角度，按屏幕周期淡出）。
  * 调制的上限被压在 0.97（线性）以内，防止受光面被推过 253。
  */
-export const PAINT = { wash: 0.7, grain: 0.2, wood: 0.7 } as const;
+export const PAINT = { wash: 0.7, grain: 0.2, wood: 0.55 } as const;
 
 export type CelVariant = "plain" | "wood" | "planks";
 /** 木地板拼缝：板宽、缝宽、端缝间距（m）、缝的加深比例，以及缝从多远开始淡出、到多远消失（m）。 */
@@ -67,7 +67,13 @@ const SHARED = {
 export const PAINT_GLSL = /* glsl */ `
 uniform float uPaint;
 uniform vec3 uPaintAmt;
-float paintHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+// 不用常见的 sin 型哈希（fract 乘 43758 那种）：参数一大（天空的坐标、几十米外的墙），GPU 对同一个格点会算出不同的 sin，
+// 格子边上的值对不上，画面上出现笔直的硬边。这个哈希只用 fract 和乘加，格点值处处一致。
+float paintHash(vec2 p) {
+	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
+}
 float paintNoise(vec2 p) {
 	vec2 i = floor(p);
 	vec2 f = fract(p);
@@ -80,15 +86,17 @@ float paintGrain(vec2 frag) { return (paintNoise(frag * 0.35) - 0.5) * 0.8 + (pa
 // 不会出现沿轴的条纹或网格感；返回约 ±0.5。主要能量在 0.4 m 和 0.14 m 两层：像颜料在纸上洇开的软斑。
 // 倍频按屏幕上的周期淡出（周期 < 约 20 像素开始淡、< 5 像素消失；取两个屏幕方向导数的几何平均）：贴着掠射角的天花板和远处的墙上，
 // 细倍频被压成几个像素，会变成"细颗粒"而不是"软斑"，也会闪烁，所以直接拿掉。
-float paintWash(vec2 q) {
+// mpp 是 q 在屏幕上每像素走多少（决定细倍频何时淡出）；表面材质用屏幕导数，天空这类自己有解析坐标的传 0（不淡出）。
+// 为什么不总是用导数：导数在网格三角形的边上有折角，淡出系数随之跳变，天空球（大三角形）上会露出直线边。
+float paintWashM(vec2 q, float mpp) {
 	const mat2 r1 = mat2(0.8, -0.6, 0.6, 0.8);
 	const mat2 r2 = mat2(0.5, 0.866, -0.866, 0.5);
 	const mat2 r3 = mat2(0.9397, -0.342, 0.342, 0.9397);
-	float mpp = sqrt(length(dFdx(q)) * length(dFdy(q)));
 	float k2 = 1.0 - smoothstep(0.05, 0.2, 2.6 * mpp);
 	float k3 = 1.0 - smoothstep(0.05, 0.2, 7.0 * mpp);
 	return (paintNoise(r1 * q * 0.9) - 0.5) * 0.2 + (paintNoise(r2 * q * 2.6 + 7.0) - 0.5) * 0.4 * k2 + (paintNoise(r3 * q * 7.0 + 19.0) - 0.5) * 0.4 * k3;
 }
+float paintWash(vec2 q) { return paintWashM(q, sqrt(length(dFdx(q)) * length(dFdy(q)))); }
 `;
 
 function replaceOnce(src: string, anchor: string, replacement: string): string {
@@ -173,7 +181,7 @@ function build(slot: SlotName, variant: CelVariant, map: THREE.Texture | null): 
     shader.fragmentShader = injectFragment(shader.fragmentShader);
   };
   // 注入的源码对所有水彩材质都一样（defines 已经在 three 自己的缓存键里）；改了注入内容要改这个版本号。
-  m.customProgramCacheKey = () => "cel-v3";
+  m.customProgramCacheKey = () => "cel-v4";
   return m;
 }
 
