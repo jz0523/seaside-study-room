@@ -1,8 +1,10 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { SNAP_NEAR, FLOOR_SOFT, SHEER_PANEL, WALL_LIGHT, WINDOW_GLOW, glowTable, CEL_AMBIENT, COUNTER_BOARD, SEAM_AA, PAINT_GLSL, PLANK_BOARD, SHEER_FOLD, SHEER_SOFT, VBOARD, VBOARD_BACK, PAINT_UNIFORMS, PLASTER_SLOTS, PLASTER_WASH_CUT, WOOD_GRAIN, celFor, celMaterial, injectFragment, injectVertex, setPaint } from "./cel";
+import { SNAP_NEAR, FLOOR_SOFT, VINE_MASK, SHEER_PANEL, WALL_LIGHT, WINDOW_GLOW, glowTable, CEL_AMBIENT, COUNTER_BOARD, SEAM_AA, PAINT_GLSL, PLANK_BOARD, SHEER_FOLD, SHEER_SOFT, VBOARD, VBOARD_BACK, PAINT_UNIFORMS, PLASTER_SLOTS, PLASTER_WASH_CUT, WOOD_GRAIN, celFor, celMaterial, injectFragment, injectVertex, setPaint } from "./cel";
 import { BOARDS, LAYOUT } from "../layout";
 import { PENUMBRA, SLOTS } from "./palette";
+import { sunDir } from "./sun";
+import { vineVolumes } from "../world/vines"; // 加载它才会把藤体积登记给地板 / 台面材质（见 setVineVolumeSource）
 
 const FRAG = "#include <common>\n#include <shadowmap_pars_fragment>\nvoid main() {\n\tvec3 outgoingLight = vec3(0.0);\n\t#include <normal_fragment_begin>\n\t#include <opaque_fragment>\n}";
 const VERT = "#include <common>\nvoid main() {\n\t#include <begin_vertex>\n\t#include <project_vertex>\n}";
@@ -124,8 +126,8 @@ describe("cel material", () => {
     expect(PLANK_BOARD.tone).toBeGreaterThanOrEqual(0.12);
     expect(PLANK_BOARD.halfMax).toBeLessThan(0.2);
   });
-  it("the program cache key was bumped for the injected source (cel-v19)", () => {
-    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v19");
+  it("the program cache key was bumped for the injected source (cel-v20)", () => {
+    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v20");
   });
   it("separates the shadow fraction from N·L: shadow edge = smoothstep(0.15, 0.85, key / N·L), terminator = smoothstep(0.02, 0.12, N·L), never a threshold on the product", () => {
     const out = injectFragment(FRAG);
@@ -364,15 +366,59 @@ describe("acceptance round 6: window glow, wall light, floor soft shadow, sheer 
     const fn = out.slice(start, out.indexOf("}", out.indexOf("return vec2(s /", start)));
     expect(fn).toContain("float phi = 0.0;");
     expect(fn.match(/textureLod\(/g)).toHaveLength(FLOOR_SOFT.small.taps + FLOOR_SOFT.wide.taps);
-    expect(fn.match(/celSnap\(/g)).toHaveLength(FLOOR_SOFT.small.taps + FLOOR_SOFT.wide.taps);
-    expect(out).toMatch(/celShadow = mix\(celShadow, 1\.0, smoothstep\([^;]*celHole \* uPaint\);/);
-    expect(out).toMatch(/celShadow = min\(celShadow, 1\.0 - celSpot \* celFringe \* 0\.90 \* uPaint\);/);
+    expect(fn.match(/celSnapIf\(/g)).toHaveLength(FLOOR_SOFT.small.taps + FLOOR_SOFT.wide.taps);
+    expect(out).toMatch(/celShadow = mix\(celShadow, 1\.0, smoothstep\([^;]*celHole \* celVine \* uPaint\);/);
+    expect(out).toMatch(/celShadow = min\(celShadow, 1\.0 - celSpot \* celFringe \* celVine \* 0\.90 \* uPaint\);/);
     expect(out).toMatch(/celCol = mix\(celCol, uEdge \* diffuseColor\.rgb, 4\.0 \* celSs \* \(1\.0 - celSs\) \* 0\.90 \* smoothstep\(0\.02, 0\.12, celNL\) \* uPaint\);/);
     // 圆盘半径：小核约 2 cm、宽核约 15 cm（阴影像素 6.4 mm）
     expect(FLOOR_SOFT.small.radius * 0.0064).toBeGreaterThanOrEqual(0.015);
     expect(FLOOR_SOFT.small.radius * 0.0064).toBeLessThanOrEqual(0.03);
     expect(FLOOR_SOFT.wide.radius * 0.0064).toBeGreaterThanOrEqual(0.13);
     expect(FLOOR_SOFT.wide.radius * 0.0064).toBeLessThanOrEqual(0.17);
+  });
+  it("leaf break-up belongs to vines only: the holes and the fringe spots are multiplied by the vine mask (ray from the fragment along the sun through the vine volumes), nothing else switches them on", () => {
+    // 遮罩来自沿阳光的射线 – 盒求交，对每个藤体积盒取最大弦长，按 smoothstep(0, fade, 弦长) 淡入
+    expect(out).toContain("float celVineMask(vec3 p)");
+    expect(out).toContain(`smoothstep(0.0, ${VINE_MASK.fade.toFixed(3)}, tout - tin)`);
+    expect(VINE_MASK.fade).toBeGreaterThanOrEqual(0.08);
+    expect(VINE_MASK.fade).toBeLessThanOrEqual(0.12);
+    expect(out).toContain("celVine = celVineMask(vCelWorld);");
+    // 洞和碎斑两处都乘遮罩；整段里 celVine 只出现 6 次：声明、赋值（连 celVineMask 算两次）、吸附开关、洞、碎斑（没有别的路径把它们打开）
+    const body = out.slice(out.indexOf("float celWide = 1.0;"), out.indexOf("float celSun = smoothstep(0.04"));
+    expect(body.match(/celVine/g)!.length).toBe(6);
+    expect(body).toMatch(/\* celHole \* celVine \* uPaint\)/);
+    expect(body).toMatch(/celSpot \* celFringe \* celVine \*/);
+    // 没有遮罩 = 只剩软边和暖半影：遮罩为 0 时洞退化成恒等（mix(s, 1, 0)），碎斑退化成 min(s, 1)
+    expect(body).toContain("celShadow = mix(celShadow, 1.0, smoothstep(");
+    expect(out.slice(out.indexOf("float celVineMask"), out.indexOf("#ifdef CEL_SHEER\nuniform vec3 uFoldLit"))).not.toMatch(/\b(dFdx|dFdy|fwidth)\s*\(/);
+  });
+  it("the vine volumes and the sun direction are compiled into the floor / deck / counter programs as GLSL constants (not uniforms), straight from the layout and sunDir()", () => {
+    const vols = vineVolumes(LAYOUT, VINE_MASK.margin);
+    expect(vols).toHaveLength(4);
+    const nums = (str: string) => [...str.matchAll(/-?\d+\.\d+/g)].map((x) => Number(x[0]));
+    for (const m of [celMaterial("floor", "planks"), celMaterial("deck", "planks"), celMaterial("woodCounter", "counter")]) {
+      const d = m.defines as Record<string, string>;
+      expect(d.CEL_VINE_COUNT, m.name).toBe("4");
+      const lo = nums(d.CEL_VINE_LOS!);
+      const hi = nums(d.CEL_VINE_HIS!);
+      expect(lo).toHaveLength(12);
+      vols.forEach((b, i) => {
+        expect(lo[i * 3]).toBeCloseTo(b.min.x, 5);
+        expect(lo[i * 3 + 1]).toBeCloseTo(b.min.y, 5);
+        expect(lo[i * 3 + 2]).toBeCloseTo(b.min.z, 5);
+        expect(hi[i * 3]).toBeCloseTo(b.max.x, 5);
+        expect(hi[i * 3 + 1]).toBeCloseTo(b.max.y, 5);
+        expect(hi[i * 3 + 2]).toBeCloseTo(b.max.z, 5);
+      });
+      const sun = nums(d.CEL_SUN_WORLD!);
+      expect(sun[0]).toBeCloseTo(sunDir().x, 5);
+      expect(sun[1]).toBeCloseTo(sunDir().y, 5);
+      expect(sun[2]).toBeCloseTo(sunDir().z, 5);
+    }
+    expect(out).not.toMatch(/uniform [^;]*CEL_VINE/);
+    // 取样点吸附只在藤遮罩为正的地方：其余地方（客厅、露台）用双线性，近处和远处的边缘都没有台阶
+    expect(out).toContain("vec2 celSnapIf(vec2 uv, vec2 size, bool snap) { return snap && distance(cameraPosition, vCelWorld) > 1.5");
+    expect(out).toMatch(/vDirectionalShadowCoord\[0\], celVine > 0\.0\);/);
   });
   it("warm penumbra: each planks / counter slot carries its PENUMBRA colour in uEdge; floor reads about #eeb070, every channel at most 250, more saturated than the lit / shade midpoint and orange", () => {
     expect(celMaterial("floor", "planks").userData.cel.uniforms.uEdge.value.getHex(THREE.SRGBColorSpace)).toBe(PENUMBRA.floor);

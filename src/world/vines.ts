@@ -1,8 +1,8 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { DIMS, VINES, type Layout, type Opening, type Rect } from "../layout";
+import { DIMS, LAYOUT, VINES, type Layout, type Opening, type Rect } from "../layout";
 import type { V3 } from "../camera/math";
-import { celFor, celMaterial } from "../env/cel";
+import { VINE_MASK, celFor, celMaterial, setVineVolumeSource } from "../env/cel";
 import { mulberry32 } from "../env/outdoor";
 import type { SlotName } from "../env/palette";
 import type { Aabb } from "../env/lights";
@@ -407,6 +407,40 @@ export function vinesBounds(layout: Layout): Aabb {
   }
   return { min, max };
 }
+
+/**
+ * 藤的"遮光体积"：每扇窗一个轴对齐盒，包住这扇窗的藤架木梁、叶子和细茎（含垂下的藤条和下端的叶簇），外扩 margin。
+ * 着色器（env/cel.ts 的 VINE_MASK）沿阳光方向从地板 / 台面片元出发对这些盒子做解析的射线求交：只有射线穿过藤的体积时，叶影才被打碎成透光斑点；
+ * 窗梃、栏杆这类笔直的影子不经过藤，保持干净的带。归属按叶子 / 细茎 / 木梁的中心离哪扇窗的中心近（窗间距 3.3 m，东侧垂藤最多伸出窗洞东缘 0.85 m，不会串窗）。
+ */
+export function vineVolumes(layout: Layout, margin = 0.05): Aabb[] {
+  const wins = windowsOf(layout);
+  const cx = (i: number) => (wins[i]!.from + wins[i]!.to) / 2;
+  const nearest = (x: number) => {
+    let best = 0;
+    for (let i = 1; i < wins.length; i++) if (Math.abs(x - cx(i)) < Math.abs(x - cx(best))) best = i;
+    return best;
+  };
+  const boxes = wins.map(() => ({ min: { x: Infinity, y: Infinity, z: Infinity }, max: { x: -Infinity, y: -Infinity, z: -Infinity } }));
+  const grow = (i: number, lo: V3, hi: V3) => {
+    for (const k of ["x", "y", "z"] as const) {
+      boxes[i]!.min[k] = Math.min(boxes[i]!.min[k], lo[k]);
+      boxes[i]!.max[k] = Math.max(boxes[i]!.max[k], hi[k]);
+    }
+  };
+  for (const b of trellisBoxes(layout)) grow(nearest((b.min.x + b.max.x) / 2), b.min, b.max);
+  const g = generate(layout);
+  const r = VINES.stem;
+  for (const s of g.stems) grow(nearest((s.a.x + s.b.x) / 2), { x: Math.min(s.a.x, s.b.x) - r, y: Math.min(s.a.y, s.b.y) - r, z: Math.min(s.a.z, s.b.z) - r }, { x: Math.max(s.a.x, s.b.x) + r, y: Math.max(s.a.y, s.b.y) + r, z: Math.max(s.a.z, s.b.z) + r });
+  for (const l of g.leaves) {
+    const e = leafExtent(l);
+    grow(nearest(l.center.x), { x: l.center.x + e.min.x, y: l.center.y + e.min.y, z: l.center.z + e.min.z }, { x: l.center.x + e.max.x, y: l.center.y + e.max.y, z: l.center.z + e.max.z });
+  }
+  return boxes.map((b) => ({ min: { x: b.min.x - margin, y: b.min.y - margin, z: b.min.z - margin }, max: { x: b.max.x + margin, y: b.max.y + margin, z: b.max.z + margin } }));
+}
+
+// 登记给地板 / 台面着色器的藤遮罩（env/cel.ts 的 VINE_MASK；那边不能直接 import 这个文件，见 setVineVolumeSource）
+setVineVolumeSource(() => vineVolumes(LAYOUT, VINE_MASK.margin));
 
 const boxGeo = (b: Aabb) =>
   new THREE.BoxGeometry(b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z).translate((b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2, (b.min.z + b.max.z) / 2);

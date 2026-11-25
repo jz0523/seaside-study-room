@@ -6,7 +6,8 @@ import { patchXAt, patchZRange } from "../app/probes";
 import { mulberry32 } from "../env/outdoor";
 import { buildingBounds, createLights, fitSunShadow, unionBounds, type Aabb } from "../env/lights";
 import { sunDir } from "../env/sun";
-import { LEAF_SLOTS, LEAF_OUTLINE, leafShadowMaterial, shadowLeaf, LEAF_TRIANGLES, LEAF_VERTS, buildVines, leafExtent, leafGeometry, leafMatrix, trellisBoxes, trellisRects, vineLeaves, vineStems, vineStrands, vinesBounds, type Leaf } from "./vines";
+import { VINE_MASK } from "../env/cel";
+import { LEAF_SLOTS, LEAF_OUTLINE, leafShadowMaterial, shadowLeaf, LEAF_TRIANGLES, LEAF_VERTS, buildVines, leafExtent, leafGeometry, leafMatrix, trellisBoxes, trellisRects, vineLeaves, vineStems, vineStrands, vineVolumes, vinesBounds, type Leaf } from "./vines";
 
 const south = LAYOUT.walls.find((w) => w.id === "lib-s")!;
 const outer = south.at + DIMS.wallThickness / 2; // 南墙外皮
@@ -674,5 +675,89 @@ describe("Leaf type", () => {
     const top = new THREE.Vector3(0, 1, 0).applyMatrix4(m);
     expect(top.y).toBeCloseTo(2.013, 9);
     expect(leafExtent(l).max.y).toBeCloseTo(0.013, 9);
+  });
+});
+
+describe("vineVolumes: the volumes the floor shader tests the sun ray against", () => {
+  const vols = vineVolumes(LAYOUT, VINE_MASK.margin);
+  const L = sunDir();
+  const rnd = mulberry32(5150);
+  /** 射线（o + t·L，t > 0）在盒里的弦长（和着色器里的 celVineMask 是同一个 slab 公式），没击中为 0。 */
+  const chord = (b: Aabb, o: V3): number => {
+    let t0 = 0;
+    let t1 = Infinity;
+    for (const k of ["x", "y", "z"] as const) {
+      const a = (b.min[k] - o[k]) / L[k];
+      const c = (b.max[k] - o[k]) / L[k];
+      t0 = Math.max(t0, Math.min(a, c));
+      t1 = Math.min(t1, Math.max(a, c));
+    }
+    return Math.max(0, t1 - t0);
+  };
+  const mask = (o: V3) => Math.max(...vols.map((b) => chord(b, o)));
+
+  test("one volume per library south window, derived from the layout; each covers its window's trellis rectangle at the top of the beams", () => {
+    expect(vols).toHaveLength(windows.length);
+    expect(vols).toHaveLength(4);
+    const rects = trellisRects(LAYOUT);
+    rects.forEach((r, i) => {
+      const b = vols[i]!;
+      expect(b.min.x, "x0 " + i).toBeLessThanOrEqual(r.x0);
+      expect(b.max.x, "x1 " + i).toBeGreaterThanOrEqual(r.x1);
+      expect(b.min.z, "z0 " + i).toBeLessThanOrEqual(r.z0);
+      expect(b.max.z, "z1 " + i).toBeGreaterThanOrEqual(r.z1);
+      expect(b.min.y).toBeLessThan(VINES.y);
+      expect(b.max.y).toBeGreaterThan(VINES.y);
+    });
+  });
+
+  test("every leaf, stem and beam lies inside one of the volumes (a hanging strand cannot stick out of its box)", () => {
+    const inside = (lo: V3, hi: V3) => vols.some((b) => (["x", "y", "z"] as const).every((k) => lo[k] >= b.min[k] - 1e-9 && hi[k] <= b.max[k] + 1e-9));
+    for (const l of leaves) {
+      const e = leafExtent(l);
+      expect(inside({ x: l.center.x + e.min.x, y: l.center.y + e.min.y, z: l.center.z + e.min.z }, { x: l.center.x + e.max.x, y: l.center.y + e.max.y, z: l.center.z + e.max.z })).toBe(true);
+    }
+    for (const sg of stems) expect(inside({ x: Math.min(sg.a.x, sg.b.x), y: Math.min(sg.a.y, sg.b.y), z: Math.min(sg.a.z, sg.b.z) }, { x: Math.max(sg.a.x, sg.b.x), y: Math.max(sg.a.y, sg.b.y), z: Math.max(sg.a.z, sg.b.z) })).toBe(true);
+    for (const b of boxes) expect(inside(b.min, b.max)).toBe(true);
+  });
+
+  test("the volumes are tight: the margin (VINE_MASK.margin = the wide kernel radius, so the fringe spots around a leaf shadow are on) around the content and no more (a box that swallows the room would turn the break-up on everywhere)", () => {
+    const tight = vineVolumes(LAYOUT, 0);
+    tight.forEach((b, i) => {
+      for (const k of ["x", "y", "z"] as const) {
+        expect(vols[i]!.min[k]).toBeCloseTo(b.min[k] - VINE_MASK.margin, 9);
+        expect(vols[i]!.max[k]).toBeCloseTo(b.max[k] + VINE_MASK.margin, 9);
+      }
+    });
+    // 每个盒的体积不超过 1 窗宽 × 挑出深度 × 藤条总高的两倍
+    for (const b of tight) expect((b.max.x - b.min.x) * (b.max.y - b.min.y) * (b.max.z - b.min.z)).toBeLessThan(2 * 3.5 * VINES.depth * (VINES.y - VINES.strandMinY + 0.4));
+  });
+
+  test("nothing in the lounge or on the terrace: no volume starts before the south wall face and none reaches the lounge, and a sun ray from any floor / deck / counter height there misses every volume", () => {
+    for (const b of vols) {
+      expect(b.min.z).toBeGreaterThanOrEqual(south.at - DIMS.wallThickness / 2 - VINE_MASK.margin); // 盒子从南墙内皮（再退一个外扩量）起，不往房间里伸
+      expect(b.min.z).toBeGreaterThan(Math.max(...LAYOUT.rooms.filter((r) => r.id === "lounge").map((r) => r.rect.z1)));
+    }
+    let n = 0;
+    for (const room of LAYOUT.rooms.filter((r) => r.id !== "library")) {
+      for (let i = 0; i < 1500; i++) {
+        const o = { x: room.rect.x0 + rnd() * (room.rect.x1 - room.rect.x0), y: [0, 0.04, DIMS.tableHeight][i % 3]!, z: room.rect.z0 + rnd() * (room.rect.z1 - room.rect.z0) };
+        expect(mask(o), JSON.stringify(o)).toBe(0);
+        n++;
+      }
+    }
+    expect(n).toBe(3000);
+  });
+
+  test("sound: every library floor / counter point whose sun ray really hits a (shadow-scaled) leaf has a positive chord in a volume", () => {
+    const lib = LAYOUT.rooms.find((r) => r.id === "library")!.rect;
+    let shadowedCount = 0;
+    for (let i = 0; i < 4000; i++) {
+      const o = { x: lib.x0 + rnd() * (lib.x1 - lib.x0), y: i % 2 === 0 ? 0 : DIMS.tableHeight, z: lib.z0 + rnd() * (lib.z1 - lib.z0) };
+      if (!shadowed(o, L)) continue;
+      shadowedCount++;
+      expect(mask(o), JSON.stringify(o)).toBeGreaterThan(0);
+    }
+    expect(shadowedCount).toBeGreaterThan(40); // 不是空集合上的"全部成立"
   });
 });

@@ -1,5 +1,7 @@
 import * as THREE from "three";
 import { BOARDS, LAYOUT } from "../layout";
+import type { Aabb } from "./lights";
+import { sunDir } from "./sun";
 import { PENUMBRA, PENUMBRA_SLOTS, SHEER_SLOTS, SLOTS, WOOD_SLOTS, type PenumbraSlot, type SlotName } from "./palette";
 
 /**
@@ -116,6 +118,23 @@ export const SHEER_PANEL = { panelK: 0.5, panelSpan: 0.45, panelSlack: 0.3, shad
  * 取样总数 ≤ 16：three 自己的 getShadow 5 点（改不了）+ 小核 6 点 + 宽核 5 点。
  * 全部属于水彩层（暖边和透光图案 × uPaint；小核本身只在 planks / counter 变体里，参考场景不用这两个变体）。
  */
+/**
+ * 叶影打碎只属于藤（第 6 轮复审）：透光斑点和边外碎斑原先只凭"小特征、四周大多是亮的"判断，窗梃、栏杆这类笔直的细影子也满足，
+ * 在没有藤的客厅和露台被打碎、两侧还串着一串 5–15 cm 的褐斑（"泥脚印"）。现在两样东西再乘一个"藤遮罩"：
+ * 从片元沿阳光方向做射线，对每扇窗一个的藤体积盒（world/vines.ts 的 vineVolumes，编译期写成 GLSL 常量，不是 uniform）做解析的射线 – 盒求交，
+ * 射线在盒里的弦长按 smoothstep(0, fade, 弦长) 淡入（擦边处最后约 fade = 10 cm 渐入，没有硬切）；
+ * margin = 盒相对藤实体外扩的距离（m），取宽核半径（约 15 cm）：边外碎斑落在叶影外 15 cm 以内，射线擦过叶子的片元也要开着；实测 0.05 时窗边台面上靠近藤盒底部的一排叶影，其外侧的碎斑被关掉了（台面 2× 裁剪有 9.5 万像素与改前不同），0.15 时只剩 1 千像素、最大差 20 级。弦长在叶子击中处至少是 2 × margin ≥ fade，所以真正被叶子挡住的射线遮罩恒为 1。
+ * 射线不穿过任何藤盒的地方（客厅、露台、库房里被窗梃遮的地面）只剩软边和暖半影，笔直的影子是干净的带。不增加任何阴影取样，也不增加绘制调用。
+ */
+export const VINE_MASK = { fade: 0.1, margin: 0.15 } as const;
+/**
+ * 藤体积盒由 world/vines.ts 在加载时登记进来（它们的生成代码要用 env/outdoor，outdoor 又 import 这个文件，直接 import 会成环：加载顺序一错，outdoor 顶层读到还没初始化的 PAINT_GLSL）。
+ * 地板 / 台面材质在第一次 celMaterial 时把盒子编进 defines；没登记过（只加载了 cel 的单元测试）就是空表，遮罩恒为 0。
+ */
+let vineVolumeSource: (() => Aabb[]) | null = null;
+export function setVineVolumeSource(fn: () => Aabb[]): void {
+  vineVolumeSource = fn;
+}
 export const FLOOR_SOFT = { small: { taps: 6, radius: 3.2 }, wide: { taps: 5, radius: 23 }, smallLo: 0.3, smallHi: 0.72, holeFreq: 11, holeLo: 0.46, holeHi: 0.6, holeFadeLo: 5, edge: 0.9, ramp: [0.04, 0.96], fringeLo: 0.5, fringeHi: 0.7, spotFreq: 14, spotLo: 0.55, spotHi: 0.66, spotK: 0.9 } as const;
 
 /**
@@ -351,6 +370,27 @@ uniform vec3 uEdge;
 #ifdef CEL_GLOW
 ${glowGlsl()}
 #endif
+#ifdef CEL_FSOFT
+// 藤遮罩（VINE_MASK）：藤体积盒与太阳方向都是编译期常量（defines）
+const int CEL_VINE_N = CEL_VINE_COUNT;
+const vec3 CEL_VINE_LO[CEL_VINE_N] = vec3[CEL_VINE_N](CEL_VINE_LOS);
+const vec3 CEL_VINE_HI[CEL_VINE_N] = vec3[CEL_VINE_N](CEL_VINE_HIS);
+const vec3 CEL_SUN_W = CEL_SUN_WORLD;
+float celVineMask(vec3 p) {
+	vec3 inv = 1.0 / CEL_SUN_W;
+	float m = 0.0;
+	for (int i = 0; i < CEL_VINE_N; i++) {
+		vec3 t0 = (CEL_VINE_LO[i] - p) * inv;
+		vec3 t1 = (CEL_VINE_HI[i] - p) * inv;
+		vec3 tn = min(t0, t1);
+		vec3 tf = max(t0, t1);
+		float tin = max(max(tn.x, tn.y), max(tn.z, 0.0));
+		float tout = min(min(tf.x, tf.y), tf.z);
+		m = max(m, smoothstep(0.0, ${VINE_MASK.fade.toFixed(3)}, tout - tin));
+	}
+	return m;
+}
+#endif
 #ifdef CEL_SHEER
 uniform vec3 uFoldLit;
 uniform vec3 uFoldShade;
@@ -392,7 +432,9 @@ ${Array.from({ length: SHEER_SOFT.taps }, (_, i) => `	s += textureLod(sm, vec3(c
 // 取样点吸附到阴影像素的中心：硬件 PCF 在像素中心上的双线性权重恰好是 (1, 0, 0, 0)，等于最近邻，
 // 取样坐标的末位抖动（插值的浮点误差）不再会改变 8 位定点的双线性权重——否则每个取样点在阴影边缘上都有机会差 1/256，帧哈希每隔几帧有 3–5 个像素差 1 级。
 // 阴影像素 6.4 mm：1.5 m 以外一个阴影像素不到 1 个屏幕像素，台阶看不出来（取了 5–6 个点平均，边缘仍是平滑斜坡）；1.5 m 以内（坐在窗边看台面）一个阴影像素有 5 个屏幕像素宽，吸附会露出台阶，所以近处照旧用双线性（那里的像素不是确定性问题的来源，见 SNAP_NEAR）。
+// 第 6 轮复审：地板 / 台面的取样点（celSnapIf）只在藤遮罩为正的地方吸附。实验（客厅 / 露台的窗梃、栏杆影，3–4 倍放大）：全程吸附时近处的边缘有 1–2 px 的台阶（吸附把 6 个取样点各自量化到 6.4 mm 的格点，PCF 的双线性被抹掉，边缘斜坡变成阶梯）；不吸附则边缘平滑，但 third-person 的帧哈希每隔几帧有 3–5 个像素差 1 级——这些像素在库房的叶影区（藤遮罩为正）。所以只在藤遮罩为正的地方吸附：叶影边缘的确定性保住，笔直的窗梃 / 栏杆影用双线性、边缘平滑。
 vec2 celSnap(vec2 uv, vec2 size) { return distance(cameraPosition, vCelWorld) > ${SNAP_NEAR.toFixed(1)} ? (floor(uv * size) + 0.5) / size : uv; }
+vec2 celSnapIf(vec2 uv, vec2 size, bool snap) { return snap && distance(cameraPosition, vCelWorld) > ${SNAP_NEAR.toFixed(1)} ? (floor(uv * size) + 0.5) / size : uv; }
 #if defined(CEL_GLOW) && !defined(CEL_SHEER) && NUM_DIR_LIGHT_SHADOWS > 0 && defined(USE_SHADOWMAP) && defined(SHADOWMAP_TYPE_PCF)
 #define CEL_WALL_LIGHT
 uniform mat4 directionalShadowMatrix[NUM_DIR_LIGHT_SHADOWS];
@@ -436,7 +478,7 @@ ${Array.from({ length: WALL_LIGHT.taps }, (_, i) => `	s += textureLod(sm, vec3(c
 #if defined(CEL_FSOFT) && NUM_DIR_LIGHT_SHADOWS > 0 && defined(USE_SHADOWMAP) && defined(SHADOWMAP_TYPE_PCF)
 #define CEL_FSOFT_SHADOW
 // 地板 / 台面：返回 (小核阴影比例, 宽核阴影比例)；见 FLOOR_SOFT。圆盘不随机旋转（只有 5–6 个点，逐像素随机旋转会在每条阴影边上撒一圈椒盐点；固定的点阵最多是几级台阶，硬件 PCF 的 2×2 双线性已经把台阶抹平）。
-vec2 celFloorShadow(sampler2DShadow sm, vec2 size, float bias, vec4 coord) {
+vec2 celFloorShadow(sampler2DShadow sm, vec2 size, float bias, vec4 coord, bool snap) {
 	coord.xyz /= coord.w;
 	#ifdef USE_REVERSED_DEPTH_BUFFER
 	coord.z -= bias;
@@ -449,8 +491,8 @@ vec2 celFloorShadow(sampler2DShadow sm, vec2 size, float bias, vec4 coord) {
 	float phi = 0.0;
 	float s = 0.0;
 	float w = 0.0;
-${Array.from({ length: FLOOR_SOFT.small.taps }, (_, i) => `	s += textureLod(sm, vec3(celSnap(coord.xy + vogelDiskSample(${i}, ${FLOOR_SOFT.small.taps}, phi) * r1, size), coord.z), 0.0);`).join("\n")}
-${Array.from({ length: FLOOR_SOFT.wide.taps }, (_, i) => `	w += textureLod(sm, vec3(celSnap(coord.xy + vogelDiskSample(${i}, ${FLOOR_SOFT.wide.taps}, phi + 1.7) * r2, size), coord.z), 0.0);`).join("\n")}
+${Array.from({ length: FLOOR_SOFT.small.taps }, (_, i) => `	s += textureLod(sm, vec3(celSnapIf(coord.xy + vogelDiskSample(${i}, ${FLOOR_SOFT.small.taps}, phi) * r1, size, snap), coord.z), 0.0);`).join("\n")}
+${Array.from({ length: FLOOR_SOFT.wide.taps }, (_, i) => `	w += textureLod(sm, vec3(celSnapIf(coord.xy + vogelDiskSample(${i}, ${FLOOR_SOFT.wide.taps}, phi + 1.7) * r2, size, snap), coord.z), 0.0);`).join("\n")}
 	return vec2(s / ${FLOOR_SOFT.small.taps}.0, w / ${FLOOR_SOFT.wide.taps}.0);
 }
 #endif
@@ -483,20 +525,22 @@ const FRAG_BODY = /* glsl */ `
 		#ifdef CEL_FSOFT_SHADOW
 		// 地板 / 台面：小核软阴影 + 宽核判断"这是不是一个小的影子特征（叶子）"，是的话让一层 5–12 cm 的透光斑点把它打碎；大影子（宽核说四周全是影）保持实心
 		float celWide = 1.0;
+		float celVine = 0.0;
 		if (receiveShadow) {
-			vec2 celFS = celFloorShadow(directionalShadowMap[0], directionalLightShadows[0].shadowMapSize, directionalLightShadows[0].shadowBias, vDirectionalShadowCoord[0]);
+			celVine = celVineMask(vCelWorld);
+			vec2 celFS = celFloorShadow(directionalShadowMap[0], directionalLightShadows[0].shadowMapSize, directionalLightShadows[0].shadowBias, vDirectionalShadowCoord[0], celVine > 0.0);
 			celShadow = celFS.x;
 			celWide = celFS.y;
 		}
 		float celHoleFade = smoothstep(${FLOOR_SOFT.holeFadeLo.toFixed(1)}, ${(FLOOR_SOFT.holeFadeLo * 2).toFixed(1)}, ${(1 / FLOOR_SOFT.holeFreq).toFixed(4)} / max(paintMpp(vCelWorld, vec3(0.0, 1.0, 0.0)), 1e-5));
 		float celHole = smoothstep(${FLOOR_SOFT.holeLo.toFixed(2)}, ${FLOOR_SOFT.holeHi.toFixed(2)}, paintNoise(vCelWorld.xz * ${FLOOR_SOFT.holeFreq.toFixed(1)} + 5.3)) * celHoleFade;
-		celShadow = mix(celShadow, 1.0, smoothstep(${FLOOR_SOFT.smallLo.toFixed(2)}, ${FLOOR_SOFT.smallHi.toFixed(2)}, celWide) * celHole * uPaint);
+		celShadow = mix(celShadow, 1.0, smoothstep(${FLOOR_SOFT.smallLo.toFixed(2)}, ${FLOOR_SOFT.smallHi.toFixed(2)}, celWide) * celHole * celVine * uPaint);
 		#endif
 		#ifdef CEL_FSOFT_SHADOW
 		// 边缘外的碎斑：宽核说"周围一部分是影"（20–45 % 的影）的受光处，撒一些小影斑（5–10 cm），让叶影读成"一簇"而不是一个孤立的块
 		float celFringe = smoothstep(${FLOOR_SOFT.fringeLo.toFixed(2)}, ${FLOOR_SOFT.fringeHi.toFixed(2)}, celWide) * (1.0 - smoothstep(0.92, 1.0, celWide));
 		float celSpot = smoothstep(${FLOOR_SOFT.spotLo.toFixed(2)}, ${FLOOR_SOFT.spotHi.toFixed(2)}, paintNoise(vCelWorld.xz * ${FLOOR_SOFT.spotFreq.toFixed(1)} + 17.0)) * celHoleFade;
-		celShadow = min(celShadow, 1.0 - celSpot * celFringe * ${FLOOR_SOFT.spotK.toFixed(2)} * uPaint);
+		celShadow = min(celShadow, 1.0 - celSpot * celFringe * celVine * ${FLOOR_SOFT.spotK.toFixed(2)} * uPaint);
 		float celSun = smoothstep(${FLOOR_SOFT.ramp[0].toFixed(2)}, ${FLOOR_SOFT.ramp[1].toFixed(2)}, celShadow) * smoothstep(0.02, 0.12, celNL);
 		#else
 		float celSun = smoothstep(0.15, 0.85, celShadow) * smoothstep(0.02, 0.12, celNL);
@@ -744,11 +788,18 @@ function build(slot: SlotName, variant: CelVariant, map: THREE.Texture | null): 
   m.userData.cel = { slot, variant, uniforms };
   if (variant === "wood") m.defines = { CEL_WOOD: "" };
   const edgeC = (u: CelUniforms) => `vec3(${u.uEdge.value.r.toFixed(6)}, ${u.uEdge.value.g.toFixed(6)}, ${u.uEdge.value.b.toFixed(6)})`;
-  if (variant === "planks") m.defines = { CEL_PLANKS: "", CEL_FSOFT: "", CEL_EDGE_C: edgeC(uniforms) };
   const g = (n: number) => n.toFixed(6);
+  // 藤遮罩的常量：每扇窗一个藤体积盒（VINE_MASK）+ 世界空间的太阳方向
+  const vineDefs = () => {
+    const src = vineVolumeSource?.() ?? [];
+    const vols = src.length > 0 ? src : [{ min: { x: 1e6, y: 1e6, z: 1e6 }, max: { x: 1e6 + 1, y: 1e6 + 1, z: 1e6 + 1 } }]; // 空表：一个远在天边的盒子，遮罩恒为 0
+    const v3 = (v: { x: number; y: number; z: number }) => `vec3(${g(v.x)}, ${g(v.y)}, ${g(v.z)})`;
+    return { CEL_VINE_COUNT: String(vols.length), CEL_VINE_LOS: vols.map((b) => v3(b.min)).join(", "), CEL_VINE_HIS: vols.map((b) => v3(b.max)).join(", "), CEL_SUN_WORLD: v3(sunDir()) };
+  };
+  if (variant === "planks") m.defines = { CEL_PLANKS: "", CEL_FSOFT: "", CEL_EDGE_C: edgeC(uniforms), ...vineDefs() };
   const vec = (v: THREE.Vector2 | THREE.Vector3 | THREE.Vector4) => `vec${v.toArray().length}(${v.toArray().map(g).join(", ")})`;
   if (variant === "counter")
-    m.defines = { CEL_PLANKS: "", CEL_FSOFT: "", CEL_EDGE_C: edgeC(uniforms), CEL_BOARD_UP: "", CEL_PLANK_V: vec(uniforms.uPlank.value), CEL_BOARD_O: vec(uniforms.uBoardO.value), CEL_BOARD_K: vec(uniforms.uBoardK.value) };
+    m.defines = { CEL_PLANKS: "", CEL_FSOFT: "", CEL_EDGE_C: edgeC(uniforms), CEL_BOARD_UP: "", CEL_PLANK_V: vec(uniforms.uPlank.value), CEL_BOARD_O: vec(uniforms.uBoardO.value), CEL_BOARD_K: vec(uniforms.uBoardK.value), ...vineDefs() };
   if (variant === "vboards") m.defines = { CEL_WOOD: "", CEL_VBOARDS: "", CEL_VB_V: vec(uniforms.uVB.value) };
   if (variant === "wainscot") m.defines = { CEL_WOOD: "", CEL_VBOARDS: "", CEL_VB_ATTR: "" };
   if (variant === "sheer") m.defines = { CEL_SHEER: "", CEL_GLOW: "" };
@@ -759,7 +810,7 @@ function build(slot: SlotName, variant: CelVariant, map: THREE.Texture | null): 
     shader.fragmentShader = injectFragment(shader.fragmentShader);
   };
   // 注入的源码对所有水彩材质都一样（defines 已经在 three 自己的缓存键里）；改了注入内容要改这个版本号。
-  m.customProgramCacheKey = () => "cel-v19";
+  m.customProgramCacheKey = () => "cel-v20";
   return m;
 }
 
