@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest";
+import { FLAT, SLOTS, type Cel, type SlotName } from "./palette";
+
+const rgb = (hex: number) => ({ r: (hex >> 16) & 255, g: (hex >> 8) & 255, b: hex & 255 });
+const luma = (hex: number) => {
+  const { r, g, b } = rgb(hex);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const entries = Object.entries(SLOTS) as Array<[SlotName, Cel]>;
+/** 冷色或中性槽位：不要求 R ≥ B。 */
+const COOL: ReadonlySet<SlotName> = new Set(["fabricSage", "leaf", "petalBlue", "bookBlue", "refGrey", "placeholder", "placeholderAvatar"]);
+
+describe("palette contract", () => {
+  it("every slot steps down lit → shade → deep by at least 6 luma", () => {
+    for (const [name, c] of entries) {
+      expect(luma(c.lit) - luma(c.shade), `${name} lit−shade`).toBeGreaterThanOrEqual(6);
+      expect(luma(c.shade) - luma(c.deep), `${name} shade−deep`).toBeGreaterThanOrEqual(6);
+    }
+  });
+  it("no colour clips: every channel ≤ 250 (so the gate's ≥ 253 check only ever sees bugs)", () => {
+    const all: Array<[string, number]> = [
+      ...entries.flatMap(([n, c]): Array<[string, number]> => [[`${n}.lit`, c.lit], [`${n}.shade`, c.shade], [`${n}.deep`, c.deep]]),
+      ...Object.entries(FLAT),
+    ];
+    for (const [name, hex] of all) {
+      const { r, g, b } = rgb(hex);
+      expect(Math.max(r, g, b), name).toBeLessThanOrEqual(250);
+    }
+  });
+  it("no dead black: every band of every slot has luma ≥ 60", () => {
+    for (const [name, c] of entries) expect(luma(c.deep), name).toBeGreaterThanOrEqual(60);
+  });
+  it("warm slots never turn bluish in shade (R ≥ B in all three bands)", () => {
+    for (const [name, c] of entries) {
+      if (COOL.has(name)) continue;
+      for (const hex of [c.lit, c.shade, c.deep]) expect(rgb(hex).r, name).toBeGreaterThanOrEqual(rgb(hex).b);
+    }
+  });
+  // 下面几条来自参考图的实测（计划第 0.5 节）：主色是饱和的蜂蜜色木头，明暗对比大，天和海是饱和的蓝。
+  it("reference — wood is saturated honey and its sunlit / shaded sides are far apart", () => {
+    for (const slot of ["woodHoney", "floor"] as const) {
+      const s = rgb(SLOTS[slot].shade);
+      expect(luma(SLOTS[slot].lit) - luma(SLOTS[slot].shade), `${slot} lit−shade`).toBeGreaterThanOrEqual(45);
+      expect(luma(SLOTS[slot].lit) - luma(SLOTS[slot].shade), `${slot} lit−shade`).toBeLessThanOrEqual(85);
+      expect(s.r - s.b, `${slot} shade R−B`).toBeGreaterThanOrEqual(90);
+      expect(luma(SLOTS[slot].shade), `${slot} shade luma`).toBeGreaterThanOrEqual(135);
+      expect(luma(SLOTS[slot].shade), `${slot} shade luma`).toBeLessThanOrEqual(170);
+    }
+  });
+  it("reference — plaster and curtains are warm cream, lighter than the wood around them", () => {
+    for (const slot of ["wall", "ceiling", "fabricCream"] as const) {
+      const s = rgb(SLOTS[slot].shade);
+      expect(luma(SLOTS[slot].shade), slot).toBeGreaterThanOrEqual(205);
+      expect(s.r - s.b, `${slot} R−B`).toBeGreaterThanOrEqual(45);
+      expect(luma(SLOTS[slot].shade), slot).toBeGreaterThan(luma(SLOTS.woodHoney.lit));
+    }
+  });
+  it("reference — the sky and the far sea are saturated blue, the sea pales toward the shore", () => {
+    expect(rgb(FLAT.skyTop).b - rgb(FLAT.skyTop).r).toBeGreaterThanOrEqual(110);
+    expect(rgb(FLAT.seaFar).b - rgb(FLAT.seaFar).r).toBeGreaterThanOrEqual(120);
+    expect(luma(FLAT.seaFar)).toBeLessThan(luma(FLAT.seaMid));
+    expect(luma(FLAT.seaMid)).toBeLessThan(luma(FLAT.seaNear));
+    expect(luma(FLAT.skyTop)).toBeLessThan(luma(FLAT.skyHorizon));
+    expect(luma(FLAT.sandWet)).toBeLessThan(luma(FLAT.sandDry));
+    expect(luma(FLAT.cloudShade)).toBeLessThan(luma(FLAT.cloud));
+  });
+  it("reference — the ink line is a warm dark brown", () => {
+    const o = rgb(FLAT.outline);
+    expect(o.r).toBeGreaterThan(o.g);
+    expect(o.g).toBeGreaterThan(o.b);
+  });
+  it("the outline is dark and no two slots are the same triple", () => {
+    expect(luma(FLAT.outline)).toBeLessThanOrEqual(80);
+    const seen = new Set(entries.map(([, c]) => `${c.lit}/${c.shade}/${c.deep}`));
+    expect(seen.size).toBe(entries.length);
+  });
+});

@@ -1,0 +1,62 @@
+import * as THREE from "three";
+import { describe, expect, it } from "vitest";
+import { CEL_AMBIENT, PAINT_UNIFORMS, celFor, celMaterial, injectFragment, injectVertex, setPaint } from "./cel";
+import { SLOTS } from "./palette";
+
+const FRAG = "#include <common>\nvoid main() {\n\tvec3 outgoingLight = vec3(0.0);\n\t#include <opaque_fragment>\n}";
+const VERT = "#include <common>\nvoid main() {\n\t#include <begin_vertex>\n\t#include <project_vertex>\n}";
+
+describe("cel material", () => {
+  it("is cached per slot and variant", () => {
+    expect(celMaterial("wall")).toBe(celMaterial("wall"));
+    expect(celMaterial("floor")).not.toBe(celMaterial("floor", "planks"));
+    expect(celMaterial("wall")).not.toBe(celMaterial("floor"));
+  });
+  it("carries the slot's three colours as uniforms (converted from sRGB hex)", () => {
+    const u = celMaterial("wall").userData.cel.uniforms;
+    expect(u.uLit.value.getHex(THREE.SRGBColorSpace)).toBe(SLOTS.wall.lit);
+    expect(u.uShade.value.getHex(THREE.SRGBColorSpace)).toBe(SLOTS.wall.shade);
+    expect(u.uDeep.value.getHex(THREE.SRGBColorSpace)).toBe(SLOTS.wall.deep);
+  });
+  it("uses a white base colour so the light term equals N·L × shadow", () => {
+    expect(celMaterial("wall").color.getHex()).toBe(0xffffff);
+  });
+  it("injects the band selection right before <opaque_fragment> and keeps the include", () => {
+    const out = injectFragment(FRAG);
+    expect(out.indexOf("celSun")).toBeGreaterThan(0);
+    expect(out.indexOf("celSun")).toBeLessThan(out.indexOf("#include <opaque_fragment>"));
+    expect(out).toContain("uniform vec3 uLit;");
+  });
+  it("passes the world position to the fragment shader", () => {
+    const out = injectVertex(VERT);
+    expect(out).toContain("varying vec3 vCelWorld;");
+    expect(out.indexOf("vCelWorld =")).toBeGreaterThan(out.indexOf("#include <project_vertex>"));
+  });
+  it("throws when three.js renames an anchor instead of silently rendering plain Lambert", () => {
+    expect(() => injectFragment("void main() {}")).toThrow(/common/);
+    expect(() => injectFragment("#include <common>\nvoid main() {}")).toThrow(/opaque_fragment/);
+    expect(() => injectVertex("void main() {}")).toThrow(/common/);
+    expect(() => injectVertex("#include <common>\nvoid main() {}")).toThrow(/project_vertex/);
+  });
+  it("the ambient direction is a unit vector pointing up and toward the sea", () => {
+    expect(CEL_AMBIENT.length()).toBeCloseTo(1, 6);
+    expect(CEL_AMBIENT.y).toBeGreaterThan(0.5);
+    expect(CEL_AMBIENT.z).toBeGreaterThan(0);
+  });
+  it("all cel programs share one cache key per variant", () => {
+    expect(celMaterial("wall").customProgramCacheKey()).toBe(celMaterial("floor").customProgramCacheKey());
+  });
+  it("wood slots get the wood variant by default and plain slots do not", () => {
+    expect(celFor("woodHoney")).toBe(celMaterial("woodHoney", "wood"));
+    expect(celFor("wall")).toBe(celMaterial("wall"));
+    expect(celFor("woodHoney").defines).toHaveProperty("CEL_WOOD");
+  });
+  it("the paint layer can be switched off and every modulation term is gated by it", () => {
+    setPaint(false);
+    expect(PAINT_UNIFORMS.uPaint.value).toBe(0);
+    setPaint(true);
+    expect(PAINT_UNIFORMS.uPaint.value).toBe(1);
+    const out = injectFragment(FRAG);
+    expect(out).toContain("celCol * (1.0 + celMod * uPaint)");
+  });
+});
