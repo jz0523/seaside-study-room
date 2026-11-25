@@ -124,8 +124,8 @@ describe("cel material", () => {
     expect(PLANK_BOARD.tone).toBeGreaterThanOrEqual(0.12);
     expect(PLANK_BOARD.halfMax).toBeLessThan(0.2);
   });
-  it("the program cache key was bumped for the injected source (cel-v14)", () => {
-    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v14");
+  it("the program cache key was bumped for the injected source (cel-v15)", () => {
+    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v15");
   });
   it("separates the shadow fraction from N·L: shadow edge = smoothstep(0.15, 0.85, key / N·L), terminator = smoothstep(0.02, 0.12, N·L), never a threshold on the product", () => {
     const out = injectFragment(FRAG);
@@ -246,7 +246,20 @@ describe("cel material", () => {
     expect(out.indexOf("celCol = mix(celCol, uLit * diffuseColor.rgb, celGlow);")).toBeLessThan(out.indexOf("celCol = mix(celCol, celFoldCol, max(celFold, celBroad));"));
     expect(out).toMatch(/celBroad = smoothstep\(0\.50, 0\.70,/);
     expect(SHEER_FOLD.glow).toBeGreaterThan(0);
-    expect(SHEER_FOLD.broad).toBeGreaterThanOrEqual(0.7);
+    // 第 5 轮：宽暗斑在亮度上最多比周围暗 15 级（原来 0.82 → 22–30 级，读成茶渍），竖向拉伸 3:1
+    const lin = (hex: number) => new THREE.Color().setHex(hex, THREE.SRGBColorSpace);
+    const lumaAfter = (k: number) => {
+      const a = lin(SLOTS.fabricSheer.shade);
+      const b = lin(SLOTS.fabricSheerFold.shade);
+      const m = a.clone().lerp(b, k);
+      const l = (c: THREE.Color) => { const x = c.getHex(THREE.SRGBColorSpace); return 0.2126 * (x >> 16 & 255) + 0.7152 * (x >> 8 & 255) + 0.0722 * (x & 255); };
+      return l(a) - l(m);
+    };
+    expect(lumaAfter(SHEER_FOLD.broad)).toBeLessThanOrEqual(15);
+    expect(lumaAfter(0.82), "the old strength would fail the bound").toBeGreaterThan(15);
+    expect(SHEER_FOLD.broadDark).toBe(0);
+    expect(SHEER_FOLD.stretch).toBeGreaterThanOrEqual(3);
+    expect(out).toContain(`vec2(3.2, ${(3.2 / SHEER_FOLD.stretch).toFixed(3)})`);
   });
   it("the shared noise hash has no sin() (large arguments gave hard straight edges on the GPU) and the shared GLSL has no screen-space derivatives (the wash fade uses the analytic paintMpp)", () => {
     expect(PAINT_GLSL).not.toMatch(/\bsin\s*\(/);

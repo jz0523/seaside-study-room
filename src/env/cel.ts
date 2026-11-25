@@ -68,7 +68,12 @@ export const PLASTER_SLOTS: ReadonlySet<SlotName> = new Set(["wall", "ceiling"])
  * glow（SHEER_FOLD）= 整块布上向 lit 色混合的软亮斑：上半块布的"粗"起伏要 ≥ 10（参考图 12–17），而 lit 与 shade 只差 9 级亮度，起伏主要靠暗斑（broad），亮斑把均值拉回来（窗帘均值 ≥ 218）。
  */
 export const SHEER_SOFT = { taps: 16, radius: 10, wobble: 0.6 } as const;
-export const SHEER_FOLD = { lo: 0.28, hi: 0.62, noise: 0.12, wash: 0.6, broad: 0.82, broadDark: 0.0, glow: 1.0 } as const;
+export const SHEER_FOLD = { lo: 0.28, hi: 0.62, noise: 0.12, wash: 0.6, broad: 0.3, stretch: 3, broadDark: 0.0, glow: 1.0 } as const;
+/**
+ * 第 5 轮：纱上的"宽暗斑"（broad）读成茶渍（比周围暗 22–30 级、20–40 px 的无定形斑，其中一块还骑在两幅布的接缝上）。
+ * broad 0.82 → 0.3：混向褶色的最大比例降到约 1/3，暗斑比周围最多暗约 10 级（实测 24 px 块与周围的差 ≤ 15；fabricSheer shade 与 fabricSheerFold shade 的亮度差约 33 级 × 0.3，cel.test.ts 核对 ≤ 15）；
+ * stretch = 暗斑的竖向拉伸比（x 频率 / y 频率）：从约 2.3:1 改成 3:1，读成褶的影子而不是污渍。亮斑（glow）不动。
+ */
 
 /**
  * 地板 / 露台板（planks 变体）的"每块板自己的色调 + 细木纹笔触"（第 3 轮评审：地板细 sd 2.8–3.4 / 粗 4.6–6.0，参考图 6.9 / 10–30）：
@@ -292,7 +297,7 @@ const FRAG_BODY = /* glsl */ `
 	float celFold = smoothstep(${SHEER_FOLD.lo.toFixed(2)}, ${SHEER_FOLD.hi.toFixed(2)}, celFlank + (paintNoise(vCelWorld.xy * 1.6 + 11.0) - 0.5) * ${SHEER_FOLD.noise.toFixed(2)}) * uPaint;
 	vec3 celFoldCol = mix(mix(uFoldDeep, uFoldShade, celAmb), uFoldLit, celSun) * diffuseColor.rgb;
 	// 宽而软的明暗：整块布上 0.3 m 量级的暖色阴影斑（同样混向褶色，所以是更深的奶油色而不是发灰），边缘软
-	float celBroad = smoothstep(0.50, 0.70, paintNoise(vCelWorld.xy * vec2(3.2, 1.4) + 3.0) * 0.65 + paintNoise(vCelWorld.xy * vec2(6.5, 2.6) + 9.0) * 0.35) * ${SHEER_FOLD.broad.toFixed(2)} * uPaint;
+	float celBroad = smoothstep(0.50, 0.70, paintNoise(vCelWorld.xy * vec2(3.2, ${(3.2 / SHEER_FOLD.stretch).toFixed(3)}) + 3.0) * 0.65 + paintNoise(vCelWorld.xy * vec2(6.5, ${(6.5 / SHEER_FOLD.stretch).toFixed(3)}) + 9.0) * 0.35) * ${SHEER_FOLD.broad.toFixed(2)} * uPaint;
 	// 软亮斑：整块布上同样 0.3 m 量级、边缘很软的亮处（向本槽位的 lit 色混合），和暗斑一起让整块布都有"光和影"，而不是只有窗洞前那一条被照亮；均值基本不变
 	float celGlow = smoothstep(0.50, 0.76, paintNoise(vCelWorld.xy * vec2(4.1, 1.9) + 17.0) * 0.6 + paintNoise(vCelWorld.xy * vec2(8.3, 3.7) + 29.0) * 0.4) * ${SHEER_FOLD.glow.toFixed(2)} * uPaint;
 	celCol = mix(celCol, uLit * diffuseColor.rgb, celGlow);
@@ -480,7 +485,7 @@ function build(slot: SlotName, variant: CelVariant, map: THREE.Texture | null): 
     shader.fragmentShader = injectFragment(shader.fragmentShader);
   };
   // 注入的源码对所有水彩材质都一样（defines 已经在 three 自己的缓存键里）；改了注入内容要改这个版本号。
-  m.customProgramCacheKey = () => "cel-v14";
+  m.customProgramCacheKey = () => "cel-v15";
   return m;
 }
 
