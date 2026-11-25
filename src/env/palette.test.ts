@@ -106,9 +106,13 @@ describe("palette contract", () => {
     expect(o.r).toBeGreaterThan(o.g);
     expect(o.g).toBeGreaterThan(o.b);
   });
-  it("the outline is dark and no two slots are the same triple", () => {
+  it("the outline is dark and no two slots are the same triple, except the board-variant aliases of woodHoney", () => {
     expect(luma(FLAT.outline)).toBeLessThanOrEqual(80);
-    const seen = new Set(entries.map(([, c]) => `${c.lit}/${c.shade}/${c.deep}`));
-    expect(seen.size).toBe(entries.length);
+    // woodCounter（台面）、woodWainscot（墙裙底板）与 woodHoney 同色：单独的槽位只为了有自己的板变体（env/cel.ts）。别名必须与 woodHoney 逐值相等，其余槽位互不相同。
+    const ALIASES: SlotName[] = ["woodCounter", "woodWainscot"];
+    for (const a of ALIASES) expect(SLOTS[a], a).toEqual(SLOTS.woodHoney);
+    const rest = entries.filter(([n]) => !ALIASES.includes(n));
+    const seen = new Set(rest.map(([, c]) => `${c.lit}/${c.shade}/${c.deep}`));
+    expect(seen.size).toBe(rest.length);
   });
 });

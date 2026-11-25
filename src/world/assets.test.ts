@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { describe, expect, it, vi } from "vitest";
-import { DIMS, LAYOUT, TRIM } from "../layout";
+import { BOARDS, DIMS, LAYOUT, TRIM } from "../layout";
 import { SHEER_FOLD } from "../env/cel";
 import { isSlotName } from "../env/palette";
 import { sunDir } from "../env/sun";
@@ -213,7 +213,7 @@ describe("asset gate: public/assets/models/furniture.glb", () => {
   it("the counter: boards (woodPanel) for the back panel, honey top and corbels; corbels are 8 cm wide and embedded >= 2 cm into the panel and the top", () => {
     const cm = assetsOf(json).find((a) => a.id === "counter_window")!;
     expect(slotOf(json, "counter_window_apron")).toBe("woodPanel");
-    expect(slotOf(json, "counter_window_top")).toBe("woodHoney");
+    expect(slotOf(json, "counter_window_top")).toBe("woodCounter");
     const top = cm.parts.find((q) => q.name === "counter_window_top")!;
     const apron = cm.parts.find((q) => q.name === "counter_window_apron")!;
     // glTF：背板（靠墙）在 +Z，人坐的一侧是 -Z；背板前面 = apron.min.z
@@ -229,6 +229,20 @@ describe("asset gate: public/assets/models/furniture.glb", () => {
       expect(c.min[2]!, `${c.name} reaches out into the room`).toBeLessThan(apron.min[2]! - 0.15);
       expect(c.max[1]! - c.min[1]!, `${c.name} height`).toBeGreaterThan(0.2);
     }
+  });
+
+  it("BOARDS (layout.ts) matches the real joints: the back panel's boards start at counterPanel.x0, the first batten sits one pitch later, and the top's board rows start at the counter rect's z0", () => {
+    const cm = assetsOf(json).find((a) => a.id === "counter_window")!;
+    const o = LAYOUT.obstacles.find((q) => q.id === "counter-window")!.rect;
+    const cx = (o.x0 + o.x1) / 2;
+    const apron = cm.parts.find((q) => q.name === "counter_window_apron")!;
+    const bat = cm.parts.find((q) => q.name.startsWith("counter_window_battens"))!;
+    expect(cx + apron.min[0]!).toBeCloseTo(BOARDS.counterPanel.x0, 4);
+    expect(apron.min[0]! + (o.x1 - o.x0) / 2).toBeCloseTo(BOARDS.counterPanel.inset, 4);
+    // 第一条板缝压条（宽 1.2 cm）的中心 = x0 + pitch：压条的最小 x = 它的中心 − 0.6 cm
+    expect(cx + bat.min[0]! + 0.006).toBeCloseTo(BOARDS.counterPanel.x0 + BOARDS.counterPanel.pitch, 4);
+    expect(BOARDS.counterTop.z0).toBe(o.z0);
+    expect(BOARDS.counterTop.depth).toBeCloseTo(o.z1 - o.z0, 9);
   });
 
   it("the counter back panel: woodPanel boards, a 13 cm woodDark strip under the top (1.5 cm proud, embedded 5 cm), and a dark 1.2 cm batten every 0.30 m (non-casting, no outline, 5 mm proud, embedded 2 cm)", () => {

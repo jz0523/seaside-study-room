@@ -30,6 +30,7 @@
     ],
     "triangles": 2708,
     "slots": [
+      "woodCounter",
       "woodDark",
       "woodHoney",
       "woodPanel"

@@ -1,9 +1,10 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { CEL_AMBIENT, PAINT_GLSL, PLANK_BOARD, SHEER_FOLD, PAINT_UNIFORMS, PLASTER_SLOTS, PLASTER_WASH_CUT, WOOD_GRAIN, celFor, celMaterial, injectFragment, injectVertex, setPaint } from "./cel";
+import { CEL_AMBIENT, COUNTER_BOARD, PAINT_GLSL, PLANK_BOARD, SHEER_FOLD, SHEER_SOFT, VBOARD, PAINT_UNIFORMS, PLASTER_SLOTS, PLASTER_WASH_CUT, WOOD_GRAIN, celFor, celMaterial, injectFragment, injectVertex, setPaint } from "./cel";
+import { BOARDS } from "../layout";
 import { SLOTS } from "./palette";
 
-const FRAG = "#include <common>\nvoid main() {\n\tvec3 outgoingLight = vec3(0.0);\n\t#include <normal_fragment_begin>\n\t#include <opaque_fragment>\n}";
+const FRAG = "#include <common>\n#include <shadowmap_pars_fragment>\nvoid main() {\n\tvec3 outgoingLight = vec3(0.0);\n\t#include <normal_fragment_begin>\n\t#include <opaque_fragment>\n}";
 const VERT = "#include <common>\nvoid main() {\n\t#include <begin_vertex>\n\t#include <project_vertex>\n}";
 
 describe("cel material", () => {
@@ -36,6 +37,7 @@ describe("cel material", () => {
     expect(() => injectFragment("void main() {}")).toThrow(/common/);
     expect(() => injectFragment("#include <common>\nvoid main() {}")).toThrow(/normal_fragment_begin/);
     expect(() => injectFragment("#include <common>\n#include <normal_fragment_begin>\nvoid main() {}")).toThrow(/opaque_fragment/);
+    expect(() => injectFragment("#include <common>\n#include <normal_fragment_begin>\n#include <opaque_fragment>\nvoid main() {}")).toThrow(/shadowmap_pars_fragment/);
     expect(() => injectVertex("void main() {}")).toThrow(/common/);
     expect(() => injectVertex("#include <common>\nvoid main() {}")).toThrow(/project_vertex/);
   });
@@ -122,8 +124,8 @@ describe("cel material", () => {
     expect(PLANK_BOARD.tone).toBeGreaterThanOrEqual(0.12);
     expect(PLANK_BOARD.halfMax).toBeLessThan(0.2);
   });
-  it("the program cache key was bumped for the injected source (cel-v12)", () => {
-    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v12");
+  it("the program cache key was bumped for the injected source (cel-v13)", () => {
+    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v13");
   });
   it("separates the shadow fraction from N·L: shadow edge = smoothstep(0.15, 0.85, key / N·L), terminator = smoothstep(0.02, 0.12, N·L), never a threshold on the product", () => {
     const out = injectFragment(FRAG);
@@ -148,6 +150,80 @@ describe("cel material", () => {
     const out = injectFragment(FRAG);
     expect(out).toContain("float celMod = paintWashM(celQ, paintMpp(vCelWorld, celN)) * uPaintAmt.x * uWashK;");
     expect(out).toContain("uniform float uWashK;");
+  });
+  it("board variants: woodCounter = planks on up-facing faces only, woodPanel = vertical boards on a world grid (uniforms), woodWainscot = vertical boards from the geometry attribute; others unchanged", () => {
+    const c = celFor("woodCounter");
+    expect(c.defines).toHaveProperty("CEL_PLANKS");
+    expect(c.defines).toHaveProperty("CEL_BOARD_UP");
+    expect(celFor("woodPanel").defines).toHaveProperty("CEL_VBOARDS");
+    expect(celFor("woodPanel").defines).not.toHaveProperty("CEL_VB_ATTR");
+    expect(celFor("woodWainscot").defines).toHaveProperty("CEL_VB_ATTR");
+    expect(celFor("woodHoney").defines).not.toHaveProperty("CEL_VBOARDS");
+    expect(celFor("woodHoney").defines).not.toHaveProperty("CEL_PLANKS");
+    // 地板 / 露台板的参数不变；台面的行宽 = 进深 / 3、行原点 = 台面 z0
+    const f = celMaterial("floor", "planks").userData.cel.uniforms;
+    expect(f.uBoardO.value.toArray()).toEqual([0, 0]);
+    expect(f.uBoardK.value.toArray()).toEqual([1, 1, 1]);
+    expect(f.uPlank.value.x).toBeCloseTo(0.18, 9);
+    const u = c.userData.cel.uniforms;
+    expect(u.uPlank.value.x).toBeCloseTo(BOARDS.counterTop.depth / COUNTER_BOARD.boards, 9);
+    expect(u.uBoardO.value.x).toBe(BOARDS.counterTop.z0);
+    expect(celFor("woodPanel").userData.cel.uniforms.uVB.value.toArray()).toEqual([1, BOARDS.counterPanel.x0, BOARDS.counterPanel.pitch, 0]);
+    expect(COUNTER_BOARD.boards).toBe(3);
+    expect(COUNTER_BOARD.toneK).toBeLessThanOrEqual(1);
+  });
+  it("board code: every tone / stroke / grain term of the new variants is gated by uPaint; the counter and the vertical boards use the analytic pixel footprint, not screen derivatives; the wide wood grain is off on vertical boards", () => {
+    const out = injectFragment(FRAG);
+    const vb = out.slice(out.indexOf("#ifdef CEL_VBOARDS"), out.indexOf("celMod += paintGrain(gl_FragCoord.xy) * uPaintAmt.y * 0.5"));
+    expect(vb).toContain("abs(celVT) * " + VBOARD.tone.toFixed(2) + " * uPaint");
+    expect(vb).toContain("celVS * " + VBOARD.stroke.toFixed(2) + " * uPaint");
+    expect(vb).toContain("* uPaint; // deep");
+    expect(vb).toContain("paintMpp(vCelWorld, celN)");
+    expect(vb).not.toMatch(/\b(dFdx|dFdy|fwidth)\s*\(/);
+    expect(vb).toContain("1.0 + floor(paintHash(celBd + 9.1) * 3.0)"); // 1-3 strokes per board
+    expect(out).toContain("#if defined(CEL_WOOD) && !defined(CEL_PLANKS) && !defined(CEL_VBOARDS)");
+    const up = out.slice(out.indexOf("#ifdef CEL_BOARD_UP\n\t// 台面的板"), out.indexOf("celMod -= uPlank.w"));
+    expect(up).not.toMatch(/\b(dFdx|dFdy)\s*\(/);
+    expect(up).toContain("* uPaint);"); // 台面的混合同样被 uPaint 门住
+    expect(out).toContain("celMod += paintGrain(gl_FragCoord.xy) * uPaintAmt.y * uBoardK.z;");
+    // 台面：只画朝上的面（前脸 / 倒角上的缝会闪）
+    expect(out).toContain("celBU = smoothstep(0.55, 0.85, celA.y);");
+    expect(out).toContain("float celSeam = step(fract(celZ / uPlank.x) * uPlank.x, uPlank.y) * celBU;");
+  });
+  it("the vertex shader carries the wainscot board attribute only under CEL_VB_ATTR", () => {
+    const out = injectVertex(VERT);
+    expect(out).toContain("#ifdef CEL_VB_ATTR\nattribute vec4 aBoard;");
+    expect(out).toContain("vCelBoard = aBoard;");
+  });
+  it("sheer shadow: a wide Vogel disk of SHEER_SOFT.taps unrolled samples replaces the hard PCF fraction (CEL_SHEER only), with a low-frequency wobble gated by uPaint; no screen derivatives", () => {
+    const out = injectFragment(FRAG);
+    expect(out).toContain("float celSoftShadow(sampler2DShadow sm");
+    expect(out.match(/vogelDiskSample\(\d+, 16, phi\)/g)).toHaveLength(SHEER_SOFT.taps);
+    expect(out).not.toMatch(/for \(int i = 0; i < 16/);
+    expect(out).toContain("celShadow = celSoftShadow(directionalShadowMap[0]");
+    expect(out).toMatch(/\* 0\.60 \* uPaint;/);
+    expect(out.indexOf("celSoftShadow(directionalShadowMap")).toBeGreaterThan(out.indexOf("float celShadow = celKey"));
+    expect(out.indexOf("celSoftShadow(directionalShadowMap")).toBeLessThan(out.indexOf("float celSun"));
+    expect(SHEER_SOFT.taps).toBeGreaterThanOrEqual(12);
+    expect(SHEER_SOFT.radius).toBeGreaterThanOrEqual(8); // 阴影像素 6.4 mm：半径 ≥ 5 cm → 边缘渐变 ≥ 8 cm
+    const soft = out.slice(out.indexOf("float celSoftShadow"), out.indexOf("float celSoftShadow") + 1200);
+    expect(soft).not.toMatch(/\b(dFdx|dFdy|fwidth)\s*\(/);
+  });
+  it("frame-hash determinism on the real GPU: the sheer shadow rotates its disk with paintHash(floor(gl_FragCoord)) (three's interleavedGradientNoise flipped single pixels by one level every few frames) and fetches with textureLod; the counter / back-panel board parameters are compiled in as constants, not uniforms (uniform-driven they flipped too); the wainscot's varying is not flat", () => {
+    const out = injectFragment(FRAG);
+    const soft = out.slice(out.indexOf("float celSoftShadow"), out.indexOf("float celSoftShadow") + 1500).replace(/\/\/.*$/gm, ""); // 注释里可以提到旧做法
+    expect(soft).toContain("paintHash(floor(gl_FragCoord.xy)) * PI2");
+    expect(soft).not.toContain("interleavedGradientNoise");
+    expect(soft).toContain("textureLod(sm");
+    expect(soft).not.toMatch(/texture\(sm/);
+    const counter = celFor("woodCounter").defines as Record<string, string>;
+    expect(Object.keys(counter)).toEqual(expect.arrayContaining(["CEL_PLANK_V", "CEL_BOARD_O", "CEL_BOARD_K"]));
+    expect(counter.CEL_PLANK_V).toMatch(/^vec4\(/);
+    expect(counter.CEL_BOARD_K).toMatch(/^vec3\(/);
+    expect((celFor("woodPanel").defines as Record<string, string>).CEL_VB_V).toBe(`vec4(1.000000, ${BOARDS.counterPanel.x0.toFixed(6)}, ${BOARDS.counterPanel.pitch.toFixed(6)}, 0.000000)`);
+    expect(out).toContain("const vec4 uVB = CEL_VB_V;");
+    expect(out).not.toContain("flat varying");
+    expect(injectVertex(VERT)).not.toContain("flat varying");
   });
   it("the shared noise hash has no sin() (large arguments gave hard straight edges on the GPU) and the shared GLSL has no screen-space derivatives (the wash fade uses the analytic paintMpp)", () => {
     expect(PAINT_GLSL).not.toMatch(/\bsin\s*\(/);

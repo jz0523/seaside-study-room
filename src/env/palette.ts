@@ -19,6 +19,10 @@ export const SLOTS = {
   deck: cel(0xf6dcae, 0xd8ab78, 0xbc8c5a),
   /** 主色：墙裙、窗框、台面、桌椅、书架。中位色取自参考图的木头（#ca8447 一带）。 */
   woodHoney: cel(0xf7c683, 0xcf8e52, 0xb97434),
+  /** 窗边台面（3 块长板）：颜色同 woodHoney，单独的槽位只为了有自己的板变体（env/cel.ts "counter"）。 */
+  woodCounter: cel(0xf7c683, 0xcf8e52, 0xb97434),
+  /** 墙裙底板（板条之间的竖向板）：颜色同 woodHoney，单独的槽位只为了有自己的竖向板变体（"wainscot"）。 */
+  woodWainscot: cel(0xf7c683, 0xcf8e52, 0xb97434),
   woodDark: cel(0xc98a4e, 0x9c5a24, 0x7a4216),
   /** 窗边长台的背板：朝北，露出来的是 deep 带（参考图 2 在那里读到约 #b06521）。 */
   woodPanel: cel(0xd9a063, 0xbd7a3c, 0xa35e26),
@@ -57,7 +61,7 @@ export const SLOTS = {
 export type SlotName = keyof typeof SLOTS;
 export const isSlotName = (s: string): s is SlotName => Object.prototype.hasOwnProperty.call(SLOTS, s);
 /** 用木纹变体的槽位（见 env/cel.ts 的 celFor）。 */
-export const WOOD_SLOTS: ReadonlySet<SlotName> = new Set(["floor", "deck", "woodHoney", "woodDark", "woodPanel"]);
+export const WOOD_SLOTS: ReadonlySet<SlotName> = new Set(["floor", "deck", "woodHoney", "woodCounter", "woodWainscot", "woodDark", "woodPanel"]);
 
 /**
  * 半透明槽位（窗帘纱）：celFor 给它们 "sheer" 着色变体。

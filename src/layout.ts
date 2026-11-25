@@ -298,6 +298,16 @@ const restSeats = [
 const LIB_COUNTER = rect(0.8, 9.25, 13.2, 9.9);
 
 /**
+ * 窗边台面和柜台背板上"板"的世界坐标原点（env/cel.ts 的 counter / vboards 变体读它；板缝和资产里的几何对齐）：
+ *   台面：板行从台面矩形的后沿 z0 起量，行宽 = 进深 / 3（3 块长板）；
+ *   背板：板缝（Blender 里的 0.30 m 竖条）在 x = counterPanel.x0 + pitch × k；背板两端各比台面短 inset = 0.06（build_furniture.py 里 pw = w − 0.12）。
+ */
+export const BOARDS = {
+  counterTop: { z0: LIB_COUNTER.z0, depth: LIB_COUNTER.z1 - LIB_COUNTER.z0 },
+  counterPanel: { x0: LIB_COUNTER.x0 + 0.06, pitch: 0.3, inset: 0.06 },
+};
+
+/**
  * 窗边墙的摆件（台灯、花瓶、书、窗帘）：x 全部由 lib-s 的窗洞推出，不写死。
  * 窗帘：下边缘 y = 0.76（墙裙压条 0.72 之上），挂在窗帘杆（TRIM.rod.y = 3.08）下；
  *   z = 墙内皮 − 0.10：厚 0.143 的窗帘背面离墙 ≥ 2.8 cm（阴影规则：不贴着墙又不插进墙），杆（z 中心 − 0.08）穿过布的上沿；

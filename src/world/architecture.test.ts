@@ -35,6 +35,44 @@ function contactIssue(a: AnyBox, b: AnyBox, allowAbut: boolean): string | null {
   return m < E - 1e-6 ? `shallow overlap of ${m.toFixed(4)} m` : null;
 }
 
+describe("wainscot boards (the plate has its own slot and carries its real joints)", () => {
+  test("every plate box is woodWainscot and carries (axis, origin, pitch) so that the joints sit on its battens", () => {
+    const plates = byPart("wainscot-plate");
+    expect(plates.length).toBeGreaterThan(4);
+    const battens = byPart("wainscot-batten");
+    for (const p of plates) {
+      expect(p.slot).toBe("woodWainscot");
+      expect(p.board, "plate has board info").toBeDefined();
+      const { axisX, origin, pitch } = p.board!;
+      const k = axisX ? 0 : 2;
+      const o = axisX ? 2 : 0;
+      expect(pitch).toBeGreaterThan(0.45);
+      expect(pitch).toBeLessThan(0.75);
+      // 同一面墙上、落在这块底板范围内的板条，中心都在 origin + pitch × (k + 0.5)
+      const wallAt = (p.min[o]! + p.max[o]!) / 2;
+      const mine = battens.filter((b) => Math.abs((b.min[o]! + b.max[o]!) / 2 - wallAt) < 0.05 && b.min[k]! >= p.min[k]! - 1e-6 && b.max[k]! <= p.max[k]! + 1e-6);
+      expect(mine.length, "battens on this plate").toBeGreaterThan(0);
+      for (const b of mine) {
+        const c = (b.min[k]! + b.max[k]!) / 2;
+        const idx = (c - origin) / pitch - 0.5;
+        expect(Math.abs(idx - Math.round(idx)), `batten at ${c.toFixed(3)} on the joint grid`).toBeLessThan(1e-4);
+      }
+    }
+  });
+  test("the aBoard attribute is written per vertex on the woodWainscot mesh only", () => {
+    const g = buildArchitecture(LAYOUT);
+    for (const m of g.children as THREE.Mesh[]) {
+      const a = m.geometry.getAttribute("aBoard");
+      if (m.name === "arch-woodWainscot") {
+        expect(a, "aBoard").toBeDefined();
+        expect(a!.itemSize).toBe(4);
+        expect(a!.count).toBe(m.geometry.getAttribute("position").count);
+        for (let i = 0; i < a!.count; i++) expect(a!.getW(i)).toBe(0.5);
+      } else expect(a, m.name).toBeUndefined();
+    }
+  });
+});
+
 describe("architectureBoxes", () => {
   test("every box has a positive volume and a known palette slot", () => {
     expect(boxes.length).toBeGreaterThan(100);
@@ -249,7 +287,7 @@ describe("buildArchitecture", () => {
   const meshes = group.children as THREE.Mesh[];
 
   test("is one mesh per (slot, cast): honey wood, dark wood (the battens) and cork cast, brass does not", () => {
-    expect(meshes.map((m) => m.name).sort()).toEqual(["arch-brass-nocast", "arch-cork", "arch-woodDark", "arch-woodHoney"]);
+    expect(meshes.map((m) => m.name).sort()).toEqual(["arch-brass-nocast", "arch-cork", "arch-woodDark", "arch-woodHoney", "arch-woodWainscot"]);
     for (const m of meshes) {
       expect(m.castShadow).toBe(!m.name.endsWith("nocast"));
       expect(m.receiveShadow).toBe(true);

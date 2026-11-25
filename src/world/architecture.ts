@@ -14,7 +14,9 @@ import type { SlotName } from "../env/palette";
  * 坐标约定：墙中心线在 wall.at，n 是垂直墙面的方向，s = ±1 是室内一侧（朝向有天花板的房间）。
  */
 export type V3t = [number, number, number];
-export type ArchBox = { slot: SlotName; min: V3t; max: V3t; part: string; cast: boolean };
+/** 竖向板的信息（着色器的 aBoard 属性）：沿墙轴是 x 还是 z、板条序列的起点（世界坐标）和间距。 */
+export type ArchBoard = { axisX: boolean; origin: number; pitch: number };
+export type ArchBox = { slot: SlotName; min: V3t; max: V3t; part: string; cast: boolean; board?: ArchBoard };
 
 const HALF = DIMS.wallThickness / 2;
 const E = TRIM.embed;
@@ -111,9 +113,11 @@ export function architectureBoxes(layout: Layout): ArchBox[] {
         for (const seg of subtract(run.a, run.b, plateCuts)) {
           const [u0, u1] = atCorners(wall, run, seg, W.plateProud);
           const [n0, n1] = nr(s, -E, W.plateProud);
-          wbox(wall, "woodHoney", "wainscot-plate", u0, u1, 0, plateTop, n0, n1);
           const count = Math.max(1, Math.round((seg[1] - seg[0]) / W.battenPitch));
           const pitch = (seg[1] - seg[0]) / count;
+          // 底板自己的槽位（woodWainscot）和竖向板信息：板条在 seg[0] + pitch × (k + 0.5)，着色器据此给板条之间的每块板编号（env/cel.ts 的 wainscot 变体）
+          wbox(wall, "woodWainscot", "wainscot-plate", u0, u1, 0, plateTop, n0, n1);
+          out[out.length - 1]!.board = { axisX: wall.axis === "x", origin: seg[0], pitch };
           const [b0, b1] = nr(s, W.plateProud - E, W.battenProud);
           for (let k = 0; k < count; k++) {
             const c = seg[0] + pitch * (k + 0.5);
@@ -265,6 +269,13 @@ export function buildArchitecture(layout: Layout): THREE.Group {
       geo = new THREE.BoxGeometry(size[0], size[1], size[2]);
     }
     geo.deleteAttribute("uv");
+    if (b.board) {
+      // 每个顶点同一个值：(沿墙轴是否为 x, 段起点, 板条间距, 相位 0.5 = 板缝在 起点 + 间距 × (k + 0.5))
+      const n = geo.attributes.position!.count;
+      const a = new Float32Array(n * 4);
+      for (let i = 0; i < n; i++) a.set([b.board.axisX ? 1 : 0, b.board.origin, b.board.pitch, 0.5], i * 4);
+      geo.setAttribute("aBoard", new THREE.BufferAttribute(a, 4));
+    }
     geo.translate(center[0], center[1], center[2]);
     const key = `${b.slot}|${b.cast}`;
     let g = groups.get(key);
