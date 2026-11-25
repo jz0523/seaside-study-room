@@ -124,8 +124,8 @@ describe("cel material", () => {
     expect(PLANK_BOARD.tone).toBeGreaterThanOrEqual(0.12);
     expect(PLANK_BOARD.halfMax).toBeLessThan(0.2);
   });
-  it("the program cache key was bumped for the injected source (cel-v15)", () => {
-    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v15");
+  it("the program cache key was bumped for the injected source (cel-v16)", () => {
+    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v16");
   });
   it("separates the shadow fraction from N·L: shadow edge = smoothstep(0.15, 0.85, key / N·L), terminator = smoothstep(0.02, 0.12, N·L), never a threshold on the product", () => {
     const out = injectFragment(FRAG);
@@ -203,6 +203,21 @@ describe("cel material", () => {
     const vt = (k: number) => ((k * VBOARD_BACK.golden + 0.31) % 1) * 2 - 1;
     for (let k = 0; k < 60; k++) expect(Math.abs(vt(k + 1) - vt(k)), `board ${k}`).toBeGreaterThan(0.7);
     expect(VBOARD_BACK.amp).toBeGreaterThanOrEqual(0.2); // 旧的只有约 ±0.03（相邻板 102–106）
+  });
+  it("counter grain (round 5): finer fibres at 1.1 / 0.5, lines wander sideways across the board (strokes, band and both fibres share the offset), noise zero point moved up; all still gated by uPaint", () => {
+    expect(COUNTER_BOARD.fibre.amp).toBeCloseTo(1.1, 6);
+    expect(COUNTER_BOARD.fibre2.amp).toBeCloseTo(0.5, 6);
+    expect(COUNTER_BOARD.wander).toBeGreaterThanOrEqual(0.003);
+    expect(COUNTER_BOARD.wander).toBeLessThanOrEqual(0.006);
+    const out = injectFragment(FRAG);
+    const up = out.slice(out.indexOf("#ifdef CEL_BOARD_UP\n\t// 木纹线的横向漂移"), out.indexOf("celMod -= uPlank.w"));
+    expect(up).toContain("float celCy = celQ.y + clamp(");
+    expect(up).toContain("celV += (celCy - celQ.y) / uPlank.x;");
+    expect(up).toContain("celCy * " + COUNTER_BOARD.fibre.across.toFixed(1));
+    expect(up).toContain("celCy * " + COUNTER_BOARD.fibre2.across.toFixed(1));
+    expect(up).toContain("celCy * " + WOOD_GRAIN.across.toFixed(1));
+    expect(up).not.toMatch(/(dFdx|dFdy)\s*\(/);
+    expect(up).toContain("* uPaint);");
   });
   it("the vertex shader carries the wainscot board attribute only under CEL_VB_ATTR", () => {
     const out = injectVertex(VERT);

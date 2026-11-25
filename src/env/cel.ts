@@ -90,7 +90,12 @@ export const PLANK_BOARD = { tone: 0.315, amount: 0.6, halfMin: 0.06, halfMax: 0
  * toneK / strokeK = 相对地板的每块板色调幅度 / 木纹笔触强度（地板 = 1）。台面离眼睛近，要比地板弱（评审：约地板的 70 %），不能和海抢。
  * 板行与端缝的原点来自 layout.ts 的 BOARDS（世界坐标，台面矩形的 z0），板宽 / 缝宽沿用地板的缝宽与加深比例。
  */
-export const COUNTER_BOARD = { boards: 3, joint: 2.5, seam: { line: 0.014, darken: 0.3 }, toneK: 0.8, strokeK: 1.25, farK: 0.55, grain: 1.0, wash: 2.2, band: 0.6, fibre: { along: 3.0, across: 95, amp: 1.6 }, fibre2: { across: 300, amp: 0.9 }, strokes: { min: 3, range: 3 }, halfMin: 0.014, halfMax: 0.03, widthM: 0.012 } as const;
+/**
+ * 第 5 轮（台面木纹更淡、不再像拉丝金属）：fibre.amp 1.6 → 1.1、fibre2.amp 0.9 → 0.5；木纹线（细纤维、宽带、笔触）沿板宽方向漂移（wander 峰值 5 mm、典型 ±3 mm，沿板长每米 wanderAlong 个周期）；
+ * bias = 纤维 / 宽带噪声的零点（原来的 0.3 偏向变暗，现在 0.4：受光台面的均值抬高约 3 级）；band 0.6 → 1.5：把细纤维减掉后掉下去的"粗"起伏（48 px 块的低频明暗）补回到 7 以上；
+ * grain 1.0 → 1.5：台面的纸纹，补回细纤维减掉后掉下去的"细"sd。实测（seated-window 六块受光 48 px 方块）见提交说明。
+ */
+export const COUNTER_BOARD = { boards: 3, joint: 2.5, seam: { line: 0.014, darken: 0.3 }, toneK: 0.8, strokeK: 1.25, farK: 0.55, grain: 1.5, wash: 2.2, band: 1.5, fibre: { along: 3.0, across: 95, amp: 1.1 }, fibre2: { across: 300, amp: 0.5 }, wander: 0.005, wanderAlong: 6, bias: 0.4, strokes: { min: 3, range: 3 }, halfMin: 0.014, halfMax: 0.03, widthM: 0.012 } as const;
 /**
  * 竖向板（"vboards" 柜台背板、"wainscot" 墙裙底板）：每块板按板序号向本槽位的 lit 或 deep 色混合 0–tone，再画 1–3 条竖向细笔触（板上的位置、宽度、轻微起伏由板序号哈希）。
  * 板序号沿墙的水平方向：板缝 = 世界坐标 (u − origin) / pitch − phase 的整数线。
@@ -333,14 +338,18 @@ const FRAG_BODY = /* glsl */ `
 	celCol = mix(celCol, (celTone > 0.0 ? uLit : uDeep) * diffuseColor.rgb, abs(celTone) * ${PLANK_BOARD.tone.toFixed(2)} * uPaint);
 	float celV = fract(celZ / uPlank.x);
 	#ifdef CEL_BOARD_UP
+	// 木纹线的横向漂移：线（细纤维、宽带、笔触）不再是笔直的屏幕水平线——沿板宽的坐标按沿板长方向的慢噪声（每米 wanderAlong = 6 个周期，约 17 cm，相邻线不同相）偏移 ±COUNTER_BOARD.wander（峰值 5 mm，典型 ±3 mm）；
+	// 值噪声多在 0.25–0.75 之间，放大 3 倍再夹到 ±1，典型漂移约 ±0.6 × wander ≈ ±3 mm（0.003 时在这个掠射角下只剩约 1 像素，看不出）。板缝和色调不跟着漂（只有线漂）
+	float celCy = celQ.y + clamp((paintNoise(vec2(celQ.x * ${COUNTER_BOARD.wanderAlong.toFixed(1)} + 2.0, celQ.y * 5.0)) - 0.5) * 3.0, -1.0, 1.0) * ${COUNTER_BOARD.wander.toFixed(4)};
+	celV += (celCy - celQ.y) / uPlank.x;
 	// 台面：板内再叠一层沿板长拉长的软木纹带（和 wood 变体的宽木纹同一形状，强度 COUNTER_BOARD.band 倍；向下一色带混合，不发灰）：给 48 像素的方块以"粗"起伏
 	// 离眼睛近（每像素 1 mm）的台面纹理强度满，远处（每像素 2.4 mm 以上）降到 farK 倍：近处 48 像素只有 5 cm，要靠更强的纹理才有"细 / 粗"起伏，远处同样的强度会读成刷出来的纹路
 	float celFar = mix(1.0, ${COUNTER_BOARD.farK.toFixed(2)}, smoothstep(0.0011, 0.0025, paintMpp(vCelWorld, celN)));
 	// 细纤维：同一方向、每米 ${COUNTER_BOARD.fibre.across} 个周期（约 1 cm 一道）的细条，幅度 fibre 倍：细而淡的线，给近处的台面"细"的起伏，又不像纸纹那样一粒一粒；和宽带一起走同一个"向下一色带混合"
-	float celFib = (0.3 - smoothstep(0.2, 0.75, paintNoise(vec2(celQ.x * ${COUNTER_BOARD.fibre.along.toFixed(1)} + 5.0, celQ.y * ${COUNTER_BOARD.fibre.across.toFixed(1)})))) * ${COUNTER_BOARD.fibre.amp.toFixed(2)} * smoothstep(0.8, 1.8, 0.008 / max(paintMpp(vCelWorld, celN), 1e-5));
+	float celFib = (${COUNTER_BOARD.bias.toFixed(2)} - smoothstep(0.2, 0.75, paintNoise(vec2(celQ.x * ${COUNTER_BOARD.fibre.along.toFixed(1)} + 5.0, celCy * ${COUNTER_BOARD.fibre.across.toFixed(1)})))) * ${COUNTER_BOARD.fibre.amp.toFixed(2)} * smoothstep(0.8, 1.8, 0.008 / max(paintMpp(vCelWorld, celN), 1e-5));
 	// 近处再叠一层更细的纤维（约 3 mm 一道，按屏幕上的像素宽度淡出）：离眼睛 0.5 m 时 1 cm 的纤维已经有 10 个像素宽，"细"的起伏不够
-	celFib += (0.3 - smoothstep(0.2, 0.75, paintNoise(vec2(celQ.x * 7.0 + 9.0, celQ.y * ${COUNTER_BOARD.fibre2.across.toFixed(1)})))) * ${COUNTER_BOARD.fibre2.amp.toFixed(2)} * smoothstep(0.8, 1.8, 0.0035 / max(paintMpp(vCelWorld, celN), 1e-5));
-	float celBand = ((0.3 - smoothstep(0.2, 0.75, paintNoise(vec2(celQ.x * ${WOOD_GRAIN.along.toFixed(2)}, celQ.y * ${WOOD_GRAIN.across.toFixed(1)})))) * ${COUNTER_BOARD.band.toFixed(2)} + celFib) * uPaintAmt.z * mix(1.0, ${WOOD_GRAIN.litScale.toFixed(2)}, celSun) * celBU * celFar;
+	celFib += (${COUNTER_BOARD.bias.toFixed(2)} - smoothstep(0.2, 0.75, paintNoise(vec2(celQ.x * 7.0 + 9.0, celCy * ${COUNTER_BOARD.fibre2.across.toFixed(1)})))) * ${COUNTER_BOARD.fibre2.amp.toFixed(2)} * smoothstep(0.8, 1.8, 0.0035 / max(paintMpp(vCelWorld, celN), 1e-5));
+	float celBand = ((${COUNTER_BOARD.bias.toFixed(2)} - smoothstep(0.2, 0.75, paintNoise(vec2(celQ.x * ${WOOD_GRAIN.along.toFixed(2)}, celCy * ${WOOD_GRAIN.across.toFixed(1)})))) * ${COUNTER_BOARD.band.toFixed(2)} + celFib) * uPaintAmt.z * mix(1.0, ${WOOD_GRAIN.litScale.toFixed(2)}, celSun) * celBU * celFar;
 	vec3 celNextB = mix(mix(celCol, uDeep * diffuseColor.rgb, celAmb), uShade * diffuseColor.rgb, celSun);
 	celCol = mix(celCol, celNextB, clamp(-celBand * 1.6, 0.0, 1.0) * uPaint);
 	celMod += (max(celBand, 0.0) + min(celBand, 0.0) * (1.0 - max(celSun, celAmb))) * 0.67;
@@ -485,7 +494,7 @@ function build(slot: SlotName, variant: CelVariant, map: THREE.Texture | null): 
     shader.fragmentShader = injectFragment(shader.fragmentShader);
   };
   // 注入的源码对所有水彩材质都一样（defines 已经在 three 自己的缓存键里）；改了注入内容要改这个版本号。
-  m.customProgramCacheKey = () => "cel-v15";
+  m.customProgramCacheKey = () => "cel-v16";
   return m;
 }
 
