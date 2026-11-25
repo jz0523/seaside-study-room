@@ -6,7 +6,7 @@ import { FLAT } from "../env/palette";
 import { createRenderer, pixelRatio } from "../env/renderer";
 import { footprints, loadFurniture } from "../world/assets";
 import { buildStaticBatch } from "../world/batch";
-import { contactPatches } from "../world/contact";
+import { contactPatches, lampPools } from "../world/contact";
 import { lineupPlacements } from "../world/lineup";
 import { FURNITURE_URL } from "./scene";
 
@@ -30,6 +30,8 @@ export async function bootLineup(canvas: HTMLCanvasElement): Promise<void> {
   scene.add(batch.group);
   const patches = contactPatches(placements, fp);
   if (patches) scene.add(patches);
+  const pools = lampPools(placements);
+  if (pools) scene.add(pools);
 
   // 参考立方（1 m）放在小件左边；10 cm 刻度的尺放在最前一行前面
   const content = new THREE.Group();

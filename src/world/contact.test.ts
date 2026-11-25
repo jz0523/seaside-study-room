@@ -1,7 +1,9 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { celDecalMaterial, celMaterial } from "../env/cel";
-import { CONTACT, contactPatches, patchGeometry } from "./contact";
+import { FLAT } from "../env/palette";
+import { type Layout } from "../layout";
+import { CONTACT, POOL, contactPatches, lampPools, patchGeometry } from "./contact";
 import { type Footprint } from "./assets";
 import { type AssetId } from "./assetSpecs";
 import { type Placement } from "./placements";
@@ -89,5 +91,58 @@ describe("contactPatches", () => {
   it("no placement on the floor -> null", () => {
     expect(contactPatches([p("lamp_brass", 0, 0.66, 0)], fp)).toBeNull();
     expect(contactPatches([], fp)).toBeNull();
+  });
+});
+
+describe("lampPools", () => {
+  const counter: Layout["obstacles"] = [{ id: "c", kind: "counter", rect: { x0: 0.8, z0: 9.25, x1: 13.2, z1: 9.9 }, height: 0.66 }];
+  const ps = [p("lamp_brass", 4, 0.66, 9.55), p("lamp_brass", 8, 0.66, 9.55), p("chair_spindle_low", 2, 0, 5), p("lamp_brass", 11, 0.66, 9.55)];
+  const mesh = lampPools(ps, counter)!;
+  const pos = mesh.geometry.getAttribute("position");
+  const tris = (g: THREE.BufferGeometry, f: (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3) => void) => {
+    const a = g.getAttribute("position");
+    for (let i = 0; i < a.count; i += 3) f(new THREE.Vector3().fromBufferAttribute(a, i), new THREE.Vector3().fromBufferAttribute(a, i + 1), new THREE.Vector3().fromBufferAttribute(a, i + 2));
+  };
+
+  it("one 20-gon (20 triangles) per lamp and nothing for other assets", () => {
+    expect(POOL.sides).toBe(20);
+    expect(pos.count / 3).toBe(3 * 20);
+  });
+
+  it("every vertex is 3 mm above the surface the lamp stands on and every triangle faces up", () => {
+    for (let i = 0; i < pos.count; i++) expect(pos.getY(i)).toBeCloseTo(0.663, 6);
+    tris(mesh.geometry, (a, b, c) => expect(b.clone().sub(a).cross(c.clone().sub(a)).y).toBeGreaterThan(0));
+    const nrm = mesh.geometry.getAttribute("normal");
+    for (let i = 0; i < nrm.count; i++) expect(nrm.getY(i)).toBe(1);
+  });
+
+  it("an unconstrained disc has radius 0.35 m; on the counter it is clamped to the counter's top (never hangs over the edge or into the wall)", () => {
+    const free = lampPools([p("lamp_brass", 4, 0.66, 9.55)])!;
+    let rmax = 0;
+    for (let i = 0; i < free.geometry.getAttribute("position").count; i++) rmax = Math.max(rmax, Math.hypot(free.geometry.getAttribute("position").getX(i) - 4, free.geometry.getAttribute("position").getZ(i) - 9.55));
+    expect(rmax).toBeCloseTo(POOL.radius, 5);
+    for (let i = 0; i < pos.count; i++) {
+      expect(pos.getZ(i)).toBeGreaterThanOrEqual(9.25 + POOL.edgeInset - 1e-6);
+      expect(pos.getZ(i)).toBeLessThanOrEqual(9.9 - POOL.edgeInset + 1e-6);
+    }
+    tris(mesh.geometry, (a, b, c) => {
+      for (const v of [a, b, c]) expect(Math.min(...[4, 8, 11].map((x) => Math.hypot(v.x - x, v.z - 9.55)))).toBeLessThanOrEqual(POOL.radius + 1e-6);
+    });
+  });
+
+  it("unlit FLAT.lampPool (MeshBasicMaterial), polygonOffset like the contact patches, never casts, never a picking target", () => {
+    const m = mesh.material as THREE.MeshBasicMaterial;
+    expect(m).toBeInstanceOf(THREE.MeshBasicMaterial);
+    expect(m.color.getHex()).toBe(FLAT.lampPool);
+    expect(m.polygonOffset).toBe(true);
+    expect(m.polygonOffsetFactor).toBe(-1);
+    expect(mesh.castShadow).toBe(false);
+    const ray = new THREE.Raycaster(new THREE.Vector3(4, 5, 9.55), new THREE.Vector3(0, -1, 0));
+    expect(ray.intersectObject(mesh)).toHaveLength(0);
+  });
+
+  it("no lamp -> null", () => {
+    expect(lampPools([p("chair_spindle_low", 0, 0, 0)])).toBeNull();
+    expect(lampPools([])).toBeNull();
   });
 });

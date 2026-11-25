@@ -75,6 +75,8 @@ export const FLAT = {
   sandWet: 0xdcbf8e,
   /** 亮着的灯泡 / 灯罩内侧：GLB 里材质名 pal.glow 的零件用它，不受光。 */
   lampGlow: 0xfae8a8,
+  /** 台灯在台面上投下的暖光圈（contact.ts 的 lampPools）：不受光、不投影的一块圆盘。 */
+  lampPool: 0xfae6b4,
   outline: 0x5c300c,
   hoverRing: 0xfafafa,
 } as const;

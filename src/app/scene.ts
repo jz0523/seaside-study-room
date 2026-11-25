@@ -8,7 +8,7 @@ import { createRenderer } from "../env/renderer";
 import { buildGraybox } from "../world/graybox";
 import { footprints, loadFurniture, type AssetLibrary } from "../world/assets";
 import { buildStaticBatch, type StaticBatch } from "../world/batch";
-import { contactPatches } from "../world/contact";
+import { contactPatches, lampPools } from "../world/contact";
 import { furniturePlacements } from "../world/placements";
 import { createHoverRing } from "../world/hover";
 import { buildRefScene } from "../world/refscene";
@@ -91,6 +91,11 @@ export async function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boo
       footprints(lib),
     );
     if (patches) scene.add(patches);
+    const pools = lampPools(
+      placements.filter((p) => lib.has(p.asset)),
+      LAYOUT.obstacles,
+    );
+    if (pools) scene.add(pools);
   }
   // 灰盒只画批次没有真正覆盖到的座位 / 障碍物（逐件降级）
   const built = opts.refMode ? null : buildGraybox(LAYOUT, { skip: batch?.covered });
