@@ -24,6 +24,7 @@ def _load(name):
 PALETTE = _load("palette.json")
 LAYOUT = _load("layout.json")
 DIMS = LAYOUT["dims"]
+TRIM_EMBED = 0.02  # 与 layout.ts 的 TRIM.embed 相同（贴墙的东西插进墙里的深度）；资产门 src/world/assets.test.ts 断言台面后沿插进墙正好这么深，改一边忘了另一边会失败
 
 _scope = ""  # 当前资产 id：零件名都以它开头，避免多件资产同名零件被 Blender 加上 ".001"（点号会被运行时吃掉）
 
@@ -159,8 +160,8 @@ def cyl(name, radius, height, center, slot, verts=20, bevel=0.01, radius_top=Non
     return _name_only(o, name, slot)
 
 
-def lathe(name, profile, slot, steps=20, smooth=40.0):
-    """旋转体。profile 是 (半径, 高度) 的点列，从下到上；首尾半径为 0 时自动封口。"""
+def lathe(name, profile, slot, steps=20, smooth=40.0, offset=(0.0, 0.0, 0.0)):
+    """旋转体。profile 是 (半径, 高度) 的点列，从下到上；首尾半径为 0 时自动封口。offset 平移整个旋转体（轴仍沿 Z）。"""
     bm = bmesh.new()
     rings = []
     for r, z in profile:
@@ -179,6 +180,8 @@ def lathe(name, profile, slot, steps=20, smooth=40.0):
                 bm.faces.new((a[i], b[0], a[j]))
             else:
                 bm.faces.new((a[i], b[i], b[j], a[j]))
+    if any(offset):
+        bmesh.ops.translate(bm, verts=bm.verts, vec=offset)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     return mesh_object(name, bm, slot, smooth)
 

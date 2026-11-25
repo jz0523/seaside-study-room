@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib
 import bmesh  # noqa: E402
 import bpy  # noqa: E402
 import kit  # noqa: E402
-from mathutils import Vector  # noqa: E402
+from mathutils import Euler, Matrix, Vector  # noqa: E402
 
 BUILDERS = {}
 
@@ -45,6 +45,11 @@ def chair_spindle_low():
         cx, cy = sx * (0.15 + run), sy * (0.14 + run)
         cz = length / 2 * math.cos(math.radians(splay)) + 0.02 * math.sin(math.radians(splay))  # 外撇后最低的边沿刚好落在 z = 0
         parts.append(kit.cyl(f"leg{i}", 0.02, length, (cx, cy, cz), "woodHoney", verts=10, bevel=0.004, radius_top=0.026, rot=(splay * sy, -splay * sx, 0)))
+        # 车削的珠节（参考图里 Windsor 椅腿上的那一圈）：车床体，半径 3.1 cm，腿心位置按外撇推算，两端埋在腿里
+        zb = 0.19
+        bx = sx * (0.15 + (0.34 - zb) * math.tan(math.radians(splay)))
+        by = sy * (0.14 + (0.34 - zb) * math.tan(math.radians(splay)))
+        parts.append(kit.lathe(f"bead{i}", [(0, -0.026), (0.022, -0.026), (0.031, -0.012), (0.031, 0.012), (0.022, 0.026), (0, 0.026)], "woodHoney", steps=10, offset=(bx, by, zb)))
     # 横档：两侧各一根前后向、中间一根左右向，圆杆直径 2.2 cm，两头插进腿里
     zs = 0.13
     lx = 0.15 + (0.34 - zs) * math.tan(math.radians(splay))
@@ -52,16 +57,18 @@ def chair_spindle_low():
     for i, sx in enumerate((-1, 1)):
         parts.append(kit.cyl(f"stretcherSide{i}", 0.011, 2 * ly + 0.03, (sx * lx, 0, zs), "woodHoney", verts=8, bevel=0, rot=(90, 0, 0)))
     parts.append(kit.cyl("stretcherMid", 0.011, 2 * lx + 0.02, (0, 0, zs), "woodHoney", verts=8, bevel=0, rot=(0, 90, 0)))
-    # 椅背在 +Y 一侧：一根向后弓出的顶梁 + 两根边柱 + 七根细杆（Windsor 的弓形背）
+    # 椅背在 +Y 一侧：一根向后弓出的顶梁（两端是圆润的"耳朵"）+ 两根边柱 + 五根粗杆（Windsor 的弓形背）
     def arc_y(x):
         return 0.17 + 0.03 * (1 - (x / 0.19) ** 2)
     pts = [(x, arc_y(x), top - 0.03) for x in [-0.19 + 0.0475 * i for i in range(9)]]
     parts.append(kit.tube("rail", pts, 0.02, 0.03, "woodHoney", seg=8, ref=(0, 0, 1)))  # 厚 4 cm、高 6 cm：0.58–0.64
+    for i, sx in enumerate((-1, 1)):
+        parts.append(kit.blob(f"ear{i}", 1.0, (sx * 0.183, arc_y(0.183), top - 0.03), "woodHoney", scale=(0.032, 0.03, 0.033), subdiv=2))
     for i, x in enumerate((-0.17, 0.17)):
         parts.append(kit.cyl(f"post{i}", 0.014, top - 0.02 - 0.34, (x, arc_y(x), (top - 0.02 + 0.34) / 2), "woodHoney", verts=8, bevel=0))
-    for i, x in enumerate((-0.12, -0.08, -0.04, 0.0, 0.04, 0.08, 0.12)):
-        # 细杆直径 1.8 cm，比投影体的最小厚度薄：对象名以 _nocast 结尾，不投影
-        parts.append(kit.cyl(kit.nocast(f"spindle{i}"), 0.009, top - 0.04 - 0.34, (x, arc_y(x), (top - 0.04 + 0.34) / 2), "woodHoney", verts=6, bevel=0))
+    for i, x in enumerate((-0.12, -0.06, 0.0, 0.06, 0.12)):
+        # 细杆直径 2.2 cm（八棱柱，包围盒两个方向都是 2.2 cm ≥ 2 cm）：会投影
+        parts.append(kit.cyl(f"spindle{i}", 0.011, top - 0.04 - 0.34, (x, arc_y(x), (top - 0.04 + 0.34) / 2), "woodHoney", verts=8, bevel=0))
     return parts
 
 
@@ -76,68 +83,155 @@ def _counter_piers():
 
 @builder("counter_window")
 def counter_window(width=None):
-    """参考图 2 的窗边长台：厚木台面 + 靠墙的背板 + 窗间墙位置成对的弧形托架。背（靠墙）朝 -Y。"""
+    """参考图 2 的窗边长台：厚木台面 + 靠墙的深色背板 + 窗间墙位置成对的 S 形（ogee）托架。背（靠墙）朝 -Y。
+    原点在布局矩形的中心；后沿（-Y）比矩形多伸出 TRIM.embed = 2 cm，插进墙里（不留缝，守阴影规则），前沿与矩形齐平。"""
     w, d, h = kit.obstacle("counter-window")
     if width:
         w = width  # 只给 --preview 的并排图用的截短版
     th = 0.06
-    parts = [kit.rbox("top", (w, d, th), (0, 0, h - th / 2), "woodHoney", bevel=0.028, segments=3)]
-    # 背板（墙裙）：5 cm 厚，从地面到 z 0.62（插进台面 2 cm），这样资产包围盒高度正好是台面高，离台面后沿 3 cm
-    yb = -d / 2 + 0.03 + 0.025
-    parts.append(kit.rbox("apron", (w - 0.12, 0.05, 0.62), (0, yb, 0.31), "woodHoney", bevel=0.01, segments=2))
+    E = kit.TRIM_EMBED
+    back = -d / 2 - E                      # 后沿（插进墙 2 cm）
+    top_d = d + E
+    parts = [kit.rbox("top", (w, top_d, th), (0, back + top_d / 2, h - th / 2), "woodHoney", bevel=0.028, segments=3)]
+    # 背板（墙裙）：深色木，前面离台面后沿 8 cm（居中 y_pf），后面与台面同样插进墙 2 cm；从地面到 z 0.62（插进台面 2 cm）
+    y_pf = -d / 2 + 0.08                   # 背板前面
+    parts.append(kit.rbox("apron", (w - 0.12, y_pf - back, 0.62), (0, (y_pf + back) / 2, 0.31), "woodDark", bevel=0.01, segments=2))
     mids, cx = _counter_piers()
     xs = []
     for m in mids:
         xs += [m - cx - 0.16, m - cx + 0.16]
     xs += [-w / 2 + 0.35, w / 2 - 0.35] if not width else []
     xs = [x for x in xs if abs(x) < w / 2 - 0.1]
-    # 弧形托架：沿一段椭圆弧（圆心在台面下方、房间一侧）扫出的 5 × 6 cm 木条，一头插进背板，一头插进台面
-    yc, zc, a, b = yb + 0.43 * math.cos(math.radians(14)), 0.2, 0.43, 0.40
-    arc = [(yc - a * math.cos(math.radians(t)), zc + b * math.sin(math.radians(t))) for t in (14, 24, 36, 48, 60, 72, 82, 88)]
-    path = [(0, y, z) for y, z in arc] + [(0, arc[-1][0] + 0.0, 0.628)]
+    # 托架（corbel）：8 cm 宽，侧面是 S 形（上端一小段垂直，随后 ogee 曲线收回到背板），实心腹板。
+    # 一头插进背板 2 cm，上沿插进台面底 2 cm（台面底 z = h - th = 0.60，托架顶 0.62）
+    reach, z_top, z_bot = 0.20, h - th + E, 0.36
+    y_b = y_pf - E                          # 插进背板
+    y_tip = y_pf + reach
+    z_drop = z_top - 0.05                   # 前端垂直小段的下沿
+    poly = [(y_b, z_top), (y_tip, z_top), (y_tip, z_drop)]
+    n = 10
+    for i in range(1, n + 1):
+        u = i / n
+        sm = u * u * (3 - 2 * u)            # smoothstep：两端切线垂直，中间斜 → 上凹下凸的 S 形
+        poly.append((y_pf + reach * (1 - sm), z_drop + (z_bot - z_drop) * u))
+    poly.append((y_b, z_bot))
     for i, x in enumerate(xs):
-        parts.append(kit.tube(f"bracket{i}", [(x, y, z) for _, y, z in path], 0.025, 0.03, "woodHoney", seg=6, ref=(1, 0, 0)))
+        parts.append(kit.extrude_profile(f"bracket{i}", poly, 0.08, "woodHoney", center=x, bevel=0.007))
     return parts
 
 
 @builder("lamp_brass")
 def lamp_brass():
-    """参考图 1 的黄铜台灯：圆底座 + 细立柱 + 扁圆穹顶灯罩，灯罩下露出发暖光的灯泡。"""
+    """参考图的台灯：黄铜圆底座 + 立柱 + 发光的奶黄色灯罩（pal.glow，运行时不受光）+ 灯罩下沿的黄铜圈 + 顶上的小黄铜帽。总高 0.48。"""
     base = kit.lathe("base", [
-        (0, 0), (0.07, 0), (0.08, 0.006), (0.08, 0.014), (0.072, 0.023), (0.04, 0.03), (0.02, 0.048),
-        (0.013, 0.07), (0.013, 0.14), (0.021, 0.15), (0.021, 0.164), (0.013, 0.174), (0.013, 0.30),
-        (0.021, 0.31), (0.021, 0.36), (0, 0.36),
+        (0, 0), (0.08, 0), (0.092, 0.008), (0.092, 0.017), (0.082, 0.028), (0.045, 0.036), (0.026, 0.056),
+        (0.017, 0.08), (0.017, 0.15), (0.027, 0.16), (0.027, 0.176), (0.017, 0.188), (0.017, 0.33),
+        (0.03, 0.34), (0.03, 0.372), (0, 0.372),
     ], "brass", steps=16)
-    zb = 0.33
-    dome = kit.lathe("shade", [
-        (0, zb), (0.125, zb), (0.14, zb + 0.008), (0.14, zb + 0.016), (0.122, zb + 0.044), (0.09, zb + 0.067),
-        (0.045, zb + 0.084), (0, zb + 0.09),
+    zb = 0.322
+    rim = kit.lathe("rim", [  # 灯罩下沿的黄铜圈：实心圆盘，半径 17 cm，厚 3 cm，比灯罩宽 1 cm
+        (0, zb - 0.012), (0.164, zb - 0.012), (0.172, zb - 0.004), (0.172, zb + 0.012), (0.16, zb + 0.02), (0, zb + 0.02),
     ], "brass", steps=20)
-    bulb = kit.blob("bulb", 0.05, (0, 0, 0.325), "glow", scale=(1, 1, 0.55), subdiv=2)
-    return [base, dome, bulb]
+    shade = kit.lathe("shade", [  # 灯罩：半径 16 cm、高 12 cm 的钟形，下端插进黄铜圈
+        (0, zb), (0.155, zb), (0.16, zb + 0.012), (0.156, zb + 0.04), (0.14, zb + 0.07), (0.112, zb + 0.095),
+        (0.07, zb + 0.112), (0.03, zb + 0.12), (0, zb + 0.122),
+    ], "glow", steps=20)
+    z0 = zb + 0.095
+    finial = kit.lathe("finial", [  # 顶上的黄铜帽，下端埋进灯罩 2.7 cm
+        (0, z0), (0.015, z0), (0.015, z0 + 0.03), (0.024, z0 + 0.038), (0.026, z0 + 0.05), (0.02, z0 + 0.062), (0.01, z0 + 0.07), (0, z0 + 0.072),
+    ], "brass", steps=12)
+    return [base, rim, shade, finial]
+
+
+def _floret_mesh(entries):
+    """一组小花的 bmesh（一个对象里若干个互不相连的封闭实体）。entries = [(法线方向 n, 绕自身法线的转角, 核心球半径)]。
+    每朵小花是一个"四瓣星"：基环 8 个顶点（四个瓣尖半径 1.8 cm、四个凹口半径 0.85 cm）在核心球的切平面上，
+    上顶点高出切平面 0.75 cm，下顶点埋进球里 1.2 cm——整朵约 3.6 cm 宽，16 个三角面。"""
+    bm = bmesh.new()
+    for n, roll, rc in entries:
+        n = Vector(n).normalized()
+        q = Vector((0, 0, 1)).rotation_difference(n)
+        def at(x, y, z):
+            v = q @ (Matrix.Rotation(roll, 3, "Z") @ Vector((x, y, z)))
+            return bm.verts.new(v + n * rc)
+        ring = []
+        for k in range(8):
+            r = 0.018 if k % 2 == 0 else 0.0085
+            a = k * math.pi / 4
+            ring.append(at(r * math.cos(a), r * math.sin(a), 0.0))
+        top, bot = at(0, 0, 0.0075), at(0, 0, -0.012)
+        for k in range(8):
+            j = (k + 1) % 8
+            bm.faces.new((ring[k], ring[j], top))
+            bm.faces.new((ring[j], ring[k], bot))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return bm
+
+
+def _leaf(name, base, yaw_deg, droop_deg, slot, length=0.12, width=0.07, thick=0.012):
+    """尖叶：一个沿长轴拉伸的 UV 球（8 瓣 × 8 环），宽度按 sin(pi t^0.75) 取，叶尖收成一个点，叶柄一端圆钝；
+    厚 1.2 cm（< 2 cm → 调用处必须用 nocast 命名）。base 是叶柄位置；叶子沿 yaw 向外伸，向下垂 droop_deg 度。"""
+    bm = bmesh.new()
+    bmesh.ops.create_uvsphere(bm, u_segments=8, v_segments=8, radius=1.0)
+    for v in bm.verts:
+        t = (v.co.z + 1) / 2
+        w = math.sin(math.pi * t ** 0.75)
+        v.co = Vector((v.co.x * width / 2 * w, v.co.y * thick / 2 * w, t * length))
+    # 长轴 +Z → 水平向外：绕 X 转 -90°，Z → +Y（Y 轴 = 向外，正的 droop 往下压）
+    rot = Euler((math.radians(-90 - droop_deg), 0, math.radians(yaw_deg)), "XYZ").to_matrix()
+    bmesh.ops.rotate(bm, verts=bm.verts, cent=(0, 0, 0), matrix=rot)
+    bmesh.ops.translate(bm, verts=bm.verts, vec=base)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return kit.mesh_object(name, bm, slot, 40.0)
 
 
 @builder("vase_hydrangea")
 def vase_hydrangea():
-    """白瓷瓶 + 四团绣球花（起伏的球，白/淡蓝两色按面混合）+ 一圈厚叶。"""
-    vase = kit.lathe("vase", [
+    """白瓷瓶 + 三团大绣球花头（核心球 + 每团 34 朵"四瓣"小花，每朵只取蓝或白一种色）+ 五片尖叶。总高约 0.50。"""
+    k = 1.2
+    vase = kit.lathe("vase", [(r * k, z * k) for r, z in [
         (0, 0), (0.04, 0), (0.054, 0.008), (0.065, 0.05), (0.063, 0.1), (0.048, 0.134), (0.037, 0.148), (0.043, 0.16), (0, 0.16),
-    ], "ceramic", steps=16)
-    parts = [vase, kit.cyl("stems", 0.02, 0.2, (0, 0, 0.2), "leaf", verts=8, bevel=0)]  # z 0.10–0.30：下端埋在瓶里，上端埋在花球里
-    balls = [  # (半径, 中心, 主色, 混入色, 混入比例)
-        (0.062, (0.0, 0.0, 0.285), "petalBlue", "petalWhite", 0.2),
-        (0.058, (0.07, -0.02, 0.24), "petalWhite", "petalBlue", 0.2),
-        (0.060, (-0.06, 0.035, 0.255), "petalWhite", "petalBlue", 0.25),
-        (0.056, (0.0, 0.07, 0.31), "petalBlue", "petalWhite", 0.3),
+    ]], "ceramic", steps=16)
+    mouth = 0.17
+    parts = [vase]
+    # 三个花头：(中心, 主色, 少数色)；中间最高的一团以白为主，两侧两团以蓝为主
+    heads = [
+        ((0.0, 0.01, 0.41), "petalWhite", "petalBlue"),
+        ((0.095, -0.02, 0.325), "petalBlue", "petalWhite"),
+        ((-0.09, 0.03, 0.335), "petalBlue", "petalWhite"),
     ]
-    for i, (r, c, main, other, frac) in enumerate(balls):
-        parts.append(kit.blob(f"ball{i}", r, c, main, subdiv=3, bump=0.09, seed=i + 1, mix=(other, frac)))
-    for i in range(6):
-        phi = math.radians(i * 60 + 20)
-        length = 0.085 + 0.01 * (i % 2)
-        cr = 0.09
-        centre = (-math.sin(phi) * cr, math.cos(phi) * cr, 0.2 + 0.03)
-        parts.append(kit.blob(f"leaf{i}", 1.0, centre, "leaf", scale=(0.036, length, 0.0125), subdiv=2, rot=(28, 0, math.degrees(phi))))
+    rc = 0.08  # 核心球半径；小花上顶点再高出 0.75 cm → 花头半径 8.75 cm
+    for hi, (c, main, other) in enumerate(heads):
+        # 花梗：从瓶口到花头中心下方 2 cm（直径 2.4 cm 的八棱柱），两端各埋进瓶口和花头 ≥ 2 cm
+        a0, a1 = Vector((c[0] * 0.15, c[1] * 0.15, mouth - 0.05)), Vector(c) - Vector((0, 0, 0.0))
+        d = a1 - a0
+        mid = (a0 + a1) / 2
+        rot = tuple(math.degrees(x) for x in Vector((0, 0, 1)).rotation_difference(d.normalized()).to_euler())
+        parts.append(kit.cyl(f"stem{hi}", 0.012, d.length, tuple(mid), "leaf", verts=8, bevel=0, rot=rot))
+        parts.append(kit.blob(f"head{hi}", rc, c, main, subdiv=2))
+        # 斐波那契球面点：40 个点去掉最下面的 6 个（被花梗和别的花头遮住的底部）→ 34 朵
+        pts = []
+        for i in range(40):
+            zz = 1 - 2 * (i + 0.5) / 40
+            rr = math.sqrt(1 - zz * zz)
+            ph = i * math.pi * (3 - math.sqrt(5))
+            pts.append((rr * math.cos(ph), rr * math.sin(ph), zz))
+        pts = [p for p in pts if p[2] > -0.7][:34]
+        groups = {main: [], other: []}
+        for i, p in enumerate(pts):
+            roll = (i * 0.9 + hi) % (math.pi / 2)
+            minority = (i * 5 + hi * 3) % 11 < 3  # 约 27 % 换成另一色，确定性
+            groups[other if minority else main].append((p, roll, rc))
+        for slot, ents in groups.items():
+            ents = [(Vector(p) , roll, rc_) for p, roll, rc_ in ents]
+            # 把单位球上的点平移到花头中心：基环相对中心定位，所以先在原点建，再平移
+            bm = _floret_mesh(ents)
+            bmesh.ops.translate(bm, verts=bm.verts, vec=c)
+            parts.append(kit.mesh_object(kit.nocast(f"head{hi}_florets_{slot}"), bm, slot, 40.0))
+    # 五片尖叶：长 12 cm、宽 7 cm，下垂 20–40°，从瓶口上方的花梗丛里伸出
+    for i, (droop, slot) in enumerate([(24, "leaf"), (34, "leafOlive"), (40, "leaf"), (28, "leafOlive"), (36, "leaf")]):
+        yaw = i * 72 + 18
+        parts.append(_leaf(kit.nocast(f"leaf{i}"), (0, 0, 0.255), yaw, droop, slot))
     return parts
 
 
@@ -171,10 +265,10 @@ def book_stack():
 def _curtain(side):
     """白纱窗帘。side = +1（curtain_l）：贴窗间墙的外缘在 +X，系带把中段束向 +X；side = -1 是它在 Blender 里的镜像。
     面是 x×高 的网格：每列按正弦褶皱在 Y 方向起伏，每行按"收腰曲线"缩放宽度，再沿 Y 方向加厚到 2.5 cm（圆角边）。"""
-    H, W, tie_t = 2.32, 0.62, 0.38
-    w_top, w_tie, w_bot = W, 0.18, 0.46
-    cols, pleats = 15, 3
-    ts = [0, 0.07, 0.15, 0.23, 0.30, 0.34, tie_t, 0.42, 0.47, 0.54, 0.62, 0.70, 0.78, 0.85, 0.91, 0.96, 1.0]
+    H, W, tie_t = 2.32, 0.62, 0.30
+    w_top, w_tie, w_bot = W, 0.18, 0.26
+    cols, pleats = 21, 5
+    ts = [0, 0.08, 0.16, 0.23, 0.27, tie_t, 0.34, 0.40, 0.47, 0.54, 0.62, 0.70, 0.78, 0.85, 0.91, 0.96, 1.0]
     rows = len(ts)
     th = 0.025
     rim = 0.006
@@ -184,12 +278,19 @@ def _curtain(side):
         return u * u * (3 - 2 * u)
 
     def width(t):
+        """内缘（朝窗一侧）的位置：系带以下几乎垂直、略微收窄地垂到下摆（贴窗间墙一侧）；
+        系带以上是一条单一的凹曲线（s 的 1.7 次方：先贴近、越往杆越快地向窗里鼓出），没有 S 形。"""
         if t >= tie_t:
-            return w_tie + (w_top - w_tie) * smooth(tie_t, 0.95, t)
-        return w_tie + (w_bot - w_tie) * smooth(tie_t, 0.0, t)
+            s_ = (t - tie_t) / (1 - tie_t)
+            return w_tie + (w_top - w_tie) * s_ ** 1.7
+        return w_bot + (w_tie - w_bot) * (t / tie_t) ** 0.8  # 下摆 0.26 → 系带 0.18
 
     def amp(t):
-        return 0.026 + 0.018 * math.exp(-(((t - tie_t) / 0.2) ** 2)) + 0.014 * smooth(0.3, 0.0, t)
+        """褶皱振幅（米）：上半身浅（约 1.5 cm），越靠近系带越深越紧（约 3.5 cm），系带以下保持 2.3 cm 左右。"""
+        near = math.exp(-(((t - tie_t) / 0.16) ** 2))
+        if t >= tie_t:
+            return 0.015 + 0.02 * near
+        return 0.023 + 0.012 * near
 
     def P(u, t):
         """面上一点（Blender 坐标）。u：0 = 自由内缘，1 = 贴墙外缘；t：0 = 下摆，1 = 杆。"""

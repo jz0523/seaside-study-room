@@ -1158,7 +1158,7 @@
       "id": "vase-w",
       "asset": "vase_hydrangea",
       "pos": {
-        "x": 0.98,
+        "x": 0.99,
         "z": 9.55
       },
       "y": 0.66,
@@ -1168,7 +1168,7 @@
       "id": "vase-e",
       "asset": "vase_hydrangea",
       "pos": {
-        "x": 13.02,
+        "x": 13.01,
         "z": 9.55
       },
       "y": 0.66,

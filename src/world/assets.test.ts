@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { describe, expect, it, vi } from "vitest";
-import { LAYOUT } from "../layout";
+import { DIMS, LAYOUT, TRIM } from "../layout";
 import { isSlotName } from "../env/palette";
 import { ASSET_SPECS, type AssetId } from "./assetSpecs";
 import { footprints, libraryFromScene, loadFurniture } from "./assets";
@@ -138,7 +138,10 @@ export function gateViolations(j: Gltf, man: Manifest, size: number): string[] {
   const ob = LAYOUT.obstacles.find((o) => o.id === "counter-window");
   if (cm && ob) {
     if (Math.abs(cm.max[0]! - cm.min[0]! - (ob.rect.x1 - ob.rect.x0)) > 0.01) v.push(`6: counter width ${cm.max[0]! - cm.min[0]!} vs layout ${ob.rect.x1 - ob.rect.x0}`);
-    if (Math.abs(cm.max[2]! - cm.min[2]! - (ob.rect.z1 - ob.rect.z0)) > 0.01) v.push(`6: counter depth ${cm.max[2]! - cm.min[2]!} vs layout ${ob.rect.z1 - ob.rect.z0}`);
+    // 后沿（+Z，贴墙一侧）比布局矩形多伸出 TRIM.embed 插进墙里；前沿（-Z）与矩形前沿齐平；原点在矩形中心
+    const halfD = (ob.rect.z1 - ob.rect.z0) / 2;
+    if (Math.abs(cm.max[2]! - (halfD + TRIM.embed)) > 0.002) v.push(`6: counter back is at +${cm.max[2]!.toFixed(4)}, want the rectangle's back +${halfD} plus TRIM.embed ${TRIM.embed}`);
+    if (Math.abs(cm.min[2]! + halfD) > 0.002) v.push(`6: counter front is at ${cm.min[2]!.toFixed(4)}, want flush with the rectangle's front ${-halfD}`);
     const apron = cm.parts.find((p) => p.name.endsWith("_apron"));
     if (!apron || (apron.min[2]! + apron.max[2]!) / 2 <= 0) v.push("orient: counter_window apron (back panel) is not on the +Z side");
   } else v.push("6: counter_window asset or layout obstacle missing");
@@ -186,11 +189,107 @@ describe("asset gate: public/assets/models/furniture.glb", () => {
     }
   });
 
-  it("the counter's back panel, once placed, touches the sea-side wall's room face", () => {
+  it("the counter's top and back panel, once placed, are embedded in the sea-side wall by TRIM.embed (2 cm): no seam at the wall", () => {
     const cm = assetsOf(json).find((a) => a.id === "counter_window")!;
     const p = furniturePlacements(LAYOUT).find((q) => q.asset === "counter_window")!;
     const wall = LAYOUT.walls.find((w) => w.id === "lib-s")!;
-    expect(p.z + cm.max[2]!).toBeCloseTo(wall.at - 0.2 / 2, 3); // DIMS.wallThickness / 2：墙的室内一侧
+    const face = wall.at - DIMS.wallThickness / 2; // 墙的室内一侧
+    for (const name of ["_top", "_apron"]) {
+      const part = cm.parts.find((q) => q.name.endsWith(name))!;
+      expect(p.z + part.max[2]! - face, name).toBeCloseTo(TRIM.embed, 3);
+    }
+    expect(p.z + cm.max[2]! - face).toBeCloseTo(TRIM.embed, 3);
+    // 前沿仍与布局矩形齐平
+    expect(p.z + cm.min[2]!).toBeCloseTo(LAYOUT.obstacles.find((o) => o.id === "counter-window")!.rect.z0, 3);
+  });
+
+  const slotOf = (j: Gltf, partName: string) => {
+    const n = j.nodes.find((x) => x.name === partName)!;
+    return j.materials![j.meshes[n.mesh!]!.primitives[0]!.material!]!.name!.slice(4);
+  };
+
+  it("the counter: dark wood back panel, honey top and corbels; corbels are 8 cm wide and embedded >= 2 cm into the panel and the top", () => {
+    const cm = assetsOf(json).find((a) => a.id === "counter_window")!;
+    expect(slotOf(json, "counter_window_apron")).toBe("woodDark");
+    expect(slotOf(json, "counter_window_top")).toBe("woodHoney");
+    const top = cm.parts.find((q) => q.name === "counter_window_top")!;
+    const apron = cm.parts.find((q) => q.name === "counter_window_apron")!;
+    // glTF：背板（靠墙）在 +Z，人坐的一侧是 -Z；背板前面 = apron.min.z
+    const corbels = cm.parts.filter((q) => /_bracket\d+$/.test(q.name));
+    expect(corbels.length).toBeGreaterThanOrEqual(6);
+    for (const c of corbels) {
+      expect(slotOf(json, c.name)).toBe("woodHoney");
+      expect(c.max[0]! - c.min[0]!, c.name).toBeCloseTo(0.08, 2);
+      expect(c.max[1]!, `${c.name} into the top`).toBeGreaterThanOrEqual(top.min[1]! + TRIM.embed - 1e-6);
+      expect(c.max[1]!, `${c.name} stays inside the top`).toBeLessThanOrEqual(top.max[1]!);
+      expect(c.max[2]!, `${c.name} into the panel`).toBeGreaterThanOrEqual(apron.min[2]! + TRIM.embed - 1e-6);
+      expect(c.max[2]!, `${c.name} stays inside the panel`).toBeLessThanOrEqual(apron.max[2]!);
+      expect(c.min[2]!, `${c.name} reaches out into the room`).toBeLessThan(apron.min[2]! - 0.15);
+      expect(c.max[1]! - c.min[1]!, `${c.name} height`).toBeGreaterThan(0.2);
+    }
+  });
+
+  it("the chair has exactly 5 casting spindles of >= 2.2 cm, 6 cm apart, a turned bead on each leg and an ear at each end of the top rail", () => {
+    const chair = assetsOf(json).find((a) => a.id === "chair_spindle_low")!;
+    const sp = chair.parts.filter((q) => /_spindle\d+/.test(q.name)).sort((a, b) => a.min[0]! - b.min[0]!);
+    expect(sp).toHaveLength(5);
+    for (const q of sp) {
+      expect(isNoCast(q), q.name).toBe(false);
+      expect(Math.min(q.max[0]! - q.min[0]!, q.max[2]! - q.min[2]!), q.name).toBeGreaterThanOrEqual(0.022 - 1e-4);
+    }
+    for (let i = 1; i < sp.length; i++) {
+      const pitch = (sp[i]!.min[0]! + sp[i]!.max[0]!) / 2 - (sp[i - 1]!.min[0]! + sp[i - 1]!.max[0]!) / 2;
+      expect(pitch).toBeCloseTo(0.06, 3);
+    }
+    expect(chair.parts.filter((q) => /_bead\d$/.test(q.name))).toHaveLength(4);
+    expect(chair.parts.filter((q) => /_ear\d$/.test(q.name))).toHaveLength(2);
+    expect(chair.max[1]!).toBeLessThanOrEqual(DIMS.tableHeight);
+  });
+
+  it("the lamp: a glowing shade (R 16 cm, 12 cm) with a brass rim and finial, brass stem and base, 0.48 m tall", () => {
+    const lamp = assetsOf(json).find((a) => a.id === "lamp_brass")!;
+    expect(slotOf(json, "lamp_brass_shade")).toBe("glow");
+    for (const n of ["base", "rim", "finial"]) expect(slotOf(json, `lamp_brass_${n}`), n).toBe("brass");
+    const shade = lamp.parts.find((q) => q.name === "lamp_brass_shade")!;
+    expect((shade.max[0]! - shade.min[0]!) / 2).toBeCloseTo(0.16, 2);
+    expect(shade.max[1]! - shade.min[1]!).toBeCloseTo(0.12, 2);
+    expect(lamp.max[1]!).toBeCloseTo(0.48, 1);
+    const rim = lamp.parts.find((q) => q.name === "lamp_brass_rim")!;
+    expect(rim.max[0]! - rim.min[0]!).toBeGreaterThan(shade.max[0]! - shade.min[0]!); // 圈比灯罩宽
+    expect(rim.min[1]!).toBeLessThan(shade.min[1]! + 0.001); // 在灯罩下沿
+  });
+
+  it("the hydrangea: 3 heads of 30-40 florets each (one colour per floret), 8-9 cm radius, mostly white / blue / blue, 5 thin leaves", () => {
+    const vase = assetsOf(json).find((a) => a.id === "vase_hydrangea")!;
+    const mostly: string[] = [];
+    for (let h = 0; h < 3; h++) {
+      const fl = vase.parts.filter((q) => q.name.startsWith(`vase_hydrangea_head${h}_florets_`));
+      expect(fl.length, `head ${h}`).toBeGreaterThanOrEqual(1);
+      expect(fl.length).toBeLessThanOrEqual(2);
+      for (const q of fl) expect(isNoCast(q), q.name).toBe(true);
+      const n = fl.reduce((t, q) => t + q.triangles, 0) / 16; // 每朵 16 个三角面
+      expect(Number.isInteger(n)).toBe(true);
+      expect(n, `florets in head ${h}`).toBeGreaterThanOrEqual(30);
+      expect(n).toBeLessThanOrEqual(40);
+      const main = fl.reduce((b, q) => (q.triangles > b.triangles ? q : b));
+      mostly.push(slotOf(json, main.name));
+      // 核心球（会投影）与多数色同槽位；核心球 + 小花的外包 = 花头，半径 8–9 cm
+      const core = vase.parts.find((q) => q.name === `vase_hydrangea_head${h}`)!;
+      expect(isNoCast(core)).toBe(false);
+      expect(slotOf(json, core.name)).toBe(slotOf(json, main.name));
+      const lo = [0, 1, 2].map((k) => Math.min(core.min[k]!, ...fl.map((q) => q.min[k]!)));
+      const hi = [0, 1, 2].map((k) => Math.max(core.max[k]!, ...fl.map((q) => q.max[k]!)));
+      const r = Math.min(...[0, 1, 2].map((k) => (hi[k]! - lo[k]!) / 2));
+      expect(r, `head ${h} radius`).toBeGreaterThanOrEqual(0.08);
+      expect(r).toBeLessThanOrEqual(0.09);
+    }
+    expect(mostly.sort()).toEqual(["petalBlue", "petalBlue", "petalWhite"]);
+    const leaves = vase.parts.filter((q) => /_leaf\d/.test(q.name));
+    expect(leaves).toHaveLength(5);
+    for (const q of leaves) expect(isNoCast(q), q.name).toBe(true);
+    expect(new Set(leaves.map((q) => slotOf(json, q.name)))).toEqual(new Set(["leaf", "leafOlive"]));
+    expect(vase.max[1]! - vase.min[1]!).toBeGreaterThan(0.45);
+    expect(vase.max[1]! - vase.min[1]!).toBeLessThan(0.52);
   });
 });
 
@@ -256,17 +355,32 @@ describe("asset gate mutations: each check bites", () => {
     expect(fails(j, m, /^6: counter width/)).toBe(true);
   });
 
+  it("6: a counter whose back is no longer embedded by TRIM.embed (flush with the wall again), or whose front moved, is flagged", () => {
+    const flush = base();
+    flush.m.counter_window!.max[2] = flush.m.counter_window!.max[2]! - TRIM.embed;
+    for (const nm of ["counter_window_top", "counter_window_apron"]) {
+      const acc = flush.j.accessors[flush.j.meshes.find((x) => x.name === nm)!.primitives[0]!.attributes.POSITION!]!;
+      acc.max![2] = acc.max![2]! - TRIM.embed;
+    }
+    expect(fails(flush.j, flush.m, /^6: counter back/)).toBe(true);
+    const deeper = base();
+    const acc = deeper.j.accessors[deeper.j.meshes.find((x) => x.name === "counter_window_top")!.primitives[0]!.attributes.POSITION!]!;
+    acc.min![2] = acc.min![2]! - 0.05;
+    deeper.m.counter_window!.min[2] = deeper.m.counter_window!.min[2]! - 0.05;
+    expect(fails(deeper.j, deeper.m, /^6: counter front/)).toBe(true);
+  });
+
   it("7: a file over 1.5 MB is flagged", () => {
     const { j, m } = base();
     expect(fails(j, m, /^7:/, 1.6 * 1024 * 1024)).toBe(true);
   });
 
-  it("nocast: a spindle without the _nocast suffix is flagged", () => {
+  it("nocast: a thin book cover without the _nocast suffix is flagged", () => {
     const { j, m } = base();
-    const n = j.nodes.find((x) => x.name === "chair_spindle_low_spindle0_nocast")!;
-    n.name = "chair_spindle_low_spindle0";
-    j.meshes[n.mesh!]!.name = "chair_spindle_low_spindle0";
-    expect(fails(j, m, /^nocast:.*spindle0/)).toBe(true);
+    const n = j.nodes.find((x) => x.name === "book_stack_coverTop0_nocast")!;
+    n.name = "book_stack_coverTop0";
+    j.meshes[n.mesh!]!.name = "book_stack_coverTop0";
+    expect(fails(j, m, /^nocast:.*coverTop0/)).toBe(true);
   });
 
   it("orientation: a chair turned the wrong way round (back on +Z) is flagged", () => {
@@ -303,10 +417,12 @@ describe("runtime loader (libraryFromScene on the real GLB, parsed by GLTFLoader
     }
   });
 
-  it("the _nocast suffix survives GLTFLoader's node-name sanitising: exactly the seven spindles and the book covers do not cast", async () => {
+  it("the _nocast suffix survives GLTFLoader's node-name sanitising: the hydrangea florets and leaves and the book covers do not cast (the spindles now cast)", async () => {
     const lib = libraryFromScene(await parse(readFileSync(GLB)));
     const noCast = (id: AssetId) => lib.get(id)!.filter((p) => !p.cast).length;
-    expect(noCast("chair_spindle_low")).toBe(7);
+    expect(noCast("chair_spindle_low")).toBe(0);
+    expect(noCast("vase_hydrangea")).toBe(assetsOf(json).find((a) => a.id === "vase_hydrangea")!.parts.filter(isNoCast).length);
+    expect(noCast("vase_hydrangea")).toBeGreaterThanOrEqual(8); // 每个花头至少一个小花对象 + 五片叶
     expect(noCast("book_stack")).toBe(6);
     expect(noCast("counter_window")).toBe(0);
     const expectNoCastParts = assetsOf(json).flatMap((a) => a.parts.filter(isNoCast)).length;
@@ -315,12 +431,12 @@ describe("runtime loader (libraryFromScene on the real GLB, parsed by GLTFLoader
 
   it("slots come from pal.<slot>; the lamp bulb is glow; the footprint of the counter matches the layout rectangle", async () => {
     const lib = libraryFromScene(await parse(readFileSync(GLB)));
-    expect(lib.get("lamp_brass")!.map((p) => p.slot).sort()).toEqual(["brass", "brass", "glow"]);
+    expect(lib.get("lamp_brass")!.map((p) => p.slot).sort()).toEqual(["brass", "brass", "brass", "glow"]);
     expect(new Set(lib.get("chair_spindle_low")!.map((p) => p.slot))).toEqual(new Set(["woodHoney", "fabricCream"]));
     const f = footprints(lib).get("counter_window")!;
     const o = LAYOUT.obstacles.find((q) => q.id === "counter-window")!.rect;
     expect(f.maxX - f.minX).toBeCloseTo(o.x1 - o.x0, 2);
-    expect(f.maxZ - f.minZ).toBeCloseTo(o.z1 - o.z0, 2);
+    expect(f.maxZ - f.minZ).toBeCloseTo(o.z1 - o.z0 + TRIM.embed, 2); // 后沿多伸出 2 cm 插进墙里
   });
 
   it("an unknown material name falls back to placeholder with a warning", () => {
