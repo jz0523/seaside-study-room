@@ -59,4 +59,11 @@ describe("cel material", () => {
     const out = injectFragment(FRAG);
     expect(out).toContain("celCol * (1.0 + celMod * uPaint)");
   });
+  it("caps the paint modulation so lit surfaces cannot be pushed past 0.97, before the uPaint gate", () => {
+    const out = injectFragment(FRAG);
+    const cap = out.indexOf("celMod = min(celMod,");
+    expect(cap).toBeGreaterThan(0);
+    expect(cap).toBeLessThan(out.indexOf("celCol * (1.0 + celMod * uPaint)"));
+    expect(out).toContain("0.97 /");
+  });
 });

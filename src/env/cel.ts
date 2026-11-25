@@ -13,9 +13,9 @@ import { SLOTS, WOOD_SLOTS, type SlotName } from "./palette";
  *
  * 水彩层（uPaint = 1 时）：
  *   晕染 —— 贴在表面上的低频明暗起伏（世界坐标噪声），同一面墙不再是一个值；
- *   纸纹 —— 贴在屏幕上的细颗粒（2 像素一格），像画纸；
+ *   纸纹 —— 贴在屏幕上的细颗粒（约 2–3 像素），像画纸；
  *   木纹 —— 仅 wood / planks 变体：顺着木头方向拉长的笔触。
- * 幅度取自参考图（小块内标准差：天 5–6，木头 20–40，其中大半来自光影和建模细节）。
+ * 幅度由实测标定，见 PAINT 的注释（小块内标准差：灰泥 5–7，木头 9–13）。
  * 灯光参考场景里 setPaint(false)：颜色精确等于调色板，灯光门才能做逐通道比对。
  *
  * 这个材质完全无视半球光 / 环境光：输出被整个覆盖。想让室内更亮，改 palette.ts，不要加灯。
@@ -26,8 +26,16 @@ export const CEL_AMBIENT = new THREE.Vector3(0.25, 0.75, 0.6).normalize();
 export const CEL_AT = 0.2;
 /** 带边缘的半宽。 */
 export const CEL_SOFT = 0.02;
-/** 水彩层的幅度（相对亮度的 ± 一半）：晕染、纸纹、木纹。起始值，由 critic 循环对照参考图调。 */
-export const PAINT = { wash: 0.1, grain: 0.045, wood: 0.14 } as const;
+/**
+ * 水彩层的幅度：晕染、纸纹、木纹。单位是**线性光里的相对变化**（输出 = 选出的颜色 × (1 + 调制)），
+ * 经过 sRGB 传递函数后到屏幕上只剩大约 1/2.2，所以数值要比直觉大得多。
+ * 实测（tools/patch.mjs，library-overview，1280×720，24 像素方块的亮度标准差）：
+ *   灰泥（天花板、窗间墙）5.2–6.6（目标 4–7）；背阴的 plain 地板 4.1–5.0（目标 4–7）；
+ *   wood 变体的地板 8.7–12.6（目标 8–14）。参考图上最平的天空是 5–6，木头和水 13–40。
+ * 纸纹是 3 像素的平滑噪声掺 2 像素的硬颗粒（放大看是斑驳的纸，不是电视雪花）；晕染有三个倍频，
+ * 最细的一层约 15 cm，让 24 像素的小块里也有起伏。调制的上限被压在 0.97（线性）以内，防止受光面被推过 253。
+ */
+export const PAINT = { wash: 0.3, grain: 0.3, wood: 0.6 } as const;
 
 export type CelVariant = "plain" | "wood" | "planks";
 /** 木地板拼缝：板宽、缝宽、端缝间距（m）、缝的加深比例，以及缝从多远开始淡出、到多远消失（m）。 */
@@ -63,10 +71,10 @@ float paintNoise(vec2 p) {
 	vec2 u = f * f * (3.0 - 2.0 * f);
 	return mix(mix(paintHash(i), paintHash(i + vec2(1.0, 0.0)), u.x), mix(paintHash(i + vec2(0.0, 1.0)), paintHash(i + vec2(1.0, 1.0)), u.x), u.y);
 }
-// 纸纹：屏幕空间，2 像素一格，返回 ±0.5
-float paintGrain(vec2 frag) { return paintHash(floor(frag * 0.5)) - 0.5; }
-// 晕染：两个倍频的表面噪声，返回 ±0.5
-float paintWash(vec2 q) { return paintNoise(q * 0.8) * 0.6 + paintNoise(q * 2.3 + 7.0) * 0.4 - 0.5; }
+// 纸纹：屏幕空间。主体是约 3 像素的平滑噪声（纸的"齿"），再掺一点 2 像素的硬颗粒；返回约 ±0.5
+float paintGrain(vec2 frag) { return (paintNoise(frag * 0.35) - 0.5) * 0.8 + (paintHash(floor(frag * 0.5)) - 0.5) * 0.4; }
+// 晕染：三个倍频的表面噪声（约 1.2 m / 0.4 m / 0.15 m），返回约 ±0.5；最细的一层让 24 像素的小块里也有起伏
+float paintWash(vec2 q) { return paintNoise(q * 0.8) * 0.4 + paintNoise(q * 2.3 + 7.0) * 0.3 + paintNoise(q * 6.5 + 19.0) * 0.3 - 0.5; }
 `;
 
 function replaceOnce(src: string, anchor: string, replacement: string): string {
@@ -119,6 +127,8 @@ const FRAG_BODY = /* glsl */ `
 	celMod -= uPlank.w * max(celSeam, celJoint) * celNear;
 	#endif
 	celMod += paintGrain(gl_FragCoord.xy) * uPaintAmt.y;
+	// 水彩只许把颜色压暗或提亮到 0.97（线性）为止：否则受光面的通道会被推过 253，整片糊成纯白；本来就超过的颜色不再提亮
+	celMod = min(celMod, max(0.0, 0.97 / max(max(celCol.r, celCol.g), max(celCol.b, 0.004)) - 1.0));
 	outgoingLight = celCol * (1.0 + celMod * uPaint);
 }
 `;
@@ -149,7 +159,7 @@ function build(slot: SlotName, variant: CelVariant, map: THREE.Texture | null): 
     shader.fragmentShader = injectFragment(shader.fragmentShader);
   };
   // 注入的源码对所有水彩材质都一样（defines 已经在 three 自己的缓存键里）；改了注入内容要改这个版本号。
-  m.customProgramCacheKey = () => "cel-v1";
+  m.customProgramCacheKey = () => "cel-v2";
   return m;
 }
 
