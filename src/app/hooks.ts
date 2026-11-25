@@ -5,6 +5,7 @@ import { type Phase, type PlayerController } from "../player/controller";
 import { type CamMode, type CameraRig } from "../camera/rig";
 import { type Pose } from "../camera/math";
 import { type LightName, type Lights } from "../env/lights";
+import { STILL_T, type Animated } from "../env/clock";
 import { sunDir } from "../env/sun";
 import { FLAT, SLOTS } from "../env/palette";
 import { setPaint } from "../env/cel";
@@ -91,6 +92,8 @@ export type HookContext = {
   rig: CameraRig;
   avatar: PlaceholderAvatar;
   ring: THREE.Mesh;
+  /** 天空和云；__shot 把它冻结在 STILL_T。 */
+  outdoor: Animated;
   uiRoot: HTMLElement;
   ref: RefPlacement;
   refMode: boolean;
@@ -154,6 +157,7 @@ export function installHooks(ctx: HookContext): () => void {
     ctx.ring.visible = false;
     ctx.avatar.update(player.state, ctx.eyeY(), !name.startsWith("seated-")); // 第一人称里自己的小人是隐藏的
     ctx.applyPose(pose);
+    ctx.outdoor.update(STILL_T); // 云冻结在固定时刻：截图和确定性检查都依赖它
     ctx.render();
     return true;
   };

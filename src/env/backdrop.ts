@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { FLAT } from "./palette";
 
-/** M1 的窗外占位：纯色天空、一片沙、一片海。M2 换成 shader 海和真正的沙滩。
+/** 窗外的占位：一片沙、一片海（天空和云在 outdoor.ts：这里只留 scene.background 作清屏色，灯光门的"离背景色距离"检查要用）。M2 换成 shader 海和真正的沙滩。
  * MeshBasicMaterial 不受光照和阴影影响（建筑不会在占位沙滩上投影）。 */
 /** 沙滩和海的分界 z：南墙在 z = 10，墙外留 4 m 沙滩，海从这里开始。 */
 export const SHORELINE_Z = 14;

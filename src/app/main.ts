@@ -32,7 +32,7 @@ function boot(): App {
   const canvas = document.getElementById("scene") as HTMLCanvasElement;
   const uiRoot = document.getElementById("ui") as HTMLElement;
 
-  const { renderer, scene, camera, lights, shell, graybox, avatar, ring, ref } = buildScene(canvas, { refMode });
+  const { renderer, scene, camera, lights, shell, graybox, avatar, ring, ref, outdoor } = buildScene(canvas, { refMode });
 
   // ── 应用层 ──
   const nav = buildNav(LAYOUT);
@@ -172,6 +172,7 @@ function boot(): App {
     rig,
     avatar,
     ring,
+    outdoor,
     uiRoot,
     ref,
     refMode,
@@ -191,10 +192,16 @@ function boot(): App {
   render();
   let last = performance.now();
   let raf = 0;
+  // 环境时间：只在未冻结时累计；__shot 把环境冻结在 STILL_T（见 hooks.ts），所以冻结后这里不能再动云
+  let envTime = 0;
   const frame = (now: number) => {
     const dt = Math.min((now - last) / 1000, 0.1);
     last = now;
-    if (!sim.frozen) step(dt);
+    if (!sim.frozen) {
+      step(dt);
+      envTime += dt;
+      outdoor.update(envTime);
+    }
     render();
     raf = requestAnimationFrame(frame);
   };

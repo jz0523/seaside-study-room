@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { LAYOUT } from "../layout";
 import { createBackdrop } from "../env/backdrop";
+import { type Animated } from "../env/clock";
+import { NO_OUTDOOR, createOutdoor } from "../env/outdoor";
 import { buildingBounds, createLights, type Lights } from "../env/lights";
 import { createRenderer } from "../env/renderer";
 import { buildGraybox } from "../world/graybox";
@@ -21,6 +23,8 @@ export type SceneHandles = {
   avatar: PlaceholderAvatar;
   ring: THREE.Mesh;
   ref: RefPlacement;
+  /** 天空和云；参考模式下是空环境。 */
+  outdoor: Animated;
 };
 
 /** 创建渲染器、场景、相机、灯光和全部内容。静态场景加完之后只触发一次阴影渲染。 */
@@ -30,6 +34,8 @@ export function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boolean }
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(60, 1, 0.05, 600);
   createBackdrop(scene);
+  // 参考场景只量灯光：不要天空球和云（背景保持纯色，颜色门的统计不受影响）
+  const outdoor = opts.refMode ? NO_OUTDOOR : createOutdoor(scene);
   // 阴影贴图长边 4096，但不超过这块 GPU 的纹理上限（超了 three 会悄悄裁掉一边，像素不再是正方形）。
   const lights = createLights(scene, buildingBounds(LAYOUT), { maxMapSize: Math.min(4096, renderer.capabilities.maxTextureSize) });
 
@@ -47,5 +53,5 @@ export function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boolean }
   scene.add(ring);
   renderer.shadowMap.needsUpdate = true; // 静态场景：阴影只算这一次（整个静态场景都加完之后）
 
-  return { renderer, scene, camera, lights, shell, graybox, avatar, ring, ref };
+  return { renderer, scene, camera, lights, shell, graybox, avatar, ring, ref, outdoor };
 }

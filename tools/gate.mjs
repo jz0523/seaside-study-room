@@ -12,11 +12,12 @@ const allowSoftware = process.argv.includes("--allow-software");
 const gate = JSON.parse(fs.readFileSync(new URL("./gate.json", import.meta.url), "utf8"));
 
 // ── 配置校验（先于任何浏览器）──
-const SHOT_KEYS = new Set(["url", "probeSource", "probes", "ladders", "equal", "warmth", "channels", "frame", "perLightTable", "budget", "palette", "paletteTol"]);
+const SHOT_KEYS = new Set(["url", "probeSource", "probes", "ladders", "equal", "warmth", "channels", "frame", "perLightTable", "budget", "palette", "paletteTol", "deterministic"]);
 // 调色板引用的写法："槽位.带"（带为 lit / shade / deep）或 "flat.名字"。槽位 / 带 / 名字是否存在，运行时对照页面的 __palette() 校验。
 const PALETTE_REF = /^[A-Za-z][A-Za-z0-9]*.[A-Za-z][A-Za-z0-9]*$/;
 const BANDS = ["lit", "shade", "deep"];
 const DEFAULT_PALETTE_TOL = 2;
+const DETERMINISM_WAIT_MS = 400;
 const PALETTE_SD_MAX = 1.5;
 const CHANNELS = { r: "R", g: "G", b: "B" };
 // 子对象的键：required 必须是数字，optional 可省略（给了就必须是数字），其他键一律报错（例如把 callsMax 拼成 callsmax）。
@@ -94,6 +95,8 @@ function validate(g) {
       if (!isNum(s.paletteTol) || s.paletteTol < 0) errs.push(`${at}.paletteTol: must be a number >= 0`);
       if (s.palette === undefined) errs.push(`${at}.paletteTol: set but no palette`);
     }
+    // deterministic：__shot 之后取两次帧哈希（中间等 400 ms），必须相同——环境有动画，截图必须冻结在 STILL_T。只能写 true。
+    if (s.deterministic !== undefined && s.deterministic !== true) errs.push(`${at}.deterministic: must be true (omit the key to skip the check)`);
     if (s.perLightTable && !s.probeSource) errs.push(`${at}.perLightTable: requires probeSource`);
     for (const [sub, { required, optional }] of Object.entries(SUB_KEYS)) {
       if (s[sub] === undefined) continue;
@@ -106,7 +109,7 @@ function validate(g) {
       for (const k of optional) if (s[sub][k] !== undefined && !isNum(s[sub][k])) errs.push(`${at}.${sub}.${k}: must be a number`);
     }
     const hasProbes = isObj(probes) && Object.keys(probes).length > 0;
-    if (!hasProbes && s.frame === undefined && s.budget === undefined) errs.push(`${at}: defines no checks (needs probes, frame or budget)`);
+    if (!hasProbes && s.frame === undefined && s.budget === undefined && s.deterministic !== true) errs.push(`${at}: defines no checks (needs probes, frame, budget or deterministic)`);
   }
   return errs;
 }
@@ -245,6 +248,13 @@ async function runShot(page, name, s) {
     const lo = l.min ?? -Infinity;
     const hi = l.max ?? Infinity;
     check(v >= lo && v <= hi, `channel ${l.probe}.${C} = ${f1(v)} in [${l.min ?? "−∞"}, ${l.max ?? "∞"}]`);
+  }
+  if (s.deterministic) {
+    // 确定性：同一个机位、冻结的模拟，隔 400 ms 的两帧必须逐像素相同（主循环这期间在跑好几帧）
+    const h1 = await page.evaluate(() => window.__frameHash());
+    await page.waitForTimeout(DETERMINISM_WAIT_MS);
+    const h2 = await page.evaluate(() => window.__frameHash());
+    check(h1 === h2, `${name}: frame hash ${h1} ${h1 === h2 ? "=" : "≠"} ${h2} after ${DETERMINISM_WAIT_MS} ms (the shot must be frozen)`);
   }
   if (s.frame) checkFrame(name, s.frame, m.frame);
   if (s.budget) {
