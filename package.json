@@ -13,7 +13,7 @@
     "e2e": "npm run build && node tools/e2e.mjs",
     "stats": "node tools/stats.mjs docs/reference/*.webp shots/*.png",
     "exports": "vitest run src/exports.test.ts -u",
-    "assets": "\"C:\\Program Files\\Blender Foundation\\Blender 5.2\\blender.exe\" -b -P blender/build_furniture.py"
+    "assets": "node tools/assets.mjs"
   },
   "dependencies": {
     "preact": "^11.2.0",

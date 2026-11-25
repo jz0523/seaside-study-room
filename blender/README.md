@@ -4,7 +4,7 @@
 
 ```
 npm run exports                 # 重写 blender/palette.json 和 blender/layout.json（来自 palette.ts / layout.ts）
-npm run assets                  # 完整构建 → public/assets/models/furniture.glb + furniture.manifest.json（要提交的）
+npm run assets                  # （tools/assets.mjs 启动器：Blender 路径取环境变量 BLENDER，缺省为默认安装路径；额外参数透传）完整构建 → public/assets/models/furniture.glb + furniture.manifest.json（要提交的）
 npm run assets -- -- --only chair_spindle_low   # 单件迭代：写到 blender/out/furniture.partial.glb，不碰要提交的 GLB
 npm run assets -- -- --preview  # Workbench 预览图 → blender/out/preview/<id>.png、<id>_back.png、_lineup.png（已 git 忽略）
 node blender/inspect_glb.mjs public/assets/models/furniture.glb --nodes [--part <名字片段>]   # 检查 GLB 的 JSON/节点/包围盒
