@@ -1,5 +1,6 @@
 // 用法：npm run gate（会先构建；加 --allow-software 允许软件渲染）
 // 灯光门（探针读数）+ 预算门（绘制调用与三角面），按 gate.json 里的 shots 逐个机位执行。任何一条不过，退出码为 1。
+// 帧哈希有两条：deterministic（__shot 之后隔 400 ms 的两帧相同 = 冻住了）和 reproducible（全新页面等 1.5 s 再 __shot，哈希与第一页相同 = 冻在固定的时刻）。
 import fs from "node:fs";
 import { serveDist, withPage } from "./lib/harness.mjs";
 
@@ -12,12 +13,13 @@ const allowSoftware = process.argv.includes("--allow-software");
 const gate = JSON.parse(fs.readFileSync(new URL("./gate.json", import.meta.url), "utf8"));
 
 // ── 配置校验（先于任何浏览器）──
-const SHOT_KEYS = new Set(["url", "probeSource", "probes", "ladders", "equal", "warmth", "channels", "frame", "perLightTable", "budget", "palette", "paletteTol", "deterministic"]);
+const SHOT_KEYS = new Set(["url", "probeSource", "probes", "ladders", "equal", "warmth", "channels", "frame", "perLightTable", "budget", "palette", "paletteTol", "deterministic", "reproducible"]);
 // 调色板引用的写法："槽位.带"（带为 lit / shade / deep）或 "flat.名字"。槽位 / 带 / 名字是否存在，运行时对照页面的 __palette() 校验。
 const PALETTE_REF = /^[A-Za-z][A-Za-z0-9]*[.][A-Za-z][A-Za-z0-9]*$/;
 const BANDS = ["lit", "shade", "deep"];
 const DEFAULT_PALETTE_TOL = 2;
 const DETERMINISM_WAIT_MS = 400;
+const REPRO_WAIT_MS = 1500; // reproducible：第二个页面启动后先让环境动画自己跑这么久，再 __shot
 const PALETTE_SD_MAX = 1.5;
 const CHANNELS = { r: "R", g: "G", b: "B" };
 // 子对象的键：required 必须是数字，optional 可省略（给了就必须是数字），其他键一律报错（例如把 callsMax 拼成 callsmax）。
@@ -104,6 +106,9 @@ function validate(g) {
     }
     // deterministic：__shot 之后取两次帧哈希（中间等 400 ms），必须相同——环境有动画，截图必须冻结在 STILL_T。只能写 true。
     if (s.deterministic !== undefined && s.deterministic !== true) errs.push(`${at}.deterministic: must be true (omit the key to skip the check)`);
+    // reproducible：另开一个全新的页面，等 1.5 s（环境动画照常在跑）再 __shot，帧哈希必须与第一个页面的相同——
+    // deterministic 只证明"__shot 之后画面冻住了"，冻在哪个时刻它不管；这一条证明 __shot 把环境定到了固定的 STILL_T，而不是"调用那一刻的时间"。只能写 true。
+    if (s.reproducible !== undefined && s.reproducible !== true) errs.push(`${at}.reproducible: must be true (omit the key to skip the check)`);
     if (s.perLightTable && !s.probeSource) errs.push(`${at}.perLightTable: requires probeSource`);
     for (const [sub, { required, optional }] of Object.entries(SUB_KEYS)) {
       if (s[sub] === undefined) continue;
@@ -116,7 +121,8 @@ function validate(g) {
       for (const k of optional) if (s[sub][k] !== undefined && !isNum(s[sub][k])) errs.push(`${at}.${sub}.${k}: must be a number`);
     }
     const hasProbes = isObj(probes) && Object.keys(probes).length > 0;
-    if (!hasProbes && s.frame === undefined && s.budget === undefined && s.deterministic !== true) errs.push(`${at}: defines no checks (needs probes, frame, budget or deterministic)`);
+    if (!hasProbes && s.frame === undefined && s.budget === undefined && s.deterministic !== true && s.reproducible !== true)
+      errs.push(`${at}: defines no checks (needs probes, frame, budget, deterministic or reproducible)`);
   }
   return errs;
 }
@@ -146,6 +152,9 @@ function checkFrame(name, g, stats) {
     );
   else console.log(`  info ${name}: ${stats.pctAnyChannelOver253.toFixed(2)}% pixels with a channel ≥ 253 (no limit set)`);
 }
+
+/** reproducible 机位在第一个页面上的帧哈希（机位名 → 哈希），留给跑完所有页面之后的第二个页面去比。 */
+const firstHashes = new Map();
 
 /** 解析 "slot.band" / "flat.name"：返回 [r, g, b]，找不到返回 null。 */
 function resolvePalette(pal, ref) {
@@ -264,6 +273,7 @@ async function runShot(page, name, s) {
     const h2 = await page.evaluate(() => window.__frameHash());
     check(h1 === h2, `${name}: frame hash ${h1} ${h1 === h2 ? "=" : "≠"} ${h2} after ${DETERMINISM_WAIT_MS} ms (the shot must be frozen)`);
   }
+  if (s.reproducible) firstHashes.set(name, await page.evaluate(() => window.__frameHash()));
   if (s.frame) checkFrame(name, s.frame, m.frame);
   if (s.budget) {
     check(m.info.calls > 3, `${name}: ${m.info.calls} draw calls is a plausible reading (> 3)`);
@@ -274,7 +284,8 @@ async function runShot(page, name, s) {
     // 逐灯归零：只是诊断，不参与判定。调灯之前先看这张表，别心算。
     console.log("\n  Per-light contribution (luma lost when the light is switched off)");
     const names = Object.keys(probes);
-    console.log("  light  " + names.map((n) => n.padStart(11)).join(""));
+    const colW = Math.max(11, ...names.map((n) => n.length + 2)); // 探针名比 11 个字符长时列也不粘在一起
+    console.log("  light  " + names.map((n) => n.padStart(colW)).join(""));
     for (const light of gate.lights) {
       const off = await page.evaluate(
         ({ l, source }) => {
@@ -285,7 +296,7 @@ async function runShot(page, name, s) {
         },
         { l: light, source: s.probeSource },
       );
-      const cell = (n) => (have(n) && off[n] ? f1(m.samples[n].luma - off[n].luma) : "n/a").padStart(11);
+      const cell = (n) => (have(n) && off[n] ? f1(m.samples[n].luma - off[n].luma) : "n/a").padStart(colW);
       console.log("  " + light.padEnd(7) + names.map(cell).join(""));
     }
   }
@@ -313,6 +324,31 @@ try {
     } catch (e) {
       console.error(e);
       check(false, `${url}: ${String(e.message ?? e).split("\n")[0]}`);
+    }
+  }
+  // reproducible：每个 URL 再开一个全新的页面。先等 REPRO_WAIT_MS（主循环在跑，云在飘、浪在动），再逐个机位 __shot 取帧哈希，必须与第一个页面的相同。
+  for (const [url, shots] of byUrl) {
+    const repro = shots.filter(([, s]) => s.reproducible);
+    if (!repro.length) continue;
+    try {
+      await withPage(server.url + url, async ({ page }) => {
+        console.log(`\nReproducible on a fresh page (${url}), ${REPRO_WAIT_MS} ms after boot`);
+        await page.waitForTimeout(REPRO_WAIT_MS);
+        for (const [name] of repro) {
+          const h2 = await page.evaluate((n) => {
+            if (!window.__shot(n)) throw new Error("unknown shot " + n);
+            return window.__frameHash();
+          }, name);
+          const h1 = firstHashes.get(name);
+          check(
+            h1 !== undefined && h1 === h2,
+            `${name}: frame hash ${h2} on a fresh page ${h1 === h2 ? "=" : "≠"} ${h1 ?? "(not measured)"} on the first page (__shot must put the environment at STILL_T, not just freeze it)`,
+          );
+        }
+      });
+    } catch (e) {
+      console.error(e);
+      check(false, `${url} (fresh page): ${String(e.message ?? e).split("\n")[0]}`);
     }
   }
 } catch (e) {

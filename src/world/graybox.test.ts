@@ -20,6 +20,18 @@ describe("buildGraybox skip", () => {
     expect(tris(g.outline.geometry)).toBeLessThan(tris(full.outline.geometry));
   });
 
+  it("reports the ids it drew a box for: everything with its own box when nothing is skipped, and never a skipped id", () => {
+    // 沙发 / 躺椅上的座位没有自己的盒子（它们坐在障碍物的盒子上），不在 ids 里
+    const own = [...LAYOUT.obstacles.map((o) => o.id), ...LAYOUT.seats.filter((s) => !["sofa", "lounger"].includes(s.fixture)).map((s) => s.id)];
+    expect([...full.ids].sort()).toEqual([...own].sort());
+    expect(new Set(full.ids).size).toBe(full.ids.length);
+    const skip = new Set(furniturePlacements(LAYOUT).map((p) => p.replaces!).filter(Boolean));
+    expect(skip.size).toBe(9); // 8 把窗边椅 + 窗边台面
+    const g = buildGraybox(LAYOUT, { skip });
+    expect(g.ids.filter((id) => skip.has(id))).toEqual([]);
+    expect([...g.ids].sort()).toEqual(own.filter((id) => !skip.has(id)).sort());
+  });
+
   it("skipping one seat only removes that seat", () => {
     const g = buildGraybox(LAYOUT, { skip: new Set(["win-1"]) });
     expect(tris(full.mesh.geometry) - tris(g.mesh.geometry)).toBe(3 * 12);

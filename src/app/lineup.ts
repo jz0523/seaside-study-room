@@ -105,7 +105,7 @@ export async function bootLineup(canvas: HTMLCanvasElement): Promise<void> {
     render();
     return { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles };
   };
-  window.__assets = () => ({ loaded: true, ids: [...lib.keys()].sort() });
+  window.__assets = () => ({ loaded: true, ids: [...lib.keys()].sort(), covered: [], graybox: [] }); // 排排站没有布局：没有被取代的座位，也没有灰盒
   const loop = () => {
     render();
     requestAnimationFrame(loop);

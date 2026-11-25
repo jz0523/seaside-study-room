@@ -57,7 +57,7 @@ declare global {
     __paint(on: boolean): void;
     /** 仅 ?ref=1：灯光探针的世界坐标（球面探针按参考相机位置计算）。 */
     __refProbes(): Record<string, Point>;
-    /** library-overview 机位的场景探针（天花板、南墙窗间墙、中墙）的世界坐标，见 probes.ts 的 sceneProbes。 */
+    /** library-overview 机位的场景探针（天花板、中墙、窗边台面的影子）的世界坐标，见 probes.ts 的 sceneProbes。 */
     __sceneProbes(): Record<string, Point>;
     /** sea 机位的探针（干沙、远海）的世界坐标，见 probes.ts 的 seaProbes。 */
     __seaProbes(): Record<string, Point>;
@@ -78,8 +78,11 @@ declare global {
     __pickPoint(x: number, y: number): { x: number; z: number } | null;
     /** 当前语言下的界面文字。 */
     __uiText(key: string): string;
-    /** 家具库：是否加载成功（失败 = 全部灰盒），以及库里有哪些资产 id。 */
-    __assets(): { loaded: boolean; ids: string[] };
+    /**
+     * 家具库：是否加载成功（失败 = 全部灰盒），以及库里有哪些资产 id。
+     * covered = 被真模型取代的布局 id（座位 / 障碍物）；graybox = 灰盒实际画了占位盒的布局 id。两者不能有交集（端到端测试核对）。
+     */
+    __assets(): { loaded: boolean; ids: string[]; covered: string[]; graybox: string[] };
     /** 对画面中心连续做 200 次拾取（pickAt），返回平均每次多少毫秒（悬停每帧做一次，这是它的开销）。 */
     __pickCost(): number;
   }
@@ -110,7 +113,7 @@ export type HookContext = {
   eyeY(): number;
   pickAt(clientX: number, clientY: number): Pick;
   store: Store<UiState>;
-  assets: { loaded: boolean; ids: string[] };
+  assets: { loaded: boolean; ids: string[]; covered: string[]; graybox: string[] };
 };
 
 const HOOK_NAMES = [
@@ -304,7 +307,7 @@ export function installHooks(ctx: HookContext): () => void {
     return p?.kind === "floor" ? { x: p.point.x, z: p.point.z } : null;
   };
   window.__uiText = (key) => t(store.get().lang, key as StringKey);
-  window.__assets = () => ({ loaded: ctx.assets.loaded, ids: [...ctx.assets.ids] });
+  window.__assets = () => ({ loaded: ctx.assets.loaded, ids: [...ctx.assets.ids], covered: [...ctx.assets.covered], graybox: [...ctx.assets.graybox] });
   window.__pickCost = () => {
     const r = canvas.getBoundingClientRect();
     const x = r.left + r.width / 2;

@@ -2,6 +2,18 @@ import { expect, test } from "vitest";
 import { DIMS, LAYOUT } from "../layout";
 import { SUN, sunDir, sunlit } from "./sun";
 
+// 太阳的两个角是整幅画面的前提：光斑的位置、每一条影子、灯光门的探针位置（probes.ts 全部由它推出）都跟着它走。
+// 要改它：重跑 npm run gate 并在 tools/gate.json 的 changelog 里记一条（改动前后的读数）、重看全部截图（npm run shots）、
+// 重跑 npm run exports（blender/layout.json 等导出物）。只改这里的数字而不做这些，就是这条测试要拦的事。
+test("the sun is pinned: azimuth 25 deg (from south toward east), elevation 32 deg", () => {
+  expect(SUN).toEqual({ azimuthDeg: 25, elevationDeg: 32 });
+  const d = sunDir();
+  const rad = Math.PI / 180;
+  expect(d.x).toBeCloseTo(Math.sin(25 * rad) * Math.cos(32 * rad), 12);
+  expect(d.y).toBeCloseTo(Math.sin(32 * rad), 12);
+  expect(d.z).toBeCloseTo(Math.cos(25 * rad) * Math.cos(32 * rad), 12);
+});
+
 test("sunDir is a unit vector pointing up, towards the sea and a little east", () => {
   const d = sunDir();
   expect(Math.hypot(d.x, d.y, d.z)).toBeCloseTo(1);

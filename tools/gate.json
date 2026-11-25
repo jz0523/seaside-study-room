@@ -110,6 +110,16 @@
       "date": "2026-11-25",
       "what": "NEW: ref probe cubeDeep, luma band [114,122], palette refGrey.deep only (default tolerance 2). sphereDark (refGrey.shade | refGrey.deep) is unchanged",
       "why": "same mutation R: the ref shot had no probe that accepts only a deep band (sphereDark allows shade or deep, by design: the band changes across the sphere's dark side). cubeDeep is the centre of an inner white checker cell on the reference cube's north face (src/app/probes.ts): the face looks away from the sun (N.L < 0) and away from the sky / sea ambient direction (N.CEL_AMBIENT = -0.60), so it can only be refGrey.deep; a white cell multiplies the slot colour by 1. Band = palette value 118.0 +- 4 like the other ref probes. Reading when added: rgb(118,118,118), luma 118.0, sd 0.0, max diff 0.0. With mutation R it reads rgb(140,140,140) = refGrey.shade (diff 22): both the band and the palette check fail. Unit tests in src/app/probes.test.ts (face, cell, 5 px disc purity) and src/env/cel.test.ts (the line that selects the deep band)"
+    },
+    {
+      "date": "2026-11-25",
+      "what": "NEW: library-overview probe counterShadow, luma band [146,172], palette floor.shade, paletteTol 5 (per probe). The other library-overview probes, the frame limits and the budget are unchanged",
+      "why": "final M2a review, mutation I: baking the one-off shadow map before the (asynchronously loaded) furniture batch is added left the gate green, so nothing guarded 'furniture shadows are in the shadow map'. counterShadow (src/app/probes.ts) is a floor point on the centre line of the south window nearest the camera, 0.2 m north of the sill's shadow line: the building alone would leave it in the sun (sunlit() is true 0.1 m around it), and the window counter's top stops its sun ray; the 5 px disc is all floor, all shaded by the counter, clear of the contact patches, and at least 85 % clear of vine-leaf and trim shadows (the leaf tufts at the trellis edge shade the northern half of that band, which is why the probe is not in the band's middle); unit tests in src/app/probes.test.ts. Reading when added (GPU Intel Arc, paint layer on): rgb(213,152,99), luma 161.1, sd 4.5, max diff 1.9 from floor.shade rgb(211,150,98). Tolerance: 2.5 x 1.9 = 4.75 → 5, strictly below half the distance to either neighbouring band of the slot (floor.shade-floor.deep 31 / 2 = 15.5; floor.shade-floor.lit 57 / 2 = 28.5). Luma band: floor.shade is 159.2, band = that +- 13 (reading +10.9 from max); floor.lit 211.2 is 39 outside, floor.deep 130.7 is 15 outside. With mutation I the probe reads rgb(249,206,141), luma 210.7, sd 3.0 = floor.lit (diff 56.2): both checks fail"
+    },
+    {
+      "date": "2026-11-25",
+      "what": "NEW check type \"reproducible\": true (gate.mjs), on shots terrace and sea: after all pages are done the gate opens one more fresh page per URL, waits 1500 ms with the environment animating, calls __shot and requires the frame hash to equal the first page's. No existing check changed",
+      "why": "final M2a review, mutation K: removing 'set the environment clock to STILL_T' from __shot left the gate green, because \"deterministic\" only proves the frame is frozen after __shot, not at which moment. Two pages that call __shot at different times after boot can only agree if __shot pins the time. terrace and sea were chosen because both show the sea and the sky (the sea animates fast enough that 1.5 s always changes pixels); two shots keep the extra cost to one page (gate total about 22 s). Hashes when added (GPU Intel Arc): terrace 3a937e5b, sea 3bfd2d07 on both pages, and equal to the hashes before this task's changes (library-overview f6953347, seated-window c7aadd54 likewise unchanged). Mutation proof is in the task report"
     }
   ],
   "maxProbeSd": 10,
@@ -188,15 +198,21 @@
         "midWall": [
           184,
           208
+        ],
+        "counterShadow": [
+          146,
+          172
         ]
       },
       "palette": {
         "ceiling": "ceiling.deep",
-        "midWall": "wall.deep"
+        "midWall": "wall.deep",
+        "counterShadow": "floor.shade"
       },
       "paletteTol": {
         "ceiling": 2,
-        "midWall": 12
+        "midWall": 12,
+        "counterShadow": 5
       },
       "deterministic": true,
       "frame": {
@@ -213,7 +229,8 @@
     },
     "terrace": {
       "url": "/",
-      "deterministic": true
+      "deterministic": true,
+      "reproducible": true
     },
     "seated-window": {
       "url": "/",
@@ -242,7 +259,8 @@
         "pctUnder40Max": 0.5,
         "pctChannelOver253Max": 0.2
       },
-      "deterministic": true
+      "deterministic": true,
+      "reproducible": true
     }
   }
 }

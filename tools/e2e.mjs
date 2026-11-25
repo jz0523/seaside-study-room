@@ -221,6 +221,13 @@ async function stepAssets(c) {
   check(a.loaded === true, `the furniture GLB is loaded (loaded ${a.loaded})`);
   const missing = ASSET_IDS.filter((id) => !a.ids.includes(id));
   check(ASSET_IDS.length === 7 && missing.length === 0, `all ${ASSET_IDS.length} assets are in the library (missing: ${missing.join(", ") || "none"})`);
+  // 逐件降级：有真模型的座位 / 障碍物不能再画灰盒占位（否则两样东西叠在一起，画面里是淡紫色的盒子套着木椅子）。
+  // covered = 被真模型取代的布局 id，graybox = 灰盒实际画了占位盒的布局 id，都由页面报告；这里不写死任何 id。
+  const wins = c.world.seats.filter((s) => s.group === "win").map((s) => s.id);
+  const notCovered = wins.filter((id) => !a.covered.includes(id));
+  check(wins.length > 0 && notCovered.length === 0, `every window seat has a real model (${wins.length} seats; without one: ${notCovered.join(", ") || "none"})`);
+  const both = a.graybox.filter((id) => a.covered.includes(id));
+  check(a.graybox.length > 0 && both.length === 0, `no graybox placeholder is drawn for an item that has a real model (${a.covered.length} covered, ${a.graybox.length} graybox; both: ${both.join(", ") || "none"})`);
 }
 
 async function stepKeyboardWalk(c) {
@@ -601,6 +608,7 @@ try {
       try {
         const a = await p.page.evaluate(() => window.__assets());
         check(a.loaded === false && a.ids.length === 0, `the page boots with the furniture failed: loaded ${a.loaded}, ${a.ids.length} ids`);
+        check(a.covered.length === 0 && a.graybox.length > 0, `with the furniture failed nothing is covered by a real model and the graybox draws everything (${a.covered.length} covered, ${a.graybox.length} graybox)`);
         const warns = p.errors.filter((m) => m.startsWith("[console.warning]"));
         const others = p.errors.filter((m) => !m.startsWith("[console.warning]"));
         check(warns.length === 1 && /furniture/i.test(warns[0]), `exactly one fallback warning (${warns.length}: ${warns.map((w) => w.slice(0, 80)).join(" | ")})`);

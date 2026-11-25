@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { DIMS, LAYOUT, SHORE, type Layout, type Opening } from "../layout";
 import type { Pose, V3 } from "../camera/math";
@@ -6,7 +7,11 @@ import { buildNav } from "../nav/nav";
 import { SEA_FAR, SEA_GAP_CENTER_DEG, SEA_LEVEL, SEA_PX_DEG, beachHeight, seaDepressionDeg, wetEdgeZ, washAt } from "../env/shore";
 import { SPARK_AZ } from "../env/outdoor";
 import { CEL_AMBIENT } from "../env/cel";
-import { REF_CHECKER_CELLS, patchZRange, projectToFrame, rayThroughFrame, refCheckerWhite, refCubeNorthCell, refPlacement, sceneProbes, seaProbes, sphereProbes } from "./probes";
+import { architectureBoxes } from "../world/architecture";
+import { CONTACT } from "../world/contact";
+import { furniturePlacements } from "../world/placements";
+import { leafExtent, shadowLeaf, vineLeaves } from "../world/vines";
+import { REF_CHECKER_CELLS, SHADOW_CASTER_ID, patchZRange, projectToFrame, rayThroughFrame, refCheckerWhite, refCubeNorthCell, refPlacement, sceneProbes, seaProbes, sphereProbes } from "./probes";
 import { shotPose } from "./shots";
 
 const ref = refPlacement(LAYOUT);
@@ -611,6 +616,152 @@ describe("sceneProbes (library-overview)", () => {
       }
     expect(count, `${name} ray count`).toBeGreaterThan(60);
   });
+
+  // ── counterShadow：只有家具挡着太阳的那块地板（守的是"阴影贴图在家具加进场景之后才烘"）──
+  describe("counterShadow: a floor point that only the furniture keeps out of the sun", () => {
+    const p = sp.counterShadow;
+    const counter = LAYOUT.obstacles.find((o) => o.id === SHADOW_CASTER_ID)!;
+    const south = LAYOUT.walls.find((w) => w.id === "lib-s")!;
+    const placements = furniturePlacements(LAYOUT);
+    type MBox = { min: [number, number, number]; max: [number, number, number] };
+    const MANIFEST = JSON.parse(readFileSync(new URL("../../public/assets/models/furniture.manifest.json", import.meta.url), "utf8")) as Record<string, MBox>;
+    /** 从 q 出发的阳光射线升到台面顶面的高度时，水平位置是否在台面矩形里（四边各内缩 margin）：是 → 这条光被台面挡住。 */
+    const counterBlocks = (q: P3, margin = 0): boolean => {
+      const s = (counter.height - q.y) / L.y;
+      const x = q.x + L.x * s;
+      const z = q.z + L.z * s;
+      return s > 0 && x > counter.rect.x0 + margin && x < counter.rect.x1 - margin && z > counter.rect.z0 + margin && z < counter.rect.z1 - margin;
+    };
+    /** 取样圆盘（半径 5 px）里每个像素的视线的第一个交点。 */
+    const discHits = (): SceneHit[] => {
+      const n = projectToFrame(cam, p);
+      const px = ((n.x + 1) / 2) * W;
+      const py = ((1 - n.y) / 2) * H;
+      const out: SceneHit[] = [];
+      for (let j = Math.floor(py - DISC_RADIUS_PX - 1); j <= Math.ceil(py + DISC_RADIUS_PX + 1); j++)
+        for (let i = Math.floor(px - DISC_RADIUS_PX - 1); i <= Math.ceil(px + DISC_RADIUS_PX + 1); i++) {
+          if (Math.hypot(i + 0.5 - px, j + 0.5 - py) > DISC_RADIUS_PX) continue;
+          const ray = rayThroughFrame(cam, ((i + 0.5) / W) * 2 - 1, 1 - ((j + 0.5) / H) * 2);
+          out.push(sceneFirstHit(ray.origin, ray.dir));
+        }
+      return out;
+    };
+    /** 射线（o + t·d，t > 0）是否穿过轴对齐盒。 */
+    const rayHitsBox = (o: P3, d: P3, min: P3, max: P3): boolean => {
+      let t0 = 0;
+      let t1 = Infinity;
+      for (const k of ["x", "y", "z"] as const) {
+        if (Math.abs(d[k]) < 1e-12) {
+          if (o[k] < min[k] || o[k] > max[k]) return false;
+          continue;
+        }
+        const a = (min[k] - o[k]) / d[k];
+        const b = (max[k] - o[k]) / d[k];
+        t0 = Math.max(t0, Math.min(a, b));
+        t1 = Math.min(t1, Math.max(a, b));
+        if (t0 > t1) return false;
+      }
+      return true;
+    };
+
+    test("it lies on the floor, 0.2 m north of the shadow line of the sill and at least 0.2 m south of the shadow line of the counter, on the centre line of the south window nearest the camera", () => {
+      expect(p.y).toBe(0);
+      const K = L.y / L.z; // 阳光每往北 1 m 下降多少（= tan 仰角 / cos 方位角）
+      const zCounter = counter.rect.z0 - counter.height / K;
+      const windows = south.openings.filter((o) => o.kind === "window");
+      const o = windows.find((w) => Math.abs((w.from + w.to) / 2 - p.x) < 1e-9)!;
+      expect(o, "a window whose centre is the x of the probe").toBeDefined();
+      const zSill = patchZRange(south, o).hi;
+      expect(p.z).toBeCloseTo(zSill - 0.2, 9);
+      expect(p.z - zCounter, "distance south of the counter's shadow line").toBeGreaterThanOrEqual(0.2);
+      for (const w of windows) expect(Math.abs((w.from + w.to) / 2 - cam.pos.x)).toBeGreaterThanOrEqual(Math.abs(p.x - cam.pos.x) - 1e-9);
+    });
+
+    test("the building alone would leave it in the sun, also 0.1 m to every side", () => {
+      for (const q of [p, ...around(p, 0.1)]) expect(sunlit(LAYOUT, q), `${q.x.toFixed(2)},${q.z.toFixed(2)}`).toBe(true);
+    });
+
+    test("the window counter stops its sun ray (also 0.1 m to every side, 5 cm inside the counter top), and the counter is a real model whose box matches the layout obstacle", () => {
+      for (const q of [p, ...around(p, 0.1)]) expect(counterBlocks(q, 0.05), `${q.x.toFixed(2)},${q.z.toFixed(2)}`).toBe(true);
+      // 反例：带以北 0.5 m 的地板不被台面挡（这条检查不是恒真的）
+      expect(counterBlocks({ ...p, z: p.z - 0.5 })).toBe(false);
+      const pl = placements.find((x) => x.replaces === SHADOW_CASTER_ID)!;
+      expect(pl, "the counter obstacle is replaced by a furniture asset (loaded asynchronously: the reason this probe exists)").toBeDefined();
+      const m = MANIFEST[pl.asset]!;
+      expect(pl.yaw).toBe(0);
+      expect(pl.y + m.max[1]).toBeCloseTo(counter.height, 2);
+      expect(pl.x + m.min[0]).toBeLessThanOrEqual(counter.rect.x0 + 0.01);
+      expect(pl.x + m.max[0]).toBeGreaterThanOrEqual(counter.rect.x1 - 0.01);
+      expect(pl.z + m.min[2]).toBeLessThanOrEqual(counter.rect.z0 + 0.01);
+      expect(pl.z + m.max[2]).toBeGreaterThanOrEqual(counter.rect.z1 - 0.01);
+    });
+
+    test("it is on screen from library-overview, and every ray of its 5 px disc first hits the floor at a point the building would light and the counter shades", () => {
+      const ndc = projectToFrame(cam, p);
+      expect(Math.abs(ndc.x), `ndc.x=${ndc.x.toFixed(3)}`).toBeLessThanOrEqual(0.88);
+      expect(Math.abs(ndc.y), `ndc.y=${ndc.y.toFixed(3)}`).toBeLessThanOrEqual(0.88);
+      expect(ndc.depth).toBeGreaterThan(0.5);
+      const hits = discHits();
+      expect(hits.length).toBeGreaterThan(60);
+      for (const h of hits) {
+        const where = `first hit ${h.kind} at ${h.point.x.toFixed(3)},${h.point.y.toFixed(3)},${h.point.z.toFixed(3)}`;
+        expect(h.kind, where).toBe("floor"); // 不是椅子、台面、小人或墙（boxes 里座位的外框是保守的 ±0.35 m）
+        expect(sunlit(LAYOUT, h.point), `${where}: the building alone should light it`).toBe(true);
+        expect(counterBlocks(h.point, 0.02), `${where}: the counter should shade it`).toBe(true);
+      }
+    });
+
+    test("the disc is clear of every contact patch (the darker floorContact decal under furniture) by at least 3 cm", () => {
+      const patches = placements
+        .filter((pl) => pl.y === 0 && pl.asset !== "lamp_brass")
+        .map((pl) => {
+          const m = MANIFEST[pl.asset]!;
+          const c = Math.cos(pl.yaw);
+          const s = Math.sin(pl.yaw);
+          const xs: number[] = [];
+          const zs: number[] = [];
+          for (const x of [m.min[0], m.max[0]])
+            for (const z of [m.min[2], m.max[2]]) {
+              xs.push(pl.x + x * c + z * s);
+              zs.push(pl.z - x * s + z * c);
+            }
+          const g = CONTACT.grow + 0.03;
+          return { id: pl.replaces ?? pl.asset, x0: Math.min(...xs) - g, x1: Math.max(...xs) + g, z0: Math.min(...zs) - g, z1: Math.max(...zs) + g };
+        });
+      expect(patches.length).toBeGreaterThanOrEqual(9); // 8 把窗边椅 + 台面
+      for (const h of discHits())
+        for (const r of patches)
+          expect(h.point.x > r.x0 && h.point.x < r.x1 && h.point.z > r.z0 && h.point.z < r.z1, `${h.point.x.toFixed(3)},${h.point.z.toFixed(3)} is on the contact patch of ${r.id}`).toBe(false);
+    });
+
+    test("without the furniture the disc would read floor.lit, not a dappled mix: the sun ray of the centre clears every shadow-casting trim and every vine leaf box by 3 cm, and at least 85 % of the disc points clear them all", () => {
+      type B3 = { min: P3; max: P3 };
+      const grown = (b: B3, g: number): B3 => ({ min: { x: b.min.x - g, y: b.min.y - g, z: b.min.z - g }, max: { x: b.max.x + g, y: b.max.y + g, z: b.max.z + g } });
+      // 建筑细部里会投影的盒子（窗台板、窗梃、墙裙……）：sunlit() 只认外壳，不认它们。窗台板的影子线比外壳窗台的再往北约 6 cm
+      const trims: B3[] = architectureBoxes(LAYOUT)
+        .filter((b) => b.cast)
+        .map((b) => ({ min: { x: b.min[0], y: b.min[1], z: b.min[2] }, max: { x: b.max[0], y: b.max[1], z: b.max[2] } }));
+      expect(trims.length).toBeGreaterThan(10);
+      // 藤叶：阴影通道里是缩小了的（shadowLeaf）；用每片叶子的包围盒（比叶子本身大，偏保守）。
+      // 藤架前沿最低的叶簇的影子落在这条地板带的北半，探针在带里靠南的位置；圆盘北缘还会蹭到一点，所以对整个圆盘只要求"绝大部分是干净的"
+      const leaves: B3[] = vineLeaves(LAYOUT).map((l) => {
+        const sl = shadowLeaf(l);
+        const e = leafExtent(sl);
+        return { min: { x: sl.center.x + e.min.x, y: sl.center.y + e.min.y, z: sl.center.z + e.min.z }, max: { x: sl.center.x + e.max.x, y: sl.center.y + e.max.y, z: sl.center.z + e.max.z } };
+      });
+      expect(leaves.length).toBeGreaterThan(100);
+      const others = [...trims, ...leaves];
+      const shadedByOthers = (q: P3, g = 0) => others.some((b) => rayHitsBox(q, L, grown(b, g).min, grown(b, g).max));
+      expect(shadedByOthers(p, 0.03), "a trim or a vine leaf box is within 3 cm of the probe's own sun ray").toBe(false);
+      // 反例：窗梃的影子里的一点（窗正中的竖梃，影子在探针以西约 0.6 m）会被报出来
+      const mullion = architectureBoxes(LAYOUT).find((b) => b.part === "mullion" && Math.abs((b.min[0] + b.max[0]) / 2 - p.x) < 0.05)!;
+      const sM = (mullion.min[2] + mullion.max[2]) / 2 - p.z; // 沿 z 走到窗梃所在的平面
+      expect(shadedByOthers({ x: (mullion.min[0] + mullion.max[0]) / 2 - (L.x / L.z) * sM, y: 0, z: p.z })).toBe(true);
+      const hits = discHits();
+      const touched = hits.filter((h) => shadedByOthers(h.point)).length;
+      expect(touched / hits.length, `${touched} of ${hits.length} disc points have a trim or a leaf box on their sun ray`).toBeLessThanOrEqual(0.15);
+    });
+  });
 });
 
 describe("sceneProbes on other layouts", () => {
@@ -633,6 +784,14 @@ describe("sceneProbes on other layouts", () => {
   test("a mid wall without a door: a clear error naming midWall", () => {
     const noDoor = withOpenings("mid", (os) => os.filter((o) => o.kind !== "door"));
     expect(() => sceneProbes(noDoor)).toThrow(/cannot place midWall: wall "mid" has no door/);
+  });
+
+  test("no window counter, or a counter so low that its shadow band is too thin: a clear error naming counterShadow", () => {
+    const noCounter: Layout = { ...structuredClone(LAYOUT), obstacles: LAYOUT.obstacles.filter((o) => o.id !== SHADOW_CASTER_ID) };
+    expect(() => sceneProbes(noCounter)).toThrow(/cannot place counterShadow: the layout has no obstacle "counter-window"/);
+    const low: Layout = structuredClone(LAYOUT);
+    low.obstacles.find((o) => o.id === SHADOW_CASTER_ID)!.height = 0.3;
+    expect(() => sceneProbes(low)).toThrow(/cannot place counterShadow: the floor band .* is only/);
   });
 });
 

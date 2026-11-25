@@ -40,7 +40,7 @@ async function boot(): Promise<App> {
   loading.textContent = t(detectLang(navigator.language), "loading");
   if (!refMode) uiRoot.append(loading);
   // ?assets=fail：强制家具加载失败，只供降级路径的端到端测试
-  const { renderer, scene, camera, lights, shell, architecture, graybox, avatar, ring, ref, outdoor, batch, assetsLoaded, assetIds } = await buildScene(canvas, {
+  const { renderer, scene, camera, lights, shell, architecture, graybox, avatar, ring, ref, outdoor, batch, assetsLoaded, assetIds, coveredIds, grayboxIds } = await buildScene(canvas, {
     refMode,
     forceAssetFail: params.get("assets") === "fail",
   });
@@ -207,7 +207,7 @@ async function boot(): Promise<App> {
     eyeY,
     pickAt,
     store,
-    assets: { loaded: assetsLoaded, ids: assetIds },
+    assets: { loaded: assetsLoaded, ids: assetIds, covered: coveredIds, graybox: grayboxIds },
   });
 
   // ── 主循环 ──

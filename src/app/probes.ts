@@ -135,16 +135,25 @@ export function refPlacement(layout: Layout): RefPlacement {
   };
 }
 
-export type SceneProbes = { ceiling: V3; midWall: V3 };
+export type SceneProbes = { ceiling: V3; midWall: V3; counterShadow: V3 };
 
 const SCENE_PROBE_SKIN = 0.005; // 探针离表面多远（m），在表面的受光一侧
+/** counterShadow 探针挡光的那件家具：窗边台面（布局里的障碍物 id；world/placements.ts 把它换成真模型 counter_window）。 */
+export const SHADOW_CASTER_ID = "counter-window";
+const SHADOW_FROM_SILL = 0.2; // counterShadow 在窗台影子线（光斑南缘）以北多远（m）：5 px 的取样圆盘在地板上约 ±0.145 m，南缘离那条线还有约 5 cm（墙裙压条的影子比窗台的再往北 3–5 cm）；它离台面影子线也至少要这么远，否则放不下探针
 const SCENE_WALL_Y = 1.8; // 墙面探针的高度（m），在窗楣以下。占位家具里最高的是 3.5 m 的书架，但它们贴着北墙和西墙，不在这个探针前面；是否被挡由 probes.test.ts 的视线检查把关
 
 /**
  * library-overview 机位的场景探针，全部由布局推出：
  *   ceiling   —— 自习室天花板底面的正中（只受半球光的地面色照亮）；
  *   midWall   —— 中墙朝自习室的一面、门洞以北那段实墙的正中（朝西，受补光）。
- * 两个点都不会被太阳直射，从 library-overview 机位看都在画面里、视线不被家具、建筑细部和装饰物挡住（见测试）。
+ * 这两个点都不会被太阳直射，从 library-overview 机位看都在画面里、视线不被家具、建筑细部和装饰物挡住（见测试）。
+ *   counterShadow —— 窗边台面在地板上的影子里的一点。只算建筑外壳时这里被太阳直射（在南墙一扇窗的光斑里），是台面这件家具把阳光挡住的：
+ *                    读到 floor.shade 说明家具的影子在那张只烘一次的阴影贴图里；读到 floor.lit 说明阴影贴图是在家具（异步加载）加进场景之前烘的。
+ *                    x = 离机位最近的那扇南窗的正中（它的两把椅子之间）；
+ *                    z = "窗台的影子线"（这扇窗光斑的南缘，patchZRange 的 hi）以北 SHADOW_FROM_SILL = 0.2 m，在它和"台面前沿的影子线"
+ *                    （台面矩形的 z0 − 台面高 / K；K = tan 仰角 / cos 方位角，阳光每往北走 1 m 下降 K 米）之间那条约 0.6 m 深的地板带里靠南的位置。
+ *                    不取带的正中：藤架前沿最低的叶簇（高约 2.1–2.4 m）的影子落在带的北半（z ≲ 8.6），没有家具的影子时那里是斑驳的，读数含糊；靠南这一段是干净的。
  * 原先还有 southPier（南墙第 2、3 扇窗之间的窗间墙）：2026-11-24 起窗间墙按设计被窗帘遮住，那块墙面不再可见，
  * 而窗帘杆与天花板之间只剩 0.52 m 的墙面，放不下一个同时离装饰件 ≥ 0.25 m、离天花板 ≥ 0.3 m 的探针，所以撤掉；
  * 同一种墙面颜色（wall.deep）由 midWall 验证。
@@ -170,9 +179,25 @@ export function sceneProbes(layout: Layout): SceneProbes {
   const segFrom = before ? before.to : mid!.from;
   if (door!.from - segFrom < 0.8) fail("midWall", `the solid wall north of the door on "mid" is only ${(door!.from - segFrom).toFixed(2)} m long`);
 
+  const south = layout.walls.find((w) => w.id === "lib-s");
+  if (!south) fail("counterShadow", 'the layout has no wall "lib-s"');
+  const caster = layout.obstacles.find((o) => o.id === SHADOW_CASTER_ID);
+  if (!caster) fail("counterShadow", `the layout has no obstacle "${SHADOW_CASTER_ID}"`);
+  const windows = sorted(south!).filter((o) => o.kind === "window");
+  if (!windows.length) fail("counterShadow", 'wall "lib-s" has no window');
+  const camX = shotPose("library-overview", layout, null as never).pos.x; // 这个机位不用导航网格
+  const centre = (o: Opening) => (o.from + o.to) / 2;
+  const nearest = windows.reduce((a, b) => (Math.abs(centre(b) - camX) < Math.abs(centre(a) - camX) ? b : a));
+  const K = Math.tan((SUN.elevationDeg * Math.PI) / 180) / Math.cos((SUN.azimuthDeg * Math.PI) / 180);
+  const zCounter = caster!.rect.z0 - caster!.height / K;
+  const zSill = patchZRange(south!, nearest).hi;
+  if (zSill - zCounter < 2 * SHADOW_FROM_SILL)
+    fail("counterShadow", `the floor band shaded by the counter but not by the building is only ${(zSill - zCounter).toFixed(2)} m deep`);
+
   return {
     ceiling: { x: (lib!.rect.x0 + lib!.rect.x1) / 2, y: lib!.ceiling! - SCENE_PROBE_SKIN, z: (lib!.rect.z0 + lib!.rect.z1) / 2 },
     midWall: { x: mid!.at - half - SCENE_PROBE_SKIN, y: SCENE_WALL_Y, z: (segFrom + door!.from) / 2 },
+    counterShadow: { x: centre(nearest), y: 0, z: zSill - SHADOW_FROM_SILL },
   };
 }
 

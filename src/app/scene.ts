@@ -37,8 +37,12 @@ export type SceneHandles = {
   batch: StaticBatch | null;
   /** 家具库是否加载成功（失败 = 全部灰盒）。 */
   assetsLoaded: boolean;
-  /** 已加载进资产库的资产 id（排序）。不一定都摆进了场景：本任务只摆椅子和台面，其余五件只在排排站视图里看。 */
+  /** 已加载进资产库的资产 id（排序）。不一定都摆进了场景：摆了哪些由 world/placements.ts 决定，其余的只在排排站视图里看。 */
   assetIds: string[];
+  /** 被真模型取代的布局 id（座位 / 障碍物，排序）；没有批次时为空。只读，给 __assets() 用。 */
+  coveredIds: string[];
+  /** 灰盒实际画了占位盒的布局 id（排序）；参考模式为空。它和 coveredIds 不能有交集（否则占位盒和真模型叠在一起）。 */
+  grayboxIds: string[];
 };
 
 export const FURNITURE_URL = import.meta.env.BASE_URL + "assets/models/furniture.glb";
@@ -108,5 +112,7 @@ export async function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boo
   renderer.shadowMap.needsUpdate = true; // 静态场景：阴影只算这一次（整个静态场景都加完之后）
 
   const assetIds = lib ? [...lib.keys()].sort() : [];
-  return { renderer, scene, camera, lights, shell, architecture, graybox, avatar, ring, ref, outdoor, batch, assetsLoaded: lib !== null, assetIds };
+  const coveredIds = batch ? [...batch.covered].sort() : [];
+  const grayboxIds = built ? [...built.ids].sort() : [];
+  return { renderer, scene, camera, lights, shell, architecture, graybox, avatar, ring, ref, outdoor, batch, assetsLoaded: lib !== null, assetIds, coveredIds, grayboxIds };
 }

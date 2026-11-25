@@ -24,18 +24,23 @@ export function chairGeometries(seat: Seat): THREE.BufferGeometry[] {
  * 所有占位家具合并成一个网格、一次绘制调用，外加一个描边外壳（再一次调用）。M2 逐件用 Blender 家具替换它：
  * skip 里的座位 / 障碍物 id 已经有真模型，不再画占位盒（家具没加载出来时 skip 为空 = 完整灰盒）。
  * 拾取只用 mesh：外壳比实体大一圈，不能当拾取目标。
+ * ids：实际画了占位盒的障碍物 / 座位 id（沙发、躺椅上的座位没有自己的盒子，不在内）。只读信息，给 __assets() 和端到端测试核对"灰盒与真模型不重叠"。
  */
-export function buildGraybox(layout: Layout, opts: { skip?: ReadonlySet<string> } = {}): { mesh: THREE.Mesh; outline: THREE.Mesh } {
+export function buildGraybox(layout: Layout, opts: { skip?: ReadonlySet<string> } = {}): { mesh: THREE.Mesh; outline: THREE.Mesh; ids: string[] } {
   const skip = opts.skip ?? new Set<string>();
   const geos: THREE.BufferGeometry[] = [];
+  const ids: string[] = [];
   for (const o of layout.obstacles) {
     if (skip.has(o.id)) continue; // 已经被真模型取代
     geos.push(boxGeometry({ min: [o.rect.x0, 0, o.rect.z0], max: [o.rect.x1, o.height, o.rect.z1] }));
+    ids.push(o.id);
   }
   for (const s of layout.seats) {
     if (skip.has(s.id)) continue;
     if (FIXTURES[s.fixture].ownChair) geos.push(...chairGeometries(s));
     else if (s.fixture === "bean") geos.push(new THREE.BoxGeometry(0.7, s.seatHeight, 0.7).translate(s.pos.x, s.seatHeight / 2, s.pos.z));
+    else continue;
+    ids.push(s.id);
   }
   const merged = mergeGeometries(geos);
   if (!merged) throw new Error("graybox: mergeGeometries failed (incompatible attributes)");
@@ -43,5 +48,5 @@ export function buildGraybox(layout: Layout, opts: { skip?: ReadonlySet<string> 
   mesh.name = "graybox";
   mesh.castShadow = true;
   mesh.receiveShadow = true;
-  return { mesh, outline: outlineHull([merged]) };
+  return { mesh, outline: outlineHull([merged]), ids };
 }
