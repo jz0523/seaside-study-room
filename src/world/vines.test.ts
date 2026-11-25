@@ -6,7 +6,7 @@ import { patchXAt, patchZRange } from "../app/probes";
 import { mulberry32 } from "../env/outdoor";
 import { buildingBounds, createLights, fitSunShadow, unionBounds, type Aabb } from "../env/lights";
 import { sunDir } from "../env/sun";
-import { LEAF_SLOTS, LEAF_OUTLINE, LEAF_TRIANGLES, LEAF_VERTS, buildVines, leafExtent, leafGeometry, leafMatrix, trellisBoxes, trellisRects, vineLeaves, vineStems, vineStrands, vinesBounds, type Leaf } from "./vines";
+import { LEAF_SLOTS, LEAF_OUTLINE, leafShadowMaterial, shadowLeaf, LEAF_TRIANGLES, LEAF_VERTS, buildVines, leafExtent, leafGeometry, leafMatrix, trellisBoxes, trellisRects, vineLeaves, vineStems, vineStrands, vinesBounds, type Leaf } from "./vines";
 
 const south = LAYOUT.walls.find((w) => w.id === "lib-s")!;
 const outer = south.at + DIMS.wallThickness / 2; // 南墙外皮
@@ -18,13 +18,15 @@ const boxes = trellisBoxes(LAYOUT);
 
 /** 一片叶子的世界→局部逆矩阵，展开成 16 个数，射线求交时不再分配对象。 */
 const inverses = leaves.map((l) => leafMatrix(l).clone().invert().elements);
+/** 阴影通道里的叶子（绕自己的中心缩到 VINES.shadowScale）的逆矩阵：阳光射线用它，看海视线用全尺寸的 inverses。 */
+const shadowInverses = leaves.map((l) => leafMatrix(shadowLeaf(l)).clone().invert().elements);
 
 /**
  * 射线（o + t·d，t > 0）是否击中第 i 片叶子：把射线变到局部坐标，先与局部单位盒 [−1,1]³ 做 slab 求交（快速排除；轮廓和厚度都在盒内），
  * 再对叶子的每个三角面做 Möller–Trumbore（叶子是非凸的常春藤形，不能再用凸体的面求交）。
  */
-function hitsLeaf(i: number, o: V3, d: V3): boolean {
-  const m = inverses[i]!;
+function hitsLeaf(i: number, o: V3, d: V3, inv: Float64Array[] | number[][] = inverses): boolean {
+  const m = inv[i]!;
   const ox = m[0]! * o.x + m[4]! * o.y + m[8]! * o.z + m[12]!;
   const oy = m[1]! * o.x + m[5]! * o.y + m[9]! * o.z + m[13]!;
   const oz = m[2]! * o.x + m[6]! * o.y + m[10]! * o.z + m[14]!;
@@ -120,9 +122,9 @@ function blocked(o: V3, d: V3): boolean {
   return false;
 }
 
-/** 阳光是否被叶子挡住。木梁不投影（见 buildVines），所以叶影的比例只算叶子。 */
+/** 阳光是否被叶子挡住。木梁不投影（见 buildVines），所以叶影的比例只算叶子；阴影通道里的叶子是缩小了的（shadowLeaf）。 */
 function shadowed(o: V3, d: V3): boolean {
-  for (let i = 0; i < leaves.length; i++) if (hitsLeaf(i, o, d)) return true;
+  for (let i = 0; i < leaves.length; i++) if (hitsLeaf(i, o, d, shadowInverses)) return true;
   return false;
 }
 
@@ -372,24 +374,25 @@ describe("dappled sun lands where it should", () => {
     return { fraction: hit / n, lit: { zLo, zHi } };
   }
 
-  // 第 2 轮评审（2026-11-25）的设计变更，不是放宽：第 1 轮把每块光斑靠窗的一半留成不许有叶影的干净区域，那是我们自己加的约束；
-  // 参考图里叶影铺满地板光斑、桌面和窗边台面。新目标：北三分之一 35-70 %（不变）、南半边 12-35 %（原来 <= 3 %）、窗边台面受光部分 12-40 %（新增）。
-  test.each(windows.map((o, i) => [i + 1, o] as const))("window %i: the northern third of its floor patch is 35-70 percent dappled and the southern half 12-35 percent (design change from critic round 2)", (_i, o) => {
+  // 第 3 轮评审（2026-11-25）的设计变更，不是放宽：阴影通道里每片叶子缩到 VINES.shadowScale（0.7）倍，叶子之间漏光，
+  // 地板上读成许多小光斑而不是 0.5–1 m 的大斑块（参考图 1）。遮挡比例随之下降，新区间：光斑北三分之一 22–60 %（原 35–70 %）、
+  // 南半边 8–30 %（原 12–35 %）、窗边台面受光部分 8–35 %（原 12–40 %）。这里的阳光射线用缩小后的叶子（shadowLeaf）；看海视线的测试仍用全尺寸叶子。
+  test.each(windows.map((o, i) => [i + 1, o] as const))("window %i: the northern third of its floor patch is 22-60 percent dappled and the southern half 8-30 percent (design change from critic round 3: shrunken shadow leaves)", (_i, o) => {
     const zr = patchZRange(south, o);
     const third = (zr.hi - zr.lo) / 3;
     const north = blockedFraction(o, zr.lo, zr.lo + third, 600);
     const southHalf = blockedFraction(o, (zr.lo + zr.hi) / 2, zr.hi, 600);
-    expect(north).toBeGreaterThanOrEqual(0.35);
-    expect(north).toBeLessThanOrEqual(0.7);
-    expect(southHalf).toBeGreaterThanOrEqual(0.12);
-    expect(southHalf).toBeLessThanOrEqual(0.35);
+    expect(north).toBeGreaterThanOrEqual(0.22);
+    expect(north).toBeLessThanOrEqual(0.6);
+    expect(southHalf).toBeGreaterThanOrEqual(0.08);
+    expect(southHalf).toBeLessThanOrEqual(0.3);
   });
 
-  test.each(windows.map((o, i) => [i + 1, o] as const))("window %i: the part of the window counter top the sun reaches is 12-40 percent dappled (new in critic round 2)", (_i, o) => {
+  test.each(windows.map((o, i) => [i + 1, o] as const))("window %i: the part of the window counter top the sun reaches is 8-35 percent dappled (design change from critic round 3)", (_i, o) => {
     const { fraction, lit } = counterBlockedFraction(o, 600);
     expect(lit.zHi - lit.zLo).toBeGreaterThan(0.3); // 台面上确有一块受光区（不是空集合上的空洞比例）
-    expect(fraction).toBeGreaterThanOrEqual(0.12);
-    expect(fraction).toBeLessThanOrEqual(0.4);
+    expect(fraction).toBeGreaterThanOrEqual(0.08);
+    expect(fraction).toBeLessThanOrEqual(0.35);
   });
 });
 
@@ -466,6 +469,38 @@ describe("buildVines", () => {
     const sm = meshes.find((m) => m.name === "vine-stems")!;
     expect(tri(sm)).toBe(vineStems(LAYOUT).length * 8);
     expect((sm.material as THREE.Material).name).toBe("cel.vineStem");
+  });
+
+  test("the shadow pass shrinks every leaf about its own centre: each leaf mesh has a MeshDepthMaterial (RGBA packing) as customDepthMaterial and a per-vertex leafCenter attribute equal to its leaf's centre; the vertex shader moves the vertex toward it by VINES.shadowScale (critic round 3)", () => {
+    expect(VINES.shadowScale).toBeGreaterThan(0.5);
+    expect(VINES.shadowScale).toBeLessThan(1);
+    for (const slot of LEAF_SLOTS) {
+      const m = leafMeshes.find((x) => x.name === `vine-leaves.${slot}`)!;
+      const dm = m.customDepthMaterial as THREE.MeshDepthMaterial;
+      expect(dm.isMeshDepthMaterial).toBe(true);
+      expect(dm.depthPacking).toBe(THREE.RGBADepthPacking);
+      const pos = m.geometry.getAttribute("position");
+      const c = m.geometry.getAttribute("leafCenter");
+      expect(c.count).toBe(pos.count);
+      const mine = leaves.filter((l) => l.slot === slot);
+      const per = LEAF_TRIANGLES.length * 3;
+      for (const k of [0, 1, mine.length >> 1, mine.length - 1]) {
+        for (const v of [0, per - 1]) {
+          const i = k * per + v;
+          expect([c.getX(i), c.getY(i), c.getZ(i)]).toEqual([Math.fround(mine[k]!.center.x), Math.fround(mine[k]!.center.y), Math.fround(mine[k]!.center.z)]);
+          // 顶点在叶子自身的包围范围（相对叶心）内
+          const e = leafExtent(mine[k]!);
+          expect(pos.getX(i) - c.getX(i)).toBeGreaterThanOrEqual(e.min.x - 1e-5);
+          expect(pos.getX(i) - c.getX(i)).toBeLessThanOrEqual(e.max.x + 1e-5);
+        }
+      }
+    }
+    const shader = { uniforms: {} as Record<string, { value: number }>, vertexShader: ["#include <common>", "void main(){", "#include <begin_vertex>", "}"].join(String.fromCharCode(10)) };
+    leafShadowMaterial().onBeforeCompile(shader as never, null as never);
+    expect(shader.uniforms.uLeafShrink!.value).toBe(VINES.shadowScale);
+    expect(shader.vertexShader).toContain("transformed = leafCenter + (transformed - leafCenter) * uLeafShrink;");
+    expect(shader.vertexShader).toContain("attribute vec3 leafCenter;");
+    expect(meshes.filter((m) => !m.name.startsWith("vine-leaves.")).every((m) => m.customDepthMaterial === undefined)).toBe(true);
   });
 
   test("all three leaf colours are used and none dominates (each 15-50 % of the leaves)", () => {

@@ -115,6 +115,12 @@ const windowsOf = (layout: Layout): Opening[] => southWall(layout).openings.filt
 /** 南墙外皮的 z。 */
 const outerZ = (layout: Layout) => southWall(layout).at + DIMS.wallThickness / 2;
 
+/** 阴影通道里的叶子：绕自己的中心缩到 VINES.shadowScale（和 leafShadowMaterial 在顶点着色器里做的事一样；测试里的阳光射线求交用它）。 */
+export function shadowLeaf(l: Leaf): Leaf {
+  const k = VINES.shadowScale;
+  return { ...l, half: { x: l.half.x * k, y: l.half.y * k, z: l.half.z * k } };
+}
+
 /** 叶子的局部 → 世界矩阵：T(center) · R(yaw, tilt, roll) · S(半轴)。几何和测试里的射线求交共用这一个。 */
 export function leafMatrix(l: Leaf): THREE.Matrix4 {
   const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(l.tilt, l.yaw, l.roll, "YXZ"));
@@ -416,6 +422,25 @@ const stemGeo = (s: Stem) => {
 };
 
 /**
+ * 叶子的阴影通道材质：每个顶点带一个"叶心"属性（leafCenter，网格对象空间），顶点着色器把顶点向叶心收缩到 VINES.shadowScale 倍。
+ * three r187 的 WebGLShadowMap.getDepthMaterial 对平行光取 object.customDepthMaterial，随后仍按 material.side / shadowSide 设 side
+ * （普通材质 FrontSide → 阴影通道渲染 BackSide），所以 lights.ts 里"渲染背面 + 正偏移"的约定对这个材质照样成立；
+ * 深度写进深度纹理（PCF），RGBA 打包只是形式上的（depthPacking 不影响深度纹理）。
+ */
+export function leafShadowMaterial(): THREE.MeshDepthMaterial {
+  const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+  m.name = "vine-leaf-shadow";
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.uLeafShrink = { value: VINES.shadowScale };
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", ["#include <common>", "attribute vec3 leafCenter;", "uniform float uLeafShrink;"].join("\n"))
+      .replace("#include <begin_vertex>", ["#include <begin_vertex>", "transformed = leafCenter + (transformed - leafCenter) * uLeafShrink;"].join("\n"));
+  };
+  m.customProgramCacheKey = () => "vine-leaf-shadow-v1";
+  return m;
+}
+
+/**
  * 叶子按叶色各合并成一个网格（三个绘制调用，投影、受影）；细茎和木梁各一个（不投影）。不描边：太密，描出来是一团。
  * 木梁不投影：细直的梁影会在地板上画出一格一格的"梯子"，盖过叶影；细茎只有 0.8 cm，薄于投影体的下限。斑驳的光只由叶片产生。
  */
@@ -425,8 +450,18 @@ export function buildVines(layout: Layout): THREE.Group {
 
   const unit = leafGeometry();
   const all = vineLeaves(layout);
+  const shadowMat = leafShadowMaterial();
   for (const slot of LEAF_SLOTS) {
-    const geos = all.filter((l) => l.slot === slot).map((l) => unit.clone().applyMatrix4(leafMatrix(l)));
+    const geos = all
+      .filter((l) => l.slot === slot)
+      .map((l) => {
+        const g = unit.clone().applyMatrix4(leafMatrix(l));
+        const n = g.getAttribute("position").count;
+        const c = new Float32Array(n * 3);
+        for (let i = 0; i < n; i++) c.set([l.center.x, l.center.y, l.center.z], i * 3);
+        g.setAttribute("leafCenter", new THREE.BufferAttribute(c, 3));
+        return g;
+      });
     if (!geos.length) continue;
     const merged = mergeGeometries(geos);
     if (!merged) throw new Error(`vines: mergeGeometries failed for ${slot}`);
@@ -434,6 +469,7 @@ export function buildVines(layout: Layout): THREE.Group {
     mesh.name = `vine-leaves.${slot}`;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
+    mesh.customDepthMaterial = shadowMat; // 阴影里的叶子缩到 0.7 倍
     group.add(mesh);
   }
 
