@@ -10,7 +10,8 @@
     "test": "vitest run",
     "shots": "npm run build && node tools/capture.mjs",
     "gate": "npm run build && node tools/gate.mjs",
-    "e2e": "npm run build && node tools/e2e.mjs"
+    "e2e": "npm run build && node tools/e2e.mjs",
+    "stats": "node tools/stats.mjs docs/reference/*.webp shots/*.png"
   },
   "dependencies": {
     "preact": "^11.2.0",

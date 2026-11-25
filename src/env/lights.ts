@@ -4,35 +4,25 @@ import type { V3 } from "../camera/math";
 import { sunDir } from "./sun";
 
 /**
- * 灯光强度。three r155+ 的漫反射会除以 π：强度 1.0 的平行光打在白色表面上只有约 0.32 的线性亮度。
- * 卡通材质的两级渐变在 N·L = 0 处切换，所以 sun / fill 对朝向它的面是"全有"，与角度无关；hemi 不分级。
- *   sun  —— 太阳，唯一投影的灯，负责窗格光斑
- *   hemi —— 天光 + 地面反光，负责室内整体亮度；也是天花板（只吃地面色）和背阴墙面唯一的光
- *   fill —— 从西北上方来的无影补光，模拟房间内的反弹光，让背阴处仍有形体（照地面、朝北 / 朝西的面）
- * 改动后必须重跑灯光门（npm run gate）并看截图（npm run shots）。
+ * 灯光：整个场景只有一盏白色平行光（太阳），它是唯一投影的灯。
  *
- * 几个目标互相牵制，调的时候先看 gate 的逐灯贡献表：
- *   - 背阴墙要亮（hemi 大），但朝上的受光浅色面（窗台、栏杆顶）吃 hemi 天色 + fill + sun，会先顶到白；
- *   - 球的形体（亮面 − 暗面）只靠 sun 撑，hemi 和 fill 越大越平；
- *   锁定的比例是 sun ≈ 0.68 ×（hemi + fill）（1.5 / 2.2），fill 只留一点给家具背阴面分出朝向。
- *   天光和地面色都取接近白的暖黄：天花板（只吃地面色）才不会比墙暗一截；偏黄而不偏橙，墙面才读作奶油色而不是米灰。
+ * 太阳只决定"哪里算被直射"，不决定任何颜色：水彩材质（env/cel.ts）用
+ *   key = N·L × shadow
+ * 在调色板的 lit / shade / deep 三色里选一个。three r155+ 的漫反射会除以 π，
+ * 所以强度取 π、颜色取白色 0xffffff，Lambert 的 directDiffuse 恰好等于 N·L × shadow（key 的定义）。
+ * 室内的亮度、色调、明暗对比全部在 env/palette.ts 里改，不要再加灯，也不要改这里的强度来调亮度
+ * （强度一变，朝东的竖直面等 N·L 较小的面就会换带，见 lights.test.ts）。
+ * 没有半球光、没有补光：水彩材质完全无视环境光（输出被整个覆盖）。
  *
- * 过曝预算（给后面换色板 / 加美术资产用）：直射阳光下朝上的面同时吃 hemi 天色 + fill + sun，
- * R 通道约得到 (1.9 + 0.3 + 1.5) / π ≈ 1.18 倍的反照率，所以线性反照率高于约 0.85（sRGB ≈ 236）的通道必然截断。
- * 墙色的窗台和栏杆顶在阳光下已经是 rgb(255, 253, 219)，R 已顶格；更浅的颜色放在阳光里会成片纯白。
- * 灯光门同时看亮度 ≥ 253 和任一通道 ≥ 253 的像素比例（pctChannelOver253Max）。
+ * 改动后必须重跑灯光门（npm run gate）、在 tools/gate.json 的 changelog 里记一条、并重新看截图（npm run shots）。
  *
- * 锁定于 M1（2026-11-24）：sun 1.5 / hemi 1.9 / fill 0.3；颜色 sun 0xfff1d6、hemi 天 0xfffcf0 地 0xfff6e6、fill 0xfff4e0
- * 读数（ref）：floorSun 213.1，floorShade 171.6，cubeShadow 171.6，wallShade 190.5，sphereLit 133.3，sphereDark 105.9
- * 读数（library-overview）：ceiling 193.9，southPier 202.7，midWall 202.7，画面平均亮度 180.1
+ * 锁定于 M2a Task 3（2026-11-24）：sun = π，颜色 0xffffff。
  */
-export const LIGHT: Readonly<Record<"sun" | "hemi" | "fill", number>> = { sun: 1.5, hemi: 1.9, fill: 0.3 };
+export const LIGHT: Readonly<Record<"sun", number>> = { sun: Math.PI };
 export type LightName = keyof typeof LIGHT;
 
 export type Lights = {
   sun: THREE.DirectionalLight;
-  hemi: THREE.HemisphereLight;
-  fill: THREE.DirectionalLight;
   /** 把某盏灯设为它基准强度的 k 倍（测量用，k = 0 即关掉）。k 是相对 `LIGHT` 里的基准值而言。 */
   scale(name: LightName, k: number): void;
 };
@@ -204,7 +194,7 @@ export type CreateLightsOptions = {
 /** bounds：阴影相机要覆盖的建筑包围盒（见 buildingBounds，以及那里写的覆盖范围限制）。 */
 export function createLights(scene: THREE.Scene, bounds: Aabb, opts: CreateLightsOptions = {}): Lights {
   const fit = fitSunShadow(bounds, sunDir(), { maxMapSize: opts.maxMapSize });
-  const sun = new THREE.DirectionalLight(0xfff1d6, LIGHT.sun);
+  const sun = new THREE.DirectionalLight(0xffffff, LIGHT.sun);
   sun.name = "sun";
   sun.position.set(fit.position.x, fit.position.y, fit.position.z);
   sun.target.position.set(fit.target.x, fit.target.y, fit.target.z);
@@ -223,24 +213,11 @@ export function createLights(scene: THREE.Scene, bounds: Aabb, opts: CreateLight
   sun.shadow.normalBias = SHADOW_NORMAL_BIAS_M;
   sun.shadow.radius = SHADOW_RADIUS_TEXELS;
 
-  const hemi = new THREE.HemisphereLight(0xfffcf0, 0xfff6e6, LIGHT.hemi);
-  hemi.name = "hemi";
-
-  // 补光只看方向（从西北上方来）：位置 − 目标 = (−20, 30, −20)
-  const c = fit.target;
-  const fill = new THREE.DirectionalLight(0xfff4e0, LIGHT.fill);
-  fill.name = "fill";
-  fill.position.set(c.x - 20, c.y + 30, c.z - 20);
-  fill.target.position.set(c.x, c.y, c.z);
-
-  scene.add(sun, sun.target, hemi, fill, fill.target);
-  const byName = { sun, hemi, fill };
+  scene.add(sun, sun.target);
   return {
     sun,
-    hemi,
-    fill,
     scale(name, k) {
-      byName[name].intensity = LIGHT[name] * k;
+      if (name === "sun") sun.intensity = LIGHT.sun * k;
     },
   };
 }

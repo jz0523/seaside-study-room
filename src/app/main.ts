@@ -10,6 +10,7 @@ import { detectLang, t } from "../i18n/strings";
 import { mountUi, unmountUi } from "../ui/mount";
 import { installHooks, type Sim } from "./hooks";
 import { pixelRatio } from "../env/renderer";
+import { setPaint } from "../env/cel";
 import { buildScene } from "./scene";
 import { createStore, type UiState } from "./store";
 
@@ -25,6 +26,8 @@ type App = { dispose(): void };
 function boot(): App {
   const params = new URLSearchParams(location.search);
   const refMode = params.get("ref") === "1";
+  // 水彩层：参考场景里关掉（颜色精确等于调色板，灯光门才能逐通道比对）；正常页面 ?paint=0 也关掉（对比用）
+  if (refMode || params.get("paint") === "0") setPaint(false);
   const canvas = document.getElementById("scene") as HTMLCanvasElement;
   const uiRoot = document.getElementById("ui") as HTMLElement;
 

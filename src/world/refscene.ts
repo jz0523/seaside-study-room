@@ -1,7 +1,6 @@
 import * as THREE from "three";
 import { type RefPlacement } from "../app/probes";
-import { PALETTE } from "../env/palette";
-import { toonMaterial, twoStepRamp } from "../env/toon";
+import { celMaterial, celMaterialWithMap } from "../env/cel";
 
 function checker(): THREE.CanvasTexture {
   const size = 256;
@@ -11,7 +10,7 @@ function checker(): THREE.CanvasTexture {
   const ctx = canvas.getContext("2d")!;
   for (let j = 0; j < cells; j++)
     for (let i = 0; i < cells; i++) {
-      ctx.fillStyle = (i + j) % 2 ? "#5a5a5a" : "#f2f2f2";
+      ctx.fillStyle = (i + j) % 2 ? "#9a9a9a" : "#ffffff";
       ctx.fillRect((i * size) / cells, (j * size) / cells, size / cells, size / cells);
     }
   const tex = new THREE.CanvasTexture(canvas);
@@ -23,11 +22,11 @@ function checker(): THREE.CanvasTexture {
 export function buildRefScene(ref: RefPlacement): THREE.Group {
   const group = new THREE.Group();
   group.name = "refscene";
-  const sphere = new THREE.Mesh(new THREE.SphereGeometry(ref.sphere.radius, 48, 32), toonMaterial(PALETTE.refGrey));
+  const sphere = new THREE.Mesh(new THREE.SphereGeometry(ref.sphere.radius, 48, 32), celMaterial("refGrey"));
   sphere.name = "ref-sphere";
   sphere.position.set(ref.sphere.center.x, ref.sphere.center.y, ref.sphere.center.z);
   const s = ref.cube.size;
-  const cube = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), new THREE.MeshToonMaterial({ map: checker(), gradientMap: twoStepRamp() }));
+  const cube = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), celMaterialWithMap("refGrey", checker()));
   cube.name = "ref-cube";
   cube.position.set(ref.cube.center.x, ref.cube.center.y, ref.cube.center.z);
   for (const m of [sphere, cube]) {

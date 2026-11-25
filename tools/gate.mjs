@@ -12,7 +12,12 @@ const allowSoftware = process.argv.includes("--allow-software");
 const gate = JSON.parse(fs.readFileSync(new URL("./gate.json", import.meta.url), "utf8"));
 
 // ── 配置校验（先于任何浏览器）──
-const SHOT_KEYS = new Set(["url", "probeSource", "probes", "ladders", "equal", "warmth", "channels", "frame", "perLightTable", "budget"]);
+const SHOT_KEYS = new Set(["url", "probeSource", "probes", "ladders", "equal", "warmth", "channels", "frame", "perLightTable", "budget", "palette", "paletteTol"]);
+// 调色板引用的写法："槽位.带"（带为 lit / shade / deep）或 "flat.名字"。槽位 / 带 / 名字是否存在，运行时对照页面的 __palette() 校验。
+const PALETTE_REF = /^[A-Za-z][A-Za-z0-9]*.[A-Za-z][A-Za-z0-9]*$/;
+const BANDS = ["lit", "shade", "deep"];
+const DEFAULT_PALETTE_TOL = 2;
+const PALETTE_SD_MAX = 1.5;
 const CHANNELS = { r: "R", g: "G", b: "B" };
 // 子对象的键：required 必须是数字，optional 可省略（给了就必须是数字），其他键一律报错（例如把 callsMax 拼成 callsmax）。
 const SUB_KEYS = {
@@ -72,6 +77,23 @@ function validate(g) {
       for (const k of ["min", "max"]) if (l[k] !== undefined && !isNum(l[k])) errs.push(`${at}.channels[${i}].${k}: must be a number`);
       if (isNum(l.min) && isNum(l.max) && l.min >= l.max) errs.push(`${at}.channels[${i}]: min must be < max`);
     }
+    // palette：探针名 → 调色板引用（字符串或字符串数组）。探针名必须是本机位 probes 里有的；
+    if (s.palette !== undefined) {
+      if (!isObj(s.palette)) errs.push(`${at}.palette: must be an object`);
+      else {
+        if (!Object.keys(s.palette).length) errs.push(`${at}.palette: must not be empty`);
+        for (const [p, v] of Object.entries(s.palette)) {
+          if (!has(p)) errs.push(`${at}.palette.${p}: unknown probe "${p}"`);
+          const refs = Array.isArray(v) ? v : [v];
+          if (!refs.length) errs.push(`${at}.palette.${p}: array must not be empty`);
+          for (const r of refs) if (typeof r !== "string" || !PALETTE_REF.test(r)) errs.push(`${at}.palette.${p}: "${String(r)}" must be a "slot.band" or "flat.name" string`);
+        }
+      }
+    }
+    if (s.paletteTol !== undefined) {
+      if (!isNum(s.paletteTol) || s.paletteTol < 0) errs.push(`${at}.paletteTol: must be a number >= 0`);
+      if (s.palette === undefined) errs.push(`${at}.paletteTol: set but no palette`);
+    }
     if (s.perLightTable && !s.probeSource) errs.push(`${at}.perLightTable: requires probeSource`);
     for (const [sub, { required, optional }] of Object.entries(SUB_KEYS)) {
       if (s[sub] === undefined) continue;
@@ -115,6 +137,14 @@ function checkFrame(name, g, stats) {
   else console.log(`  info ${name}: ${stats.pctAnyChannelOver253.toFixed(2)}% pixels with a channel ≥ 253 (no limit set)`);
 }
 
+/** 解析 "slot.band" / "flat.name"：返回 [r, g, b]，找不到返回 null。 */
+function resolvePalette(pal, ref) {
+  const [head, tail] = ref.split(".");
+  if (head === "flat") return Object.hasOwn(pal.flat, tail) ? pal.flat[tail] : null;
+  if (!Object.hasOwn(pal.slots, head) || !BANDS.includes(tail)) return null;
+  return pal.slots[head][tail];
+}
+
 async function runShot(page, name, s) {
   console.log(`\nShot ${name}`);
   const m = await page.evaluate(
@@ -151,6 +181,35 @@ async function runShot(page, name, s) {
     if (dMin < 0 || dMax < 0) problems.push("luma outside band");
     const line = `${p.padEnd(pad)}  luma ${f1(x.luma)} in [${lo}, ${hi}]  (${margin})  rgb(${x.r.toFixed(0)},${x.g.toFixed(0)},${x.b.toFixed(0)})  sd ${f1(x.sd)}  bg ${bgDist.toFixed(0)}`;
     check(problems.length === 0, problems.length ? `${line}   <-- ${problems.join("; ")}` : line);
+  }
+  // 调色板精确匹配：探针读数的每个通道与期望颜色相差不超过 paletteTol；数组时与其中任一个匹配即可。
+  // paletteTol 取默认值（2）时是"颜色原样到屏"的检查，所以还要求探针内部几乎没有起伏（sd ≤ 1.5）；
+  // 水彩层开着时给更大的 paletteTol，验证的只是"选对了带"。
+  if (s.palette) {
+    const pal = await page.evaluate(() => window.__palette());
+    const tol = s.paletteTol ?? DEFAULT_PALETTE_TOL;
+    for (const [p, v] of Object.entries(s.palette)) {
+      const x = m.samples[p];
+      if (!x) {
+        check(false, `palette ${p}: probe missing`);
+        continue;
+      }
+      const refs = Array.isArray(v) ? v : [v];
+      const unknown = refs.filter((r) => !resolvePalette(pal, r));
+      if (unknown.length) {
+        check(false, `palette ${p}: unknown palette entry ${unknown.join(", ")}`);
+        continue;
+      }
+      const dist = (r) => Math.max(...resolvePalette(pal, r).map((c, i) => Math.abs([x.r, x.g, x.b][i] - c)));
+      const best = refs.reduce((a, b) => (dist(b) < dist(a) ? b : a));
+      const ok = dist(best) <= tol;
+      const exp = resolvePalette(pal, best);
+      const problems = [];
+      if (!ok) problems.push(`max channel diff ${f1(dist(best))} > ${tol} from ${best} rgb(${exp.join(",")})`);
+      if (s.paletteTol === undefined && x.sd > PALETTE_SD_MAX) problems.push(`sd ${f1(x.sd)} > ${PALETTE_SD_MAX} (exact match needs a flat patch)`);
+      const got = `rgb(${x.r.toFixed(0)},${x.g.toFixed(0)},${x.b.toFixed(0)})`;
+      check(problems.length === 0, problems.length ? `palette ${p} = ${refs.join(" | ")}: got ${got}   <-- ${problems.join("; ")}` : `palette ${p} = ${best} ${got}  (max diff ${f1(dist(best))} ≤ ${tol}, sd ${f1(x.sd)})`);
+    }
   }
   for (const l of s.ladders ?? []) {
     if (!have(l.a) || !have(l.b)) {

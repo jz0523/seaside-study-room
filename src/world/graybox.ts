@@ -1,8 +1,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { type Layout, type Seat } from "../layout";
-import { PALETTE } from "../env/palette";
-import { toonMaterial } from "../env/toon";
+import { celMaterial } from "../env/cel";
 import { FIXTURES } from "./fixtures";
 import { boxGeometry } from "./shell";
 
@@ -32,7 +31,7 @@ export function buildGraybox(layout: Layout): THREE.Mesh {
   }
   const merged = mergeGeometries(geos);
   if (!merged) throw new Error("graybox: mergeGeometries failed (incompatible attributes)");
-  const mesh = new THREE.Mesh(merged, toonMaterial(PALETTE.placeholder));
+  const mesh = new THREE.Mesh(merged, celMaterial("placeholder"));
   mesh.name = "graybox";
   mesh.castShadow = true;
   mesh.receiveShadow = true;

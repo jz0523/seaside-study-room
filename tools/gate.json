@@ -1,5 +1,5 @@
 {
-  "notes": "灯光门与预算门。各区间编码 Task 12 的目标 A–E（A 室内明亮、B 蜂蜜色地板、C 光斑清楚不过曝、D 球有形体且暗面偏暖、E 无过曝无死黑），以锁定时的读数为中心约 ±13，但任何一端都不比目标宽。区间依赖色板，后面的里程碑换色板时可以改区间，但每次改动必须同时在 changelog 里写一条带日期的记录：改了哪个区间、它编码哪个目标、改动前后的读数；绝不能只为了让门变绿而放宽区间。",
+  "notes": "灯光门与预算门。各区间编码 Task 12 的目标 A–E（A 室内明亮、B 蜂蜜色地板、C 光斑清楚不过曝、D 球有形体且暗面偏暖、E 无过曝无死黑），以锁定时的读数为中心约 ±13，但任何一端都不比目标宽。区间依赖色板，后面的里程碑换色板时可以改区间，但每次改动必须同时在 changelog 里写一条带日期的记录：改了哪个区间、它编码哪个目标、改动前后的读数；绝不能只为了让门变绿而放宽区间。 2026-11-24 起颜色由调色板决定：探针用 palette 检查做精确匹配，亮度区间只是期望值 ± 4；目标 A–C 的关系在 src/env/palette.test.ts。",
   "changelog": [
     {
       "date": "2026-11-24",
@@ -60,48 +60,106 @@
       "date": "2026-11-24",
       "what": "notes: band policy reworded",
       "why": "bands are ±13 around palette-dependent readings and the art milestone will change the palette; a band may now change only with a dated changelog entry naming the goal and the before/after readings, never just to make the gate green"
+    },
+    {
+      "date": "2026-11-24",
+      "what": "Task 3 rewrite: lights [sun,hemi,fill]→[sun]; ref probes now matched exactly against the palette (new 'palette' / 'paletteTol' shot keys); ladders / warmth / channels removed from both shots; luma bands recomputed as palette value ± 4 (ref) and ± 14 (library-overview, paint layer on); library-overview.meanMin 168→171 (plan started at 140; measured 183.9, minus 12); frame limits ref pctOver253Max 1.0→0.2, pctChannelOver253Max 2.4→0.2, library-overview pctOver253Max 1.0→0.2, pctChannelOver253Max 1.1→0.2; library-overview ladder removed",
+      "why": "the scene switched from MeshToonMaterial + three lights to palette-driven cel materials lit by one white sun (env/cel.ts). The M1 ladders / warmth / channels checks encoded goals A-E; those are now carried by palette.test.ts (A, B, C), the palette exact match (colours reach the screen unchanged) and the frame checks (E). Goal D (the sphere has form) is carried by the refGrey lit / shade >= 6 contract. Bands are expected values, not locks. Readings when written (GPU Intel Arc, paint layer off in ref, on in library-overview): ref floorSun 211.2 rgb(249,207,142), floorShade = cubeShadow 159.2 rgb(211,150,98), wallShade 216.0 rgb(241,213,172), sphereLit 180.0, sphereDark 118.0 (refGrey.deep); library-overview ceiling 207.5 (ceiling.deep), southPier 194.2, midWall 195.9 (wall.deep), mean luma 183.9, 0.07 % pixels with a channel >= 253, 11 draw calls, 2698 triangles. Every luma band is the palette value +-4 / +-14 as in the plan (no number adjusted for rounding); the old M1 readings (floorSun 213.1, floorShade 171.6, wallShade 190.5, library mean 180.1) are superseded"
     }
   ],
   "maxProbeSd": 10,
   "minBackgroundDistance": 30,
-  "lights": ["sun", "hemi", "fill"],
+  "lights": [
+    "sun"
+  ],
   "shots": {
     "ref": {
       "url": "/?ref=1",
       "probeSource": "__refProbes",
       "probes": {
-        "floorSun": [200, 226],
-        "floorShade": [158, 185],
-        "cubeShadow": [158, 185],
-        "wallShade": [185, 204],
-        "sphereLit": [120, 147],
-        "sphereDark": [93, 119]
+        "floorSun": [
+          207,
+          216
+        ],
+        "floorShade": [
+          155,
+          164
+        ],
+        "cubeShadow": [
+          155,
+          164
+        ],
+        "wallShade": [
+          212,
+          220
+        ],
+        "sphereLit": [
+          176,
+          184
+        ],
+        "sphereDark": [
+          114,
+          144
+        ]
       },
-      "ladders": [
-        { "a": "floorSun", "b": "floorShade", "min": 28, "max": 55 },
-        { "a": "floorSun", "b": "cubeShadow", "min": 28, "max": 55 },
-        { "a": "sphereLit", "b": "sphereDark", "min": 25, "max": 40 }
+      "palette": {
+        "floorSun": "floor.lit",
+        "floorShade": "floor.shade",
+        "cubeShadow": "floor.shade",
+        "wallShade": "wall.shade",
+        "sphereLit": "refGrey.lit",
+        "sphereDark": [
+          "refGrey.shade",
+          "refGrey.deep"
+        ]
+      },
+      "equal": [
+        {
+          "a": "cubeShadow",
+          "b": "floorShade",
+          "maxDiff": 1
+        }
       ],
-      "equal": [{ "a": "cubeShadow", "b": "floorShade", "maxDiff": 3 }],
-      "warmth": [
-        { "probe": "sphereDark", "min": 0, "max": 40 },
-        { "probe": "floorShade", "min": 35, "max": 85 }
-      ],
-      "channels": [{ "probe": "floorSun", "channel": "r", "max": 250 }],
-      "frame": { "pctOver253Max": 1.0, "pctUnder40Max": 0.5, "pctChannelOver253Max": 2.4 },
+      "frame": {
+        "pctOver253Max": 0.2,
+        "pctUnder40Max": 0.5,
+        "pctChannelOver253Max": 0.2
+      },
       "perLightTable": true
     },
     "library-overview": {
       "url": "/",
       "probeSource": "__sceneProbes",
       "probes": {
-        "ceiling": [181, 207],
-        "southPier": [190, 216],
-        "midWall": [190, 216]
+        "ceiling": [
+          194,
+          222
+        ],
+        "southPier": [
+          182,
+          210
+        ],
+        "midWall": [
+          182,
+          210
+        ]
       },
-      "ladders": [{ "a": "ceiling", "b": "southPier", "min": -25, "max": 25 }],
-      "frame": { "meanMin": 168, "pctOver253Max": 1.0, "pctUnder40Max": 0.5, "pctChannelOver253Max": 1.1 },
-      "budget": { "callsMax": 60, "trianglesMax": 150000 },
+      "palette": {
+        "ceiling": "ceiling.deep",
+        "southPier": "wall.deep",
+        "midWall": "wall.deep"
+      },
+      "paletteTol": 14,
+      "frame": {
+        "meanMin": 171,
+        "pctOver253Max": 0.2,
+        "pctUnder40Max": 0.5,
+        "pctChannelOver253Max": 0.2
+      },
+      "budget": {
+        "callsMax": 60,
+        "trianglesMax": 150000
+      },
       "perLightTable": true
     }
   }

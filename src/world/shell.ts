@@ -1,8 +1,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { DIMS, type Layout, type Wall } from "../layout";
-import { PALETTE } from "../env/palette";
-import { toonMaterial } from "../env/toon";
+import { celMaterial } from "../env/cel";
 
 export type Box = { min: [number, number, number]; max: [number, number, number] };
 
@@ -49,7 +48,7 @@ export function wallBoxes(wall: Wall): Box[] {
  * 墙内部没有任何重合面或内部面：阴影通道渲染背面且带正偏移，阳光面下方若有内部面，
  * 会在 4–10 mm 的条带里给自己投影，出现虚线接缝（见 env/lights.ts 的美术规则）。
  * 所有面的法线都从实体指向空气（拾取只射前向面）。包围的实体与 wallBoxes 的并集完全相同（测试逐点核对）。
- * 只有 position 与 normal 两个属性（toonMaterial 不用 uv）。
+ * 只有 position 与 normal 两个属性（水彩材质不用 uv）。
  */
 export function wallSurface(wall: Wall): THREE.BufferGeometry {
   const half = DIMS.wallThickness / 2;
@@ -142,7 +141,7 @@ export function buildShell(layout: Layout): Shell {
   group.name = "shell";
   const wallGeo = mergeGeometries(layout.walls.map(wallSurface));
   if (!wallGeo) throw new Error("shell: mergeGeometries failed for walls (incompatible attributes)");
-  const walls = new THREE.Mesh(wallGeo, toonMaterial(PALETTE.wall));
+  const walls = new THREE.Mesh(wallGeo, celMaterial("wall"));
   walls.name = "walls";
   // 室内场景：墙和天花板必须投影，阳光才只能从门窗进来，窗格光斑才会出现。
   walls.castShadow = true;
@@ -161,7 +160,7 @@ export function buildShell(layout: Layout): Shell {
   );
   const ceilingGeo = mergeGeometries(slabs);
   if (!ceilingGeo) throw new Error("shell: mergeGeometries failed for ceilings (incompatible attributes)");
-  const ceilings = new THREE.Mesh(ceilingGeo, toonMaterial(PALETTE.ceiling));
+  const ceilings = new THREE.Mesh(ceilingGeo, celMaterial("ceiling"));
   ceilings.name = "ceilings";
   ceilings.castShadow = true;
   ceilings.receiveShadow = true;
@@ -172,7 +171,7 @@ export function buildShell(layout: Layout): Shell {
     const geo = new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2).translate(r.rect.x0 + w / 2, 0, r.rect.z0 + d / 2);
     const normal = geo.getAttribute("normal");
     for (let i = 0; i < normal.count; i++) if (normal.getY(i) < 0.9) throw new Error(`floor ${r.id}: normal ${i} is not +y`);
-    const mesh = new THREE.Mesh(geo, toonMaterial(r.id === "terrace" ? PALETTE.deck : PALETTE.floor));
+    const mesh = new THREE.Mesh(geo, celMaterial(r.id === "terrace" ? "deck" : "floor"));
     mesh.name = `floor-${r.id}`;
     mesh.receiveShadow = true;
     return mesh;

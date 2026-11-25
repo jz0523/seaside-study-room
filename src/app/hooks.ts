@@ -6,6 +6,8 @@ import { type CamMode, type CameraRig } from "../camera/rig";
 import { type Pose } from "../camera/math";
 import { type LightName, type Lights } from "../env/lights";
 import { sunDir } from "../env/sun";
+import { FLAT, SLOTS } from "../env/palette";
+import { setPaint } from "../env/cel";
 import { type Pick } from "../world/picking";
 import { t, type StringKey } from "../i18n/strings";
 import { type PlaceholderAvatar } from "../avatar/placeholder";
@@ -46,6 +48,12 @@ declare global {
       avatarVisible: boolean;
     };
     __setLight(name: LightName, k: number): void;
+    /** 调色板（sRGB 字节，直接从十六进制拆出来）：每个槽位的 lit / shade / deep，以及不受光的 FLAT 颜色。灯光门据此精确匹配探针读数。 */
+    __palette(): { slots: Record<string, { lit: [number, number, number]; shade: [number, number, number]; deep: [number, number, number] }>; flat: Record<string, [number, number, number]> };
+    /** 渲染一帧，对 readPixels 的字节做 FNV-1a，返回 8 位十六进制串（确定性检查用）。 */
+    __frameHash(): string;
+    /** 开关水彩层（晕染 / 纸纹 / 木纹）。 */
+    __paint(on: boolean): void;
     /** 仅 ?ref=1：灯光探针的世界坐标（球面探针按参考相机位置计算）。 */
     __refProbes(): Record<string, Point>;
     /** library-overview 机位的场景探针（天花板、南墙窗间墙、中墙）的世界坐标，见 probes.ts 的 sceneProbes。 */
@@ -104,6 +112,9 @@ const HOOK_NAMES = [
   "__shotNames",
   "__state",
   "__setLight",
+  "__palette",
+  "__frameHash",
+  "__paint",
   "__refProbes",
   "__sceneProbes",
   "__seatScreen",
@@ -116,6 +127,8 @@ const HOOK_NAMES = [
 
 const toPoints = (o: Record<string, { x: number; y: number; z: number }>): Record<string, Point> =>
   Object.fromEntries(Object.entries(o).map(([k, v]) => [k, [v.x, v.y, v.z] as Point]));
+
+const bytes = (hex: number): [number, number, number] => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
 
 const luma = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 
@@ -221,6 +234,17 @@ export function installHooks(ctx: HookContext): () => void {
     avatarVisible: ctx.avatar.group.visible,
   });
   window.__setLight = (name, k) => ctx.lights.scale(name, k);
+  window.__palette = () => ({
+    slots: Object.fromEntries(Object.entries(SLOTS).map(([k, c]) => [k, { lit: bytes(c.lit), shade: bytes(c.shade), deep: bytes(c.deep) }])),
+    flat: Object.fromEntries(Object.entries(FLAT).map(([k, c]) => [k, bytes(c)])),
+  });
+  window.__frameHash = () => {
+    const { buf } = readFrame();
+    let h = 2166136261 /* FNV 偏移基数 */;
+    for (let i = 0; i < buf.length; i++) h = Math.imul(h ^ buf[i]!, 16777619 /* FNV 质数 */) >>> 0;
+    return h.toString(16).padStart(8, "0");
+  };
+  window.__paint = (on) => setPaint(on);
   window.__refProbes = () => {
     // 球面探针只对参考相机有意义：用参考相机位置，而不是当前相机。
     const sp = sphereProbes(ctx.ref.sphere.center, ctx.ref.sphere.radius, ctx.ref.camera.pos, sunDir());

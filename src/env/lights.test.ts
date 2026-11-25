@@ -166,35 +166,33 @@ describe("createLights", () => {
     expect(biasMetres(small)).toBeGreaterThanOrEqual(2 * 1.1 * fitSunShadow(bounds, sunDir(), { maxMapSize: 2048 }).texel);
   });
 
-  test("exactly three lights, named sun / hemi / fill; only the sun casts shadows; scale(k) is relative to the base value", () => {
+  test("exactly one light, named sun; it casts shadows; scale(k) is relative to the base value", () => {
     const scene = new THREE.Scene();
     const lights = createLights(scene, bounds);
-    const all = scene.children.filter((o): o is THREE.Light => (o as THREE.Light).isLight === true);
-    expect(all.map((l) => l.name).sort()).toEqual(["fill", "hemi", "sun"]);
+    const all: THREE.Light[] = [];
+    scene.traverse((o) => {
+      if ((o as THREE.Light).isLight === true) all.push(o as THREE.Light);
+    });
+    expect(all.map((l) => l.name)).toEqual(["sun"]);
     expect(all.filter((l) => l.castShadow).map((l) => l.name)).toEqual(["sun"]);
-    const base = lights.hemi.intensity;
-    lights.scale("hemi", 0);
-    expect(lights.hemi.intensity).toBe(0);
-    lights.scale("hemi", 1);
-    expect(lights.hemi.intensity).toBe(base);
+    const base = lights.sun.intensity;
+    lights.scale("sun", 0);
+    expect(lights.sun.intensity).toBe(0);
+    lights.scale("sun", 1);
+    expect(lights.sun.intensity).toBe(base);
   });
 });
 
-describe("locked lighting (M1)", () => {
+describe("locked lighting (M2a)", () => {
   // 改动下面任何一个数之前：必须重跑 npm run gate、在 tools/gate.json 的 changelog 里加一条、并重新看一遍 shots。
   // gate 的区间只是目标范围，不是锁；这个测试才是锁。
-  test("intensities, colours and the fill direction are exactly the locked values", () => {
-    expect(LIGHT).toEqual({ sun: 1.5, hemi: 1.9, fill: 0.3 });
+  test("the sun is white with strength pi, so directDiffuse equals N·L × shadow; its direction comes from sunDir()", () => {
+    expect(LIGHT).toEqual({ sun: Math.PI });
     const l = createLights(new THREE.Scene(), bounds);
-    expect(l.sun.intensity).toBe(1.5);
-    expect(l.hemi.intensity).toBe(1.9);
-    expect(l.fill.intensity).toBe(0.3);
-    expect(l.sun.color.getHex()).toBe(0xfff1d6);
-    expect(l.hemi.color.getHex()).toBe(0xfffcf0);
-    expect(l.hemi.groundColor.getHex()).toBe(0xfff6e6);
-    expect(l.fill.color.getHex()).toBe(0xfff4e0);
-    // 补光从西北上方来：位置 − 目标 = (−20, 30, −20)
-    const d = l.fill.position.clone().sub(l.fill.target.position);
-    expect([d.x, d.y, d.z]).toEqual([-20, 30, -20]);
+    expect(l.sun.intensity).toBe(Math.PI);
+    expect(l.sun.color.getHex()).toBe(0xffffff);
+    const toSun = l.sun.position.clone().sub(l.sun.target.position).normalize();
+    const want = sunDir();
+    expect([toSun.x, toSun.y, toSun.z].map((v) => +v.toFixed(9))).toEqual([want.x, want.y, want.z].map((v) => +v.toFixed(9)));
   });
 });
