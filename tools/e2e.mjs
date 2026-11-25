@@ -412,10 +412,10 @@ async function stepWallClick(c) {
   await c.page.waitForTimeout(300);
   const probes = await c.page.evaluate(() => window.__sceneProbes());
   const cands = [];
-  for (const [name, p] of Object.entries({ southPier: probes.southPier, midWall: probes.midWall })) {
+  for (const [name, p] of Object.entries({ midWall: probes.midWall })) {
     cands.push([name, p]);
     // 同一面墙上沿墙平移（墙面法线方向不变）。
-    const alongX = name === "southPier";
+    const alongX = false; // 中墙沿 z 方向延伸
     for (const d of [-0.3, 0.3]) cands.push([`${name}${d > 0 ? "+" : ""}${d}`, alongX ? [p[0] + d, p[1], p[2]] : [p[0], p[1], p[2] + d]]);
   }
   const find = async () => {

@@ -51,9 +51,12 @@ describe("furniturePlacements", () => {
     expect(() => furniturePlacements({ ...LAYOUT, decor: [{ ...decor[0]!, asset: "sofa_giant" }] })).toThrow(/sofa_giant/);
   });
 
-  it("现在 layout.decor 是空数组：场景里只有 8 把窗边椅和窗边台面", () => {
-    expect(LAYOUT.decor).toEqual([]);
-    expect(ps).toHaveLength(9);
+  it("layout.decor 的每一项原样变成一个无 replaces 的摆放：8 把窗边椅 + 窗边台面 + 全部摆件", () => {
+    expect(LAYOUT.decor).toHaveLength(17);
+    expect(ps).toHaveLength(9 + LAYOUT.decor.length);
+    const decorPs = ps.filter((p) => p.replaces === null);
+    expect(decorPs).toHaveLength(LAYOUT.decor.length);
+    LAYOUT.decor.forEach((d, i) => expect(decorPs[i], d.id).toMatchObject({ asset: d.asset, x: d.pos.x, y: d.y, z: d.pos.z, yaw: d.yaw }));
   });
 
   it("座位朝向的椅背在座位身后：yaw 0 的座位面朝 +z，椅子本地 +Z 正面不用旋转", () => {

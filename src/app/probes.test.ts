@@ -507,7 +507,6 @@ describe("sceneProbes (library-overview)", () => {
   const lib = LAYOUT.rooms.find((r) => r.id === "library")!;
   const cases = [
     { name: "ceiling", p: sp.ceiling, axis: "y", sign: -1, plane: lib.ceiling!, inPlane: ["x", "z"] },
-    { name: "southPier", p: sp.southPier, axis: "z", sign: -1, plane: LAYOUT.walls.find((w) => w.id === "lib-s")!.at - half, inPlane: ["x", "y"] },
     { name: "midWall", p: sp.midWall, axis: "x", sign: -1, plane: LAYOUT.walls.find((w) => w.id === "mid")!.at - half, inPlane: ["y", "z"] },
   ] as const;
   const shift = (p: P3, k: "x" | "y" | "z", d: number): P3 => ({ ...p, [k]: p[k] + d });
@@ -581,11 +580,6 @@ describe("sceneProbes on other layouts", () => {
     const mid = shuffled2.walls.find((x) => x.id === "mid")!;
     mid.openings = [...mid.openings].reverse();
     expect(sceneProbes(shuffled2)).toEqual(sceneProbes(LAYOUT));
-  });
-
-  test("a south wall with fewer than three windows: a clear error naming southPier", () => {
-    const two = withOpenings("lib-s", (os) => os.slice(0, 2));
-    expect(() => sceneProbes(two)).toThrow(/cannot place southPier: wall "lib-s" has 2 window/);
   });
 
   test("a mid wall without a door: a clear error naming midWall", () => {

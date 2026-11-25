@@ -112,17 +112,19 @@ export function refPlacement(layout: Layout): RefPlacement {
   };
 }
 
-export type SceneProbes = { ceiling: V3; southPier: V3; midWall: V3 };
+export type SceneProbes = { ceiling: V3; midWall: V3 };
 
 const SCENE_PROBE_SKIN = 0.005; // 探针离表面多远（m），在表面的受光一侧
-const SCENE_WALL_Y = 1.8; // 两个墙面探针的高度（m），在窗楣以下。占位家具里最高的是 3.5 m 的书架，但它们贴着北墙和西墙，不在这两个探针前面；是否被挡由 probes.test.ts 的视线检查把关
+const SCENE_WALL_Y = 1.8; // 墙面探针的高度（m），在窗楣以下。占位家具里最高的是 3.5 m 的书架，但它们贴着北墙和西墙，不在这个探针前面；是否被挡由 probes.test.ts 的视线检查把关
 
 /**
  * library-overview 机位的场景探针，全部由布局推出：
  *   ceiling   —— 自习室天花板底面的正中（只受半球光的地面色照亮）；
- *   southPier —— 自习室南墙内表面、第 2 与第 3 扇窗之间那段窗间墙的正中（朝北，受补光）；
  *   midWall   —— 中墙朝自习室的一面、门洞以北那段实墙的正中（朝西，受补光）。
- * 三个点都不会被太阳直射，从 library-overview 机位看都在画面里、视线不被家具挡住（见测试）。
+ * 两个点都不会被太阳直射，从 library-overview 机位看都在画面里、视线不被家具、建筑细部和装饰物挡住（见测试）。
+ * 原先还有 southPier（南墙第 2、3 扇窗之间的窗间墙）：2026-11-24 起窗间墙按设计被窗帘遮住，那块墙面不再可见，
+ * 而窗帘杆与天花板之间只剩 0.52 m 的墙面，放不下一个同时离装饰件 ≥ 0.25 m、离天花板 ≥ 0.3 m 的探针，所以撤掉；
+ * 同一种墙面颜色（wall.deep）由 midWall 验证。
  */
 export function sceneProbes(layout: Layout): SceneProbes {
   const fail = (probe: keyof SceneProbes, why: string): never => {
@@ -134,15 +136,6 @@ export function sceneProbes(layout: Layout): SceneProbes {
   const lib = layout.rooms.find((r) => r.id === "library");
   if (!lib) fail("ceiling", 'the layout has no "library" room');
   if (lib!.ceiling === null) fail("ceiling", 'the "library" room has no ceiling');
-
-  const south = layout.walls.find((w) => w.id === "lib-s");
-  if (!south) fail("southPier", 'the layout has no wall "lib-s"');
-  const southOpenings = sorted(south!);
-  const windows = southOpenings.filter((o) => o.kind === "window");
-  if (windows.length < 3) fail("southPier", `wall "lib-s" has ${windows.length} window(s); the pier between the 2nd and 3rd window needs at least 3`);
-  const [, w2, w3] = windows as [Opening, Opening, Opening];
-  if (southOpenings.some((o) => o.from < w3.from && o.to > w2.to))
-    fail("southPier", `wall "lib-s" has another opening between the 2nd and 3rd window (${w2.to}–${w3.from})`);
 
   const mid = layout.walls.find((w) => w.id === "mid");
   if (!mid) fail("midWall", 'the layout has no wall "mid"');
@@ -156,7 +149,6 @@ export function sceneProbes(layout: Layout): SceneProbes {
 
   return {
     ceiling: { x: (lib!.rect.x0 + lib!.rect.x1) / 2, y: lib!.ceiling! - SCENE_PROBE_SKIN, z: (lib!.rect.z0 + lib!.rect.z1) / 2 },
-    southPier: { x: (w2.to + w3.from) / 2, y: SCENE_WALL_Y, z: south!.at - half - SCENE_PROBE_SKIN },
     midWall: { x: mid!.at - half - SCENE_PROBE_SKIN, y: SCENE_WALL_Y, z: (segFrom + door!.from) / 2 },
   };
 }
