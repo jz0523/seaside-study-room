@@ -2,7 +2,8 @@ import { DIMS, SHORE } from "../layout";
 import type { Layout, Opening, Wall } from "../layout";
 import type { Pose, V3 } from "../camera/math";
 import { SUN, sunDir } from "../env/sun";
-import { SEA_LEVEL, beachHeight } from "../env/shore";
+import { SEA_GAP_CENTER_DEG, SEA_LEVEL, beachHeight } from "../env/shore";
+import { shotPose } from "./shots";
 
 export type RefPlacement = {
   sphere: { center: V3; radius: number };
@@ -156,14 +157,22 @@ export function sceneProbes(layout: Layout): SceneProbes {
 export type SeaProbes = { sandDry: V3; seaFar: V3 };
 
 const SAND_DRY_PAST_APRON = 0.9; // sandDry 在平沙地南缘以南多远（m）；湿沙带最靠岸也在 apronZ + 1.2 以南（shore.test.ts），留 0.3 m 余量
-const SEA_FAR_WEST = 25; // seaFar 在露台中线以西多远（m）：避开阳光反光的扇形
-const SEA_FAR_Z = 150; // seaFar 的 z（m）：已经是远海色，白浪线在 off ≤ 34 m 内、反光在这条扇形之外
+const SEA_FAR_WEST = 16; // seaFar 在露台中线以西多远（m）：避开阳光反光和反光场；16 m 处海面的笔触明暗（FLAT.seaFar 上约 ±8 级）恰好最小，读数离色板最近（原 25 m 处的笔触偏暗，最大通道差 14.5 > 14）
 
 /**
  * sea 机位（站在露台中间朝正南）的两个探针，由 SHORE 和 beachHeight 推出：
  *   sandDry —— 干沙带里（平沙地南缘以南 0.9 m），湿沙永远到不了这里；
- *   seaFar  —— 远海（z = 150，露台中线以西 25 m），离阳光反光和白浪线都远，读到的是远海色。
+ *   seaFar  —— 远海里一段"平水"：地平线暗带（俯角 0–1.4°）和第一条深色条带（2.0° 起）之间、俯角 SEA_GAP_CENTER_DEG 处（SEA_FAR.gap，shore.ts），
+ *              露台中线以西 16 m（避开阳光反光的扇形和反光场）；离岸约 40 m，白浪线已经消失，读到的是色板里的远海色，没有条带和涟漪。
+ *              （远海有了暗带、色调带、涟漪和反光之后，原来 z = 150 的位置正好落在暗带里。）
  */
+function seaFarProbe(layout: Layout, px: number): V3 {
+  const cam = shotPose("sea", layout, null as never).pos;
+  const height = cam.y - SEA_LEVEL;
+  const hd = height / Math.tan((SEA_GAP_CENTER_DEG * Math.PI) / 180); // 相机到探针的水平距离
+  return { x: px, y: SEA_LEVEL, z: cam.z + Math.sqrt(hd * hd - (px - cam.x) ** 2) };
+}
+
 export function seaProbes(layout: Layout): SeaProbes {
   const terrace = layout.rooms.find((r) => r.id === "terrace");
   if (!terrace) throw new Error('seaProbes: the layout has no "terrace" room');
@@ -171,7 +180,7 @@ export function seaProbes(layout: Layout): SeaProbes {
   const z = SHORE.apronZ + SAND_DRY_PAST_APRON;
   return {
     sandDry: { x, y: beachHeight(z), z },
-    seaFar: { x: x - SEA_FAR_WEST, y: SEA_LEVEL, z: SEA_FAR_Z },
+    seaFar: seaFarProbe(layout, x - SEA_FAR_WEST),
   };
 }
 

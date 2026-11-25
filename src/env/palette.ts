@@ -81,6 +81,8 @@ export const FLAT = {
   /** 云内的蓝灰阴影：参考图 2 的云影实测约 #b8d7fa；第 3 轮评审后提亮到 #cfdcf2（云批次靠它：蓝灰影更浅更柔，不糊成一块）。 */
   cloudShade: 0xcfdcf2,
   seaFar: 0x4eb8ec,
+  /** 地平线下 0–1.5° 的暗带和远海的深色条带往这个蓝混（参考图 2 地平线下那一条深蓝）。 */
+  seaDeep: 0x3fa6e6,
   seaMid: 0x63cae7,
   seaNear: 0xa6d6e4,
   /** 离岸 3–15 m 的浅水往这个青绿混（参考图 2 浪头升起处的绿松石色）。 */

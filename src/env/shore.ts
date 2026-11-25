@@ -62,3 +62,45 @@ const float SHORE_WET_MARGIN = ${f(WET_MARGIN)};
 const float SHORE_WET_SOFT = ${f(WET_SOFT)};
 const float SHORE_Z = ${f(SHORE.shorelineZ)};
 `;
+
+/**
+ * 远海的内容（第 6 轮验收后）：全部定义在"视角空间"里——离地平线的俯角（度，相机高 − 水面高 除以水平距离）和方位角——
+ * 所以条带永远是水平的，随机位和视线转动保持稳定；边缘用解析的像素足迹（1 像素 ≈ 0.092°，720 p / 60°）软化，不用屏幕导数。
+ * 只在离岸 fadeOff 之外渐入，近岸那段（青绿过渡、浪线、沫）不受影响。
+ *   horizon —— 地平线下 0 到 ~1.5° 向更深的蓝（FLAT.seaDeep）混 horizonMix；天空球地平线以下那一小条（海面只铺到 z = 430）用同一个混色，所以接得上；
+ *   bands   —— 横向的色调带：c 中心俯角、h 高（度）、dark 往深蓝还是往浅青（seaMid）混；边缘有横向的缓慢起伏（wobble 度）；
+ *   gap     —— 地平线暗带和第一条色调带之间留出的一段"平水"（0.8°，约 9 px）：没有色调带，也没有涟漪；gate 的 seaFar 探针（7 × 7 px）放在它的正中，读到的必须是色板里的远海色。
+ */
+export const SEA_FAR = {
+  horizonMix: 0.5,
+  horizonDeg: [0.9, 1.5],
+  bands: [
+    { c: 2.85, h: 0.5, dark: false },
+    { c: 3.7, h: 0.4, dark: true },
+    { c: 4.5, h: 0.5, dark: false },
+    { c: 5.3, h: 0.7, dark: true },
+  ],
+  bandMix: 0.6,
+  bandSoft: 0.12,
+  wobble: 0.09,
+  gap: [1.55, 2.35],
+  /** 离岸多远（m）开始渐入、多远满强度。 */
+  fadeOff: [10, 20],
+  /** 涟漪行距、线粗（720 p 的像素），涟漪与反光点的混色浓度。 */
+  rowPx: 4.2,
+  rippleW: 1.8,
+  rippleMix: 0.85,
+  /** 反光场：中心的方位角 = 太阳方位角 × sparkAzK（偏向画面中央一点，窗里才看得到）；核心 / 外缘半宽（度）；俯角四个拐点（度）；每格有反光的最大概率；格宽（px）。 */
+  sparkAzK: 0.7,
+  sparkAz: [2.4, 5.0],
+  sparkEl: [0.2, 0.7, 2.6, 3.6],
+  sparkDensity: 0.4,
+  sparkCellW: 34,
+  sparkMix: 0.9,
+} as const;
+/** 1 像素对应的俯角（度）：垂直视野 60°、画面高 720 px。 */
+export const SEA_PX_DEG = (((2 * Math.tan(Math.PI / 6)) / 720) * 180) / Math.PI;
+/** 平水段（SEA_FAR.gap）的中心俯角（度）。 */
+export const SEA_GAP_CENTER_DEG = (SEA_FAR.gap[0] + SEA_FAR.gap[1]) / 2;
+/** 相机在水面上 height 米高时，水平距离 d 处的水面点的俯角（度）。 */
+export const seaDepressionDeg = (height: number, d: number) => (Math.atan2(height, d) * 180) / Math.PI;

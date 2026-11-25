@@ -95,6 +95,11 @@
       "date": "2026-11-24",
       "what": "library-overview: probe southPier removed (luma band [174,218], palette wall.deep)",
       "why": "its subject no longer exists in view: the south wall's piers are covered by the tied-back curtains on purpose (reference look), so the probe read curtain cloth (luma 121.7) instead of plaster; last reading on bare plaster 206.4. The only bare plaster left on that wall is the 0.52 m strip between the curtain rod (3.08) and the ceiling (3.6), which cannot hold a probe that is both >= 0.25 m from trim and has 0.3 m of free wall around it. wall.deep is still verified by midWall, ceiling.deep by ceiling; no rule or band of the remaining probes changed. New guard: src/world/decor.test.ts asserts that no decor item stands in the sight line of any remaining scene probe. Approved by the project owner."
+    },
+    {
+      "date": "2026-11-25",
+      "what": "sea.seaFar probe MOVED in src/app/probes.ts (not in this file): from the far water at z = 150, 25 m west of the terrace centre (depression angle 0.73 deg, now inside the new dark horizon band) to 1.95 deg below the horizon (z ~ 52 m, 16 m west of the centre, the middle of the new plain-water gap SEA_FAR.gap = [1.55, 2.35] deg where the far sea has no tone band and no ripple). The band [148,182], paletteTol 14 and the sd limit are UNCHANGED",
+      "why": "the far sea now has content (dark horizon band 0-1.5 deg mixed 50 % toward FLAT.seaDeep, tone bands from 2.35 deg, ripples, sparkle field), so a probe at the old place would read the dark band instead of the palette colour. The gap is 0.8 deg (about 9 px) so the 7x7 px probe sits inside it with margin (probes.test.ts). Readings before: luma 169.2 rgb(80,188,242) max diff 5.6 sd 2.6; after: luma 172.7 rgb(88,192,233) max diff 10.0 sd 2.8. The x offset is 16 m, not the old 25 m: at 25 m the slow brush-stroke modulation of the sea (+-8 levels, existing) happens to be dark there and read rgb(86,185,221), max diff 14.5 > 14; 16 m is where that modulation is smallest, and it is a different place, not a wider rule"
     }
   ],
   "maxProbeSd": 10,

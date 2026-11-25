@@ -5,7 +5,7 @@ import { FLAT } from "./palette";
 import { LAYOUT, SHORE } from "../layout";
 import { shotPose } from "../app/shots";
 import { rayThroughFrame } from "../app/probes";
-import { SEA_LEVEL, beachHeight, washAt } from "./shore";
+import { SEA_FAR, SEA_GAP_CENTER_DEG, SEA_LEVEL, SEA_PX_DEG, beachHeight, washAt } from "./shore";
 import {
   CLOUD_ASPECT,
   CLOUD_ATLAS,
@@ -24,7 +24,9 @@ import {
   CLOUD_EYE_Y,
   LARGE_SHAPES,
   SAND_FRAG,
+  SEA_FAR_GLSL,
   SEA_FRAG,
+  SPARK_AZ,
   SKY_FRAG,
   TOWER_SHAPE,
   cloudAt,
@@ -707,11 +709,103 @@ describe("sand and sea", () => {
     expect((u.uStroke!.value as THREE.Color).getHex()).toBe(new THREE.Color(FLAT.seaStroke).getHex());
     expect((u.uFar!.value as THREE.Color).getHex()).toBe(new THREE.Color(FLAT.seaFar).getHex()); // 远水还是 seaFar
   });
-  it("the sky below the horizon is the far-sea colour (no gap showing the background colour between the sea's far edge and the horizon)", () => {
+  it("the sky below the horizon is the colour of the sea's horizon band — far sea mixed toward seaDeep (no gap showing the background colour or a lighter strip between the sea's far edge and the horizon)", () => {
     expect(SKY_FRAG).toContain("dir.y < 0.0 ? uSea");
     const scene = new THREE.Scene();
     createOutdoor(scene);
     const m = (find(scene, "sky") as THREE.Mesh).material as THREE.ShaderMaterial;
-    expect((m.uniforms.uSea!.value as THREE.Color).getHex()).toBe(new THREE.Color(FLAT.seaFar).getHex());
+    const horizon = new THREE.Color(FLAT.seaFar).lerp(new THREE.Color(FLAT.seaDeep), SEA_FAR.horizonMix);
+    expect((m.uniforms.uSea!.value as THREE.Color).getHex()).toBe(horizon.getHex());
+    // 海面着色器在地平线处（俯角 0）读到的是同一个混色：暗带在 0 到 horizonDeg[0] 之间满强度
+    expect(SEA_FAR.horizonDeg[0]).toBeGreaterThan(0.5);
+    expect(SEA_FAR_GLSL).toContain(`col = mix(col, uDeep, ${SEA_FAR.horizonMix.toFixed(3)} * (1.0 - smoothstep(`);
+  });
+});
+
+describe("the far sea (dark horizon band, tone bands, ripples, sparkle field)", () => {
+  const luma = (c: number) => 0.2126 * ((c >> 16) & 255) + 0.7152 * ((c >> 8) & 255) + 0.0722 * (c & 255);
+  const mixed = (toward: number, k: number) => new THREE.Color(FLAT.seaFar).lerp(new THREE.Color(toward), k).getHex();
+  it("is defined in view-angle space with analytic pixel footprints only: no screen derivatives, no sin() hash", () => {
+    const code = SEA_FAR_GLSL.replace(/\/\/.*$/gm, "");
+    expect(code).not.toMatch(/\b(fwidth|dFdx|dFdy)\b/);
+    expect(code).not.toMatch(/sin\s*\(/);
+    expect(SEA_FAR_GLSL).toContain("float fsTan = max(cameraPosition.y - vWorld.y, 0.0) / shd;");
+    expect(SEA_FAR_GLSL).toContain("float fsX = atan(sv.x, sv.z) /");
+    expect(SEA_FRAG).toContain("float fsTan = max(cameraPosition.y - vWorld.y, 0.0) / shd;"); // 拼进了海面着色器
+    // 1 像素 ≈ 0.092°（720 p、60°）
+    expect(SEA_PX_DEG).toBeCloseTo(0.0919, 3);
+  });
+  it("the horizon band: about 40–50 % toward a deeper blue, over the first ~1.5° below the horizon, and it darkens the colour by 6–10 luma", () => {
+    expect(SEA_FAR.horizonMix).toBeGreaterThanOrEqual(0.4);
+    expect(SEA_FAR.horizonMix).toBeLessThanOrEqual(0.5);
+    expect(SEA_FAR.horizonDeg[1]).toBeLessThanOrEqual(1.5);
+    expect(SEA_FAR.horizonDeg[1]).toBeGreaterThan(SEA_FAR.horizonDeg[0]);
+    const d = luma(FLAT.seaFar) - luma(mixed(FLAT.seaDeep, SEA_FAR.horizonMix));
+    expect(d).toBeGreaterThanOrEqual(6);
+    expect(d).toBeLessThanOrEqual(10);
+    expect(luma(FLAT.seaDeep)).toBeLessThan(luma(FLAT.seaFar));
+  });
+  it("3–4 tone bands, each 0.3–0.8° high, 8–12 luma lighter or darker than the water around them, bottom-up and not overlapping, with a soft edge of at least a pixel and a wavy (but not band-high) wobble", () => {
+    expect(SEA_FAR.bands.length).toBeGreaterThanOrEqual(3);
+    expect(SEA_FAR.bands.length).toBeLessThanOrEqual(4);
+    const dark = luma(FLAT.seaFar) - luma(mixed(FLAT.seaDeep, SEA_FAR.bandMix));
+    const light = luma(mixed(FLAT.seaMid, SEA_FAR.bandMix)) - luma(FLAT.seaFar);
+    expect(dark).toBeGreaterThanOrEqual(8);
+    expect(dark).toBeLessThanOrEqual(12);
+    expect(light).toBeGreaterThanOrEqual(8);
+    expect(light).toBeLessThanOrEqual(12);
+    expect(SEA_FAR.bands.some((b) => b.dark)).toBe(true);
+    expect(SEA_FAR.bands.some((b) => !b.dark)).toBe(true);
+    SEA_FAR.bands.forEach((b, i) => {
+      expect(b.h).toBeGreaterThanOrEqual(0.3);
+      expect(b.h).toBeLessThanOrEqual(0.8);
+      if (i > 0) expect(b.c - b.h / 2).toBeGreaterThan(SEA_FAR.bands[i - 1]!.c + SEA_FAR.bands[i - 1]!.h / 2);
+    });
+    expect(SEA_FAR.bandSoft).toBeGreaterThanOrEqual(SEA_PX_DEG);
+    expect(SEA_FAR.wobble).toBeGreaterThan(0.03); // 边缘不是尺子线
+    expect(SEA_FAR.wobble * 1.4).toBeLessThan(Math.min(...SEA_FAR.bands.map((b) => b.h)));
+    expect(SEA_FAR_GLSL.match(/float bc = /g)).toHaveLength(SEA_FAR.bands.length); // 着色器里每条带一个块
+  });
+  it("the plain-water gap between the horizon band and the first tone band is at least 0.8° high — room for the gate's 7 px probe — and has no ripples (the gate's seaFar probe sits in it)", () => {
+    const [g0, g1] = SEA_FAR.gap;
+    expect(g1 - g0).toBeGreaterThanOrEqual(0.8);
+    expect(SEA_FAR_GLSL).toContain(`(1.0 - smoothstep(${(g0 - 0.12).toFixed(3)}, ${g0.toFixed(3)}, fsDeg) * (1.0 - smoothstep(${g1.toFixed(3)}, ${(g1 + 0.12).toFixed(3)}, fsDeg)))`); // 涟漪在平水段里淡出
+    expect(SEA_FAR.horizonDeg[1] + 0.05).toBeLessThanOrEqual(g0); // 暗带（含边缘起伏）收在平水段之前
+    const first = SEA_FAR.bands[0]!;
+    expect(first.c - first.h / 2 - SEA_FAR.bandSoft - 1.4 * SEA_FAR.wobble).toBeGreaterThanOrEqual(g1 - 0.01); // 第一条带（含软边和起伏）从平水段之后才开始
+    expect(SEA_GAP_CENTER_DEG).toBeCloseTo((g0 + g1) / 2, 9);
+  });
+  it("ripples: short horizontal dashes about 1.8 px thick on rows a few pixels apart, half lighter and half darker, clean in the first few pixels under the horizon", () => {
+    expect(SEA_FAR.rowPx).toBeGreaterThanOrEqual(3.5);
+    expect(SEA_FAR.rowPx).toBeLessThanOrEqual(6);
+    expect(SEA_FAR.rippleW).toBeGreaterThanOrEqual(1.2);
+    expect(SEA_FAR.rippleW).toBeLessThanOrEqual(2.2);
+    expect(SEA_FAR_GLSL).toContain("smoothstep(2.0, 7.0, fsY)");
+    expect(SEA_FAR_GLSL).toContain("mix(uDeep * 0.9, uNear, step(0.5, shoreHash(vec2(rr, 9.0))))");
+    expect(SEA_FAR_GLSL).toContain("clamp(" + (SEA_FAR.rippleW * 0.5 + 0.5).toFixed(3) + " - abs(ry), 0.0, 1.0)"); // 盒子与像素的覆盖率
+  });
+  it("sparkle field: 6–10° wide on the sun side, dashes 4–10 px long, sparse (at most 40 % of cells), in FLAT.glint, not per-pixel noise", () => {
+    const width = SEA_FAR.sparkAz[0] + SEA_FAR.sparkAz[1]; // 核心和外缘半宽之和 = 全宽
+    expect(width).toBeGreaterThanOrEqual(6);
+    expect(width).toBeLessThanOrEqual(10);
+    expect(SEA_FAR.sparkDensity).toBeLessThanOrEqual(0.4);
+    expect(SEA_FAR.sparkCellW).toBeGreaterThanOrEqual(24); // 一格宽 ≥ 24 px、至多一道 ≤ 10 px 的短划
+    expect(SEA_FAR_GLSL).toContain("float spLen = 4.0 + 6.0 * shoreHash(spId + 7.7);");
+    expect(SEA_FAR_GLSL).toContain("col = mix(col, uGlint, ");
+    expect(SEA_FAR_GLSL).toContain("floor(fsX / " + SEA_FAR.sparkCellW.toFixed(3) + ")"); // 格子在像素单位的方位坐标里，不是逐像素
+    const sunAz = (25 * Math.PI) / 180;
+    expect(SPARK_AZ).toBeGreaterThan(0); // 场心在太阳和正南之间
+    expect(SPARK_AZ).toBeLessThan(sunAz);
+    expect(SEA_FAR_GLSL).toContain(SPARK_AZ.toFixed(5));
+    const scene = new THREE.Scene();
+    createOutdoor(scene);
+    const u = ((scene.children.find((o) => o.name === "sea") as THREE.Mesh).material as THREE.ShaderMaterial).uniforms;
+    expect((u.uGlint!.value as THREE.Color).getHex()).toBe(new THREE.Color(FLAT.glint).getHex());
+    expect((u.uDeep!.value as THREE.Color).getHex()).toBe(new THREE.Color(FLAT.seaDeep).getHex());
+  });
+  it("only fades in beyond the near-shore water, so the near-shore sea is unchanged", () => {
+    expect(SEA_FAR.fadeOff[0]).toBeGreaterThanOrEqual(8); // 青绿过渡（离岸 2–18 m）里只有淡淡的一点
+    expect(SEA_FAR.fadeOff[1]).toBeLessThanOrEqual(30);
+    expect(SEA_FAR_GLSL).toContain("smoothstep(" + SEA_FAR.fadeOff[0].toFixed(3) + ", " + SEA_FAR.fadeOff[1].toFixed(3) + ", off)");
   });
 });

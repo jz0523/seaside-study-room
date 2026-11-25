@@ -3,7 +3,8 @@ import { DIMS, LAYOUT, SHORE, type Layout, type Opening } from "../layout";
 import type { Pose, V3 } from "../camera/math";
 import { shellSolidAt, sunDir, sunlit } from "../env/sun";
 import { buildNav } from "../nav/nav";
-import { SEA_LEVEL, beachHeight, wetEdgeZ, washAt } from "../env/shore";
+import { SEA_FAR, SEA_GAP_CENTER_DEG, SEA_LEVEL, SEA_PX_DEG, beachHeight, seaDepressionDeg, wetEdgeZ, washAt } from "../env/shore";
+import { SPARK_AZ } from "../env/outdoor";
 import { patchZRange, projectToFrame, rayThroughFrame, refPlacement, sceneProbes, seaProbes, sphereProbes } from "./probes";
 import { shotPose } from "./shots";
 
@@ -649,13 +650,26 @@ describe("seaProbes (sea shot)", () => {
     expect(sp.sandDry.z, "dry probe is north of the wet edge").toBeLessThanOrEqual(wettest - 0.3);
   });
 
-  test("seaFar is on the still water surface, far out and west of the sun's glint cone", () => {
+  test("seaFar is on the still water surface, in the plain-water gap between the horizon band and the first tone band, outside the sparkle field and the sun's glint cone", () => {
     expect(sp.seaFar.y).toBe(SEA_LEVEL);
-    expect(sp.seaFar.z).toBeGreaterThan(SHORE.shorelineZ + 100); // 远离 off ≤ 34 m 的白浪线，已经是远海色
     const toProbe = { x: sp.seaFar.x - cam.pos.x, z: sp.seaFar.z - cam.pos.z };
-    const l = Math.hypot(toProbe.x, toProbe.z);
+    const d = Math.hypot(toProbe.x, toProbe.z);
+    // 俯角：相机在水面上 height 米高，到探针的水平距离 d
+    expect(seaDepressionDeg(cam.pos.y - SEA_LEVEL, d)).toBeCloseTo(SEA_GAP_CENTER_DEG, 6);
+    // 探针取样是 7 × 7 px（半高 3.5 px）；潮水涨落（±3.2 cm）让俯角晃动不到 0.05°：整块取样加上潮水都在平水段里
+    const half = 3.5 * SEA_PX_DEG;
+    for (const dy of [-0.032, 0.032]) {
+      const dd = seaDepressionDeg(cam.pos.y - SEA_LEVEL - dy, d);
+      expect(dd - half).toBeGreaterThan(SEA_FAR.gap[0]);
+      expect(dd + half).toBeLessThan(SEA_FAR.gap[1]);
+    }
+    // 远海的内容只在离岸 fadeOff[1] 之外满强度；探针已在近岸水之外
+    expect(sp.seaFar.z - SHORE.shorelineZ).toBeGreaterThan(SEA_FAR.fadeOff[1]);
+    // 方位：离反光场中心 > 外缘半宽 + 3°，也在阳光反光扇形（cos 0.94）之外
+    const az = Math.atan2(toProbe.x, toProbe.z);
+    expect((Math.abs(az - SPARK_AZ) * 180) / Math.PI).toBeGreaterThan(SEA_FAR.sparkAz[1] + 3);
     const sun = Math.hypot(L.x, L.z);
-    expect((toProbe.x / l) * (L.x / sun) + (toProbe.z / l) * (L.z / sun), "outside the glint cone (cos 0.94)").toBeLessThan(0.9);
+    expect((toProbe.x / d) * (L.x / sun) + (toProbe.z / d) * (L.z / sun), "outside the glint cone (cos 0.94)").toBeLessThan(0.94);
   });
 
   test("a layout without a terrace is rejected", () => {

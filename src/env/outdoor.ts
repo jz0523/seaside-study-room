@@ -3,7 +3,7 @@ import { FLAT } from "./palette";
 import { PAINT_GLSL, PAINT_PIXEL_ANGLE, PAINT_UNIFORMS } from "./cel";
 import { STILL_T, type Animated } from "./clock";
 import { LAYOUT, SHORE } from "../layout";
-import { SEA_LEVEL, SHORE_GLSL, beachHeight, washAt } from "./shore";
+import { SEA_FAR, SEA_LEVEL, SHORE_GLSL, beachHeight, washAt } from "./shore";
 import { sunDir } from "./sun";
 
 /**
@@ -726,6 +726,60 @@ const FOAM_SOFT_W = 0.045;
 const FOAM_W = 0.018;
 const GLINT_DENSITY = 0.4;
 
+
+/** 反光场中心的方位角（弧度，从 +z 向 +x 量）：太阳方位角 × SEA_FAR.sparkAzK。 */
+export const SPARK_AZ = (() => {
+  const d = sunDir();
+  return SEA_FAR.sparkAzK * Math.atan2(d.x, d.z);
+})();
+const PIXA = PAINT_PIXEL_ANGLE.toFixed(6);
+const g = (v: number) => v.toFixed(3);
+/**
+ * 远海的内容（SEA_FAR 的说明在 shore.ts）。全部在视角空间里解析地算（俯角 fsDeg、离地平线的像素数 fsY、方位角换成的横向像素数 fsX，
+ * 都以 720 p 的像素计）：不用屏幕导数，边缘靠"盒子与像素的重叠"做覆盖率；水平行永远水平。
+ * 顺序：地平线暗带 → 色调带 → 涟漪短线（浅 / 深各一半，比周围亮 / 暗约 15 级）→ 反光点（太阳方向一小片，短而稀的 4–10 px 短划，不是逐像素噪点）。
+ */
+export const SEA_FAR_GLSL = /* glsl */ `
+	float fsTan = max(cameraPosition.y - vWorld.y, 0.0) / shd;
+	float fsDeg = fsTan * 57.29578;
+	float fsY = fsTan / ${PIXA};
+	float fsX = atan(sv.x, sv.z) / ${PIXA};
+	float farW = smoothstep(${g(SEA_FAR.fadeOff[0])}, ${g(SEA_FAR.fadeOff[1])}, off);
+	// 地平线下的暗带：整体往深蓝混 horizonMix，到 horizonDeg[1] 渐渐收掉；下沿有一点横向的起伏
+	float fsWob0 = (shoreNoise(vec2(fsX / 190.0 + 3.1, 1.3)) - 0.5) * 0.1;
+	col = mix(col, uDeep, ${g(SEA_FAR.horizonMix)} * (1.0 - smoothstep(${g(SEA_FAR.horizonDeg[0])}, ${g(SEA_FAR.horizonDeg[1])}, fsDeg + fsWob0)) * farW);
+	${SEA_FAR.bands
+    .map((b, i) => {
+      const lo = b.c - b.h / 2;
+      const hi = b.c + b.h / 2;
+      return `{
+		float bo = (shoreNoise(vec2(fsX / 170.0 + ${(i * 5.3 + 2.1).toFixed(1)}, ${(i * 1.7 + 0.5).toFixed(1)})) - 0.5) * ${g(2 * SEA_FAR.wobble)} + (shoreNoise(vec2(fsX / 55.0 + ${(i * 9.1 + 4.4).toFixed(1)}, ${(i * 2.3 + 0.9).toFixed(1)})) - 0.5) * ${g(0.8 * SEA_FAR.wobble)};
+		float bm = 0.55 + 0.45 * smoothstep(0.25, 0.7, shoreNoise(vec2(fsX / 240.0 + ${(i * 3.7 + 11.0).toFixed(1)}, ${(i * 1.1 + 0.3).toFixed(1)})));
+		float bc = smoothstep(${g(lo)} + bo - ${g(SEA_FAR.bandSoft)}, ${g(lo)} + bo + ${g(SEA_FAR.bandSoft)}, fsDeg) * (1.0 - smoothstep(${g(hi)} + bo - ${g(SEA_FAR.bandSoft)}, ${g(hi)} + bo + ${g(SEA_FAR.bandSoft)}, fsDeg));
+		col = mix(col, ${b.dark ? "uDeep" : "uMid"}, ${g(SEA_FAR.bandMix)} * bm * bc * farW);
+	}`;
+    })
+    .join("\n\t")}
+	// 涟漪（平水段 SEA_FAR.gap 里没有）：每 rowPx 像素一行，行内一段一段（噪声门限），每段浅或深；行位置有抖动和横向的缓慢起伏（总偏移 < 半个行距 − 线半宽，不会被格线切断）
+	float rr = floor(fsY / ${g(SEA_FAR.rowPx)});
+	float rh = shoreHash(vec2(rr, 5.0));
+	float ry = fsY - (rr + 0.5) * ${g(SEA_FAR.rowPx)} - (rh - 0.5) * 1.0 - (shoreNoise(vec2(fsX / 90.0, rr * 0.7)) - 0.5) * 0.8;
+	float rcov = clamp(${g(SEA_FAR.rippleW * 0.5 + 0.5)} - abs(ry), 0.0, 1.0);
+	float rseg = smoothstep(0.5, 0.6, shoreNoise(vec2(fsX / 26.0 + rh * 50.0, rr * 1.9)));
+	col = mix(col, mix(uDeep * 0.9, uNear, step(0.5, shoreHash(vec2(rr, 9.0)))), ${g(SEA_FAR.rippleMix)} * farW * smoothstep(2.0, 7.0, fsY) * rcov * rseg * (1.0 - smoothstep(${g(SEA_FAR.gap[0] - 0.12)}, ${g(SEA_FAR.gap[0])}, fsDeg) * (1.0 - smoothstep(${g(SEA_FAR.gap[1])}, ${g(SEA_FAR.gap[1] + 0.12)}, fsDeg))));
+	// 反光场：太阳方向（偏向画面中央）一片，每格（宽 sparkCellW px、高约一个行距）至多一道 4–10 px 长、约 1.5 px 粗的短划，概率随离场中心的方位角和俯角渐小
+	float spDa = abs(atan(sv.x, sv.z) - ${SPARK_AZ.toFixed(5)}) * 57.29578;
+	float spW = (1.0 - smoothstep(${g(SEA_FAR.sparkAz[0])}, ${g(SEA_FAR.sparkAz[1])}, spDa)) * smoothstep(${g(SEA_FAR.sparkEl[0])}, ${g(SEA_FAR.sparkEl[1])}, fsDeg) * (1.0 - smoothstep(${g(SEA_FAR.sparkEl[2])}, ${g(SEA_FAR.sparkEl[3])}, fsDeg)) * farW;
+	float spRow = floor(fsY / ${g(SEA_FAR.rowPx * 1.15)});
+	float spCol = floor(fsX / ${g(SEA_FAR.sparkCellW)});
+	vec2 spId = vec2(spCol, spRow) + vec2(floor(uTime * 0.7) * 3.1, 0.0);
+	float spOn = step(shoreHash(spId + 17.3), ${g(SEA_FAR.sparkDensity)} * spW);
+	float spLen = 4.0 + 6.0 * shoreHash(spId + 7.7);
+	float spX = fsX - spCol * ${g(SEA_FAR.sparkCellW)} - (6.0 + (${g(SEA_FAR.sparkCellW)} - 12.0) * shoreHash(spId + 41.7));
+	float spY = fsY - (spRow + 0.3 + 0.4 * shoreHash(spId + 3.3)) * ${g(SEA_FAR.rowPx * 1.15)};
+	col = mix(col, uGlint, ${g(SEA_FAR.sparkMix)} * spOn * clamp(spLen * 0.5 + 0.5 - abs(spX), 0.0, 1.0) * clamp(0.5 + 0.8 * (1.0 - spX * spX / (spLen * spLen * 0.25 + 0.01)) - abs(spY), 0.0, 1.0));
+`;
+
 /** 海和沙共享的两个 uniform 对象（同一个 { value }）：每帧在 update 里各写一次。 */
 export function createWaterUniforms() {
   return { uLevel: { value: SEA_LEVEL }, uTime: { value: 0 } };
@@ -793,7 +847,7 @@ void main() {
  */
 export const SEA_FRAG = /* glsl */ `
 #include <common>
-uniform vec3 uFar; uniform vec3 uMid; uniform vec3 uNear; uniform vec3 uGreen; uniform vec3 uStroke;
+uniform vec3 uFar; uniform vec3 uDeep; uniform vec3 uMid; uniform vec3 uNear; uniform vec3 uGreen; uniform vec3 uStroke;
 uniform vec3 uFoam; uniform vec3 uFoamSoft; uniform vec3 uGlint; uniform vec3 uWet;
 uniform float uLevel; uniform float uTime; uniform vec2 uSunXZ; // uSunXZ：指向太阳的水平单位向量
 varying vec3 vWorld;
@@ -821,6 +875,7 @@ void main() {
 	col = mix(col, uFar, smoothstep(8.0, 60.0, off));
 	// 离岸 3–15 m 往青绿混约一半：参考图 2 浪头升起的地方是绿松石色，不是灰蓝
 	col = mix(col, uGreen, ${SEA_GREEN_MIX.toFixed(2)} * smoothstep(2.0, 4.0, off) * (1.0 - smoothstep(12.0, 18.0, off)));
+	${SEA_FAR_GLSL}
 	// 透视坐标：qy 在屏幕上等距（一个单位约 20 像素）；qx 是离海岸中线的视角（一个单位约 16 像素）
 	float qy = 40.0 / max(vWorld.z - 8.0, 3.0);
 	float qx = (vWorld.x - ${SHORE.centerX.toFixed(1)}) * qy;
@@ -908,6 +963,7 @@ function seaMesh(water: WaterUniforms): THREE.Mesh {
     fog: false,
     uniforms: {
       uFar: { value: new THREE.Color(FLAT.seaFar) },
+      uDeep: { value: new THREE.Color(FLAT.seaDeep) },
       uMid: { value: new THREE.Color(FLAT.seaMid) },
       uNear: { value: new THREE.Color(FLAT.seaNear) },
       uGreen: { value: new THREE.Color(FLAT.seaGreen) },
@@ -945,7 +1001,7 @@ export function createOutdoor(scene: THREE.Scene): Animated {
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
-      uniforms: { uHorizon: { value: new THREE.Color(FLAT.skyHorizon) }, uTop: { value: new THREE.Color(FLAT.skyTop) }, uSea: { value: new THREE.Color(FLAT.seaFar) }, ...PAINT_UNIFORMS },
+      uniforms: { uHorizon: { value: new THREE.Color(FLAT.skyHorizon) }, uTop: { value: new THREE.Color(FLAT.skyTop) }, uSea: { value: new THREE.Color(FLAT.seaFar).lerp(new THREE.Color(FLAT.seaDeep), SEA_FAR.horizonMix) }, ...PAINT_UNIFORMS },
       vertexShader: SKY_VERT,
       fragmentShader: SKY_FRAG,
     }),

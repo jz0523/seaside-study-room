@@ -127,6 +127,11 @@ describe("palette contract", () => {
     expect(luma(FLAT.seaStroke)).toBeLessThan(luma(FLAT.seaFar));
     expect(rgb(FLAT.seaStroke).b - rgb(FLAT.seaStroke).r).toBeGreaterThanOrEqual(130);
   });
+  it("reference — seaDeep is the deeper blue of the far sea under the horizon: darker and no less blue than seaFar, 12–20 luma below it", () => {
+    expect(luma(FLAT.seaDeep)).toBeLessThan(luma(FLAT.seaFar) - 12);
+    expect(luma(FLAT.seaDeep)).toBeGreaterThan(luma(FLAT.seaFar) - 20);
+    expect(rgb(FLAT.seaDeep).b - rgb(FLAT.seaDeep).r).toBeGreaterThanOrEqual(rgb(FLAT.seaFar).b - rgb(FLAT.seaFar).r);
+  });
   it("reference — the ink line is a warm dark brown", () => {
     const o = rgb(FLAT.outline);
     expect(o.r).toBeGreaterThan(o.g);
