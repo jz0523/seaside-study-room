@@ -444,6 +444,44 @@ describe("sand and sea", () => {
     expect(SEA_FRAG).toContain("float depth = uLevel - shoreFloor(vWorld.xz);");
     expect(SEA_FRAG).toContain("if (depth < 0.0) discard;");
   });
+  it("the sea edges are anti-aliased with screen-space derivatives: foam bands, crests, dark strokes and glints have no hard step()", () => {
+    // 水边的两条沫带：smoothstep over fwidth(depth)，宽度是原来的 1.5 倍（0.03 → 0.045、0.012 → 0.018）
+    expect(SEA_FRAG).toContain("float fwD = max(fwidth(depth), 0.00001);");
+    expect(SEA_FRAG).toContain("1.0 - smoothstep(0.045 - fwD * 0.5, 0.045 + fwD * 0.5, depth)");
+    expect(SEA_FRAG).toContain("1.0 - smoothstep(0.018 - fwD * 0.5, 0.018 + fwD * 0.5, depth)");
+    expect(SEA_FRAG).not.toMatch(/step\(depth/);
+    // 浪线：以浪峰为中心、宽 wPx 像素的盒子覆盖率，距离用 fwidth(cyc) 换算成像素；宽度 < 1 像素时整体淡出
+    expect(SEA_FRAG).toContain("float fw = max(fwidth(cyc), 0.0001);");
+    expect(SEA_FRAG).toContain("clamp(wPx * 0.5 + 0.5 - abs(dpx), 0.0, 1.0) * smoothstep(0.0, 1.0, wPx)");
+    expect(SEA_FRAG).not.toMatch(/broken/); // 旧的 step(0.45, noise) 断线
+    // 反光：格子里的软边小椭圆，边缘宽度来自 fwidth（并限幅，格子边上的导数跳变不会放大）
+    expect(SEA_FRAG).toContain("float gaa = min(fwidth(gl), 0.6);");
+    expect(SEA_FRAG).toContain("1.0 - smoothstep(1.0 - gaa, 1.0 + gaa, gl)");
+    // 反光仍然只在朝太阳的扇形里，且仍是格子噪声的稀疏取样
+    expect(SEA_FRAG).toContain("step(shoreHash(gi), 0.40 * path)");
+  });
+  it("the wave lines undulate (high-frequency along-shore phase noise), break into segments, thin out with distance, and have a dark stroke behind the crest", () => {
+    expect(SEA_FRAG).toContain("float und = ");
+    expect(SEA_FRAG).toContain("n * 4.0 + und");
+    expect(SEA_FRAG).toContain("float seg = smoothstep(0.33, 0.58, shoreNoise(");
+    expect(SEA_FRAG).toContain("float keep = step(shoreHash(vec2(waveId, 7.0)), mix(0.45, 1.0, thick));");
+    expect(SEA_FRAG).toContain("float wPx = mix(1.4, 5.0, thick) * seg");
+    expect(SEA_FRAG).toContain("* horizon;"); // 靠近地平线时在混叠之前就消失
+    expect(SEA_FRAG).toContain("col = mix(col, uStroke, dark * 0.55);");
+    // 深色一笔画在白线之前（白线盖在它上面）
+    expect(SEA_FRAG.indexOf("uStroke, dark")).toBeLessThan(SEA_FRAG.indexOf("uFoam, crest"));
+    // 深色一笔在海一侧（dpx 为负的一侧）
+    expect(SEA_FRAG).toContain("float behind = -dpx - (wPx * 0.5 + 0.5);");
+  });
+  it("the sea mixes toward the green-turquoise colour 3–15 m from the shore, from palette uniforms", () => {
+    expect(SEA_FRAG).toContain("uGreen, 0.50 * smoothstep(2.0, 4.0, off) * (1.0 - smoothstep(12.0, 18.0, off))");
+    const scene = new THREE.Scene();
+    createOutdoor(scene);
+    const u = (find(scene, "sea").material as THREE.ShaderMaterial).uniforms;
+    expect((u.uGreen!.value as THREE.Color).getHex()).toBe(new THREE.Color(FLAT.seaGreen).getHex());
+    expect((u.uStroke!.value as THREE.Color).getHex()).toBe(new THREE.Color(FLAT.seaStroke).getHex());
+    expect((u.uFar!.value as THREE.Color).getHex()).toBe(new THREE.Color(FLAT.seaFar).getHex()); // 远水还是 seaFar
+  });
   it("the sky below the horizon is the far-sea colour (no gap showing the background colour between the sea's far edge and the horizon)", () => {
     expect(SKY_FRAG).toContain("dir.y < 0.0 ? uSea");
     const scene = new THREE.Scene();

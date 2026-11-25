@@ -81,6 +81,14 @@ describe("palette contract", () => {
     expect(luma(FLAT.cloud)).toBeGreaterThanOrEqual(245);
     expect(Math.max(...Object.values(rgb(FLAT.cloud)))).toBeLessThanOrEqual(250);
   });
+  it("reference — the shallow water leans green-turquoise and the wave stroke is a deeper blue than the far sea", () => {
+    const sg = rgb(FLAT.seaGreen);
+    expect(sg.g, "seaGreen G > B").toBeGreaterThan(sg.b);
+    expect(sg.g - sg.r, "seaGreen G − R").toBeGreaterThanOrEqual(100);
+    expect(rgb(FLAT.seaMid).g - rgb(FLAT.seaMid).b, "seaMid is bluer than seaGreen").toBeLessThan(sg.g - sg.b);
+    expect(luma(FLAT.seaStroke)).toBeLessThan(luma(FLAT.seaFar));
+    expect(rgb(FLAT.seaStroke).b - rgb(FLAT.seaStroke).r).toBeGreaterThanOrEqual(130);
+  });
   it("reference — the ink line is a warm dark brown", () => {
     const o = rgb(FLAT.outline);
     expect(o.r).toBeGreaterThan(o.g);

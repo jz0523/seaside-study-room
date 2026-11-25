@@ -424,6 +424,15 @@ const HALF_WIDTH = 320;
 const SEA_END = 430;
 const SAND_START = -60;
 
+/** 近岸浅水往青绿混的比例（离岸 3–15 m 一带）。 */
+const SEA_GREEN_MIX = 0.5;
+/** 浪线最宽处（像素，近处）；深色一笔的浓度；水边两条沫带的宽（水深 m，坡度 0.045：0.045 ≈ 1.0 m、0.018 ≈ 0.4 m）；反光格子被点亮的概率。 */
+const WAVE_MAX_PX = 5;
+const STROKE_MIX = 0.55;
+const FOAM_SOFT_W = 0.045;
+const FOAM_W = 0.018;
+const GLINT_DENSITY = 0.4;
+
 /** 海和沙共享的两个 uniform 对象（同一个 { value }）：每帧在 update 里各写一次。 */
 export function createWaterUniforms() {
   return { uLevel: { value: SEA_LEVEL }, uTime: { value: 0 } };
@@ -490,7 +499,8 @@ void main() {
  */
 export const SEA_FRAG = /* glsl */ `
 #include <common>
-uniform vec3 uFar; uniform vec3 uMid; uniform vec3 uNear; uniform vec3 uFoam; uniform vec3 uFoamSoft; uniform vec3 uGlint;
+uniform vec3 uFar; uniform vec3 uMid; uniform vec3 uNear; uniform vec3 uGreen; uniform vec3 uStroke;
+uniform vec3 uFoam; uniform vec3 uFoamSoft; uniform vec3 uGlint;
 uniform float uLevel; uniform float uTime; uniform vec2 uSunXZ; // uSunXZ：指向太阳的水平单位向量
 varying vec3 vWorld;
 ${PAINT_GLSL}
@@ -505,6 +515,8 @@ void main() {
 	// 否则整条海带都是浅青，参考图里"一半以上是饱和的蓝"出不来
 	vec3 col = mix(uNear, uMid, smoothstep(1.0, 9.0, off));
 	col = mix(col, uFar, smoothstep(8.0, 60.0, off));
+	// 离岸 3–15 m 往青绿混约一半：参考图 2 浪头升起的地方是绿松石色，不是灰蓝
+	col = mix(col, uGreen, ${SEA_GREEN_MIX.toFixed(2)} * smoothstep(2.0, 4.0, off) * (1.0 - smoothstep(12.0, 18.0, off)));
 	// 透视坐标：qy 在屏幕上等距（一个单位约 20 像素）；qx 是离海岸中线的视角（一个单位约 16 像素）
 	float qy = 40.0 / max(vWorld.z - 8.0, 3.0);
 	float qx = (vWorld.x - ${SHORE.centerX.toFixed(1)}) * qy;
@@ -513,22 +525,43 @@ void main() {
 	float stroke = shoreNoise(vec2(qx * 0.07 + 3.0, qy * 0.5 - uTime * 0.12)) - 0.5;
 	float stroke2 = shoreNoise(vec2(qx * 0.22 + 11.0, qy * 1.3 + uTime * 0.07)) - 0.5;
 	col *= 1.0 + (stroke * 0.26 + stroke2 * 0.12) * uPaint;
-	// 向岸推进的白浪线：每一道浪是一段一段的，不是贯穿画面的直线；近处粗、远处细、靠近地平线时融进海里
+	// 向岸推进的白浪线：每一道浪是一段一段的、宽窄不一、两头收尖；近处粗、远处细而稀、靠近地平线时在混叠之前就消失
 	float horizon = smoothstep(0.10, 0.45, qy);
-	float phase = qy * 5.2 - uTime * 0.5 + n * 4.0;
-	float waveId = floor(phase / 6.2832 + 0.25);
-	float broken = step(0.45, shoreNoise(vec2(qx * 0.06 + waveId * 13.7, waveId * 3.1)));
 	float thick = smoothstep(1.0, 5.0, qy);
-	float crest = smoothstep(mix(0.93, 0.78, thick), mix(0.985, 0.93, thick), sin(phase)) * broken * horizon;
+	// 沿岸方向的高频起伏叠在相位上：线是弯的，不是尺子线
+	float und = (shoreNoise(vec2(qx * 0.22 + 5.0, qy * 0.7 + 2.0)) - 0.5) * 2.0 + (shoreNoise(vec2(qx * 0.7 + 9.0, qy * 1.9)) - 0.5) * 0.8;
+	float cyc = (qy * 5.2 - uTime * 0.5 + n * 4.0 + und) / 6.2832;
+	float waveId = floor(cyc + 0.5);
+	float dc = cyc - waveId;                                    // 到浪峰的周期数，负 = 海一侧
+	float fw = max(fwidth(cyc), 0.0001);                        // 一个像素对应的周期数
+	float dpx = dc / fw;                                        // 到浪峰的像素数（带符号）
+	// 线宽（像素）：段（40–150 像素长，边缘由 smoothstep 收尖）× 细变化 × 稀疏（远处有的浪整条不画）× 远近
+	float seg = smoothstep(0.33, 0.58, shoreNoise(vec2(qx * 0.16 + waveId * 13.7, waveId * 3.1)));
+	float fine = shoreNoise(vec2(qx * 0.55 + waveId * 5.3, waveId * 1.7 + 4.0));
+	float keep = step(shoreHash(vec2(waveId, 7.0)), mix(0.45, 1.0, thick));
+	float wPx = mix(1.4, ${WAVE_MAX_PX.toFixed(1)}, thick) * seg * (0.45 + 0.55 * fine) * keep * horizon;
+	// 抗锯齿：覆盖率 = 以浪峰为中心、宽 wPx 像素的盒子与当前像素的重叠；宽度不到 1 像素时整体淡出，所以线是从 0 渐渐长出来的
+	float crest = clamp(wPx * 0.5 + 0.5 - abs(dpx), 0.0, 1.0) * smoothstep(0.0, 1.0, wPx);
+	// 紧靠浪峰海一侧的深色一笔：浪峰边缘之后 0.5–5 像素
+	float behind = -dpx - (wPx * 0.5 + 0.5);
+	float dark = clamp(behind, 0.0, 1.0) * clamp(5.0 - behind, 0.0, 1.0) * smoothstep(0.0, 2.0, wPx);
+	col = mix(col, uStroke, dark * ${STROKE_MIX.toFixed(2)});
 	col = mix(col, uFoam, crest * 0.9);
-	// 水边的沫：两个具名的值
-	col = mix(col, uFoamSoft, step(depth, 0.03));               // 约 0.67 m 宽
-	col = mix(col, uFoam, step(depth, 0.012));                  // 约 0.27 m 宽
-	// 阳光反光：只在朝太阳方向的一条窄带里，由拉长的格子噪声给出成片的短划
+	// 水边的沫：两个具名的值，边缘用屏幕空间导数做一像素的软边（不是 step 的台阶）
+	float fwD = max(fwidth(depth), 0.00001);
+	col = mix(col, uFoamSoft, 1.0 - smoothstep(${FOAM_SOFT_W.toFixed(3)} - fwD * 0.5, ${FOAM_SOFT_W.toFixed(3)} + fwD * 0.5, depth)); // 约 1.0 m 宽
+	col = mix(col, uFoam, 1.0 - smoothstep(${FOAM_W.toFixed(3)} - fwD * 0.5, ${FOAM_W.toFixed(3)} + fwD * 0.5, depth));                    // 约 0.4 m 宽
+	// 阳光反光：只在朝太阳方向的一条窄带里；每个格子（约 31 × 6.5 像素）里最多一个软边的小椭圆，不是平行四边形，也不是逐像素的雪花
 	vec2 toFrag = normalize(vWorld.xz - cameraPosition.xz);
 	float path = smoothstep(0.94, 0.995, dot(toFrag, uSunXZ));
-	vec2 cell = floor(vec2(qx * 0.8, qy * 6.0 + floor(uTime * 1.5) * 0.37));
-	float glint = step(shoreHash(cell), 0.16 * path) * step(26.0, off) * smoothstep(0.14, 0.40, qy) * (1.0 - smoothstep(0.7, 1.4, qy));
+	vec2 gc = vec2(qx * 0.5, qy * 3.0 + floor(uTime * 1.5) * 0.37);
+	vec2 gi = floor(gc);
+	vec2 gf = fract(gc);
+	vec2 gcen = vec2(0.32 + 0.36 * shoreHash(gi + 17.3), 0.38 + 0.24 * shoreHash(gi + 41.7));
+	float gl = length((gf - gcen) / vec2(0.10 + 0.14 * shoreHash(gi + 7.7), 0.2));
+	float gaa = min(fwidth(gl), 0.6);
+	float dab = (1.0 - smoothstep(1.0 - gaa, 1.0 + gaa, gl)) * step(shoreHash(gi), ${GLINT_DENSITY.toFixed(2)} * path);
+	float glint = dab * step(26.0, off) * smoothstep(0.14, 0.40, qy) * (1.0 - smoothstep(0.7, 1.4, qy));
 	col = mix(col, uGlint, glint);
 	// 纸纹：白沫和反光的通道离 255 只有几级，纸纹在它们上面只许往暗处调（和 cel 材质同一个上限 0.97）
 	float seaMod = min(paintGrain(gl_FragCoord.xy) * uPaintAmt.y * uPaint, max(0.0, 0.97 / max(max(col.r, col.g), max(col.b, 0.004)) - 1.0));
@@ -561,6 +594,8 @@ function seaMesh(water: WaterUniforms): THREE.Mesh {
       uFar: { value: new THREE.Color(FLAT.seaFar) },
       uMid: { value: new THREE.Color(FLAT.seaMid) },
       uNear: { value: new THREE.Color(FLAT.seaNear) },
+      uGreen: { value: new THREE.Color(FLAT.seaGreen) },
+      uStroke: { value: new THREE.Color(FLAT.seaStroke) },
       uFoam: { value: new THREE.Color(FLAT.foam) },
       uFoamSoft: { value: new THREE.Color(FLAT.foamSoft) },
       uGlint: { value: new THREE.Color(FLAT.glint) },
