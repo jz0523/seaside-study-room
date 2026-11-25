@@ -117,7 +117,17 @@ export function architectureBoxes(layout: Layout): ArchBox[] {
           const [b0, b1] = nr(s, W.plateProud - E, W.battenProud);
           for (let k = 0; k < count; k++) {
             const c = seg[0] + pitch * (k + 0.5);
-            wbox(wall, "woodDark", "wainscot-batten", c - W.battenWidth / 2, c + W.battenWidth / 2, 0, plateTop, b0, b1);
+            // 贴着窗边台面背缘的板条：台面比压条低，板条顶若高过台面，就会从台面与窗台板之间露出 5 cm 的深色方块，所以止于台面顶以下 4 cm
+            const behindCounter =
+              wall.axis === "x" &&
+              layout.obstacles.some(
+                (o) =>
+                  o.kind === "counter" &&
+                  o.rect.x0 <= c - W.battenWidth / 2 &&
+                  o.rect.x1 >= c + W.battenWidth / 2 &&
+                  Math.abs((s < 0 ? o.rect.z1 : o.rect.z0) - (wall.at + s * HALF)) < 0.15,
+              );
+            wbox(wall, "woodDark", "wainscot-batten", c - W.battenWidth / 2, c + W.battenWidth / 2, 0, behindCounter ? DIMS.tableHeight - 0.04 : plateTop, b0, b1);
           }
         }
         // 压条：窗台不高于压条顶的窗洞处断开（那里是窗台板，与压条同高同出挑，读成一条线）

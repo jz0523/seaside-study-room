@@ -20,7 +20,7 @@ export const SLOTS = {
   /** 主色：墙裙、窗框、台面、桌椅、书架。中位色取自参考图的木头（#ca8447 一带）。 */
   woodHoney: cel(0xf7c683, 0xcf8e52, 0xa8642c),
   woodDark: cel(0xc98a4e, 0x9c5a24, 0x7a4216),
-  woodWhite: cel(0xf8f1e2, 0xe9dfca, 0xd9cdb4),
+  woodWhite: cel(0xf8f1e2, 0xd9c8a6, 0xbfa988),
   /** 窗帘和坐垫。 */
   fabricCream: cel(0xfaf0dc, 0xf4cf9c, 0xe4b47e),
   fabricSage: cel(0xc5d6a6, 0xa3bb86, 0x87a06e),
