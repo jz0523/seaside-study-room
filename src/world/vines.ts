@@ -8,12 +8,13 @@ import type { SlotName } from "../env/palette";
 import type { Aabb } from "../env/lights";
 
 /**
- * 窗外藤架：每扇南窗上方一个木架（两根托臂 + 几根横条），架上铺一层叶子，前沿垂下细藤，窗洞两侧再各挂几条长藤。
- * 叶子是真实的投影体，烘进那张一次性阴影贴图，地板上就有了透过藤叶的斑驳阳光，运行时不花钱。
+ * 窗外藤架：每扇南窗上方一个木架（两根托臂 + 几根横条），架上铺一层成团的叶子；每扇窗再垂下 9 条会摆动的藤
+ * （短流苏、窗洞两侧的长藤、沿窗楣 / 窗框角斜着走的斜藤）。
+ * 叶子是真实的投影体，烘进那张一次性阴影贴图，地板和窗边台面上就有了透过藤叶的斑驳阳光，运行时不花钱。
  * 所有尺寸在 layout.ts 的 VINES（以及为什么取这些数）；这里只有生成逻辑。
  *
  * 阴影规则（见 env/lights.ts）：叶子是封闭体、最厚处 ≥ 2 cm；叶子飘在木梁之上、离墙面 ≥ 2 cm，不与任何受光面下 1.5 cm 内的面重合；
- * 木梁插进墙里 ≥ 2 cm（托臂）或与墙完全不接触（横条）；细茎只有 1.2 cm，不投影。
+ * 木梁插进墙里 ≥ 2 cm（托臂）或与墙完全不接触（横条）；细茎只有 0.8 cm，不投影。
  */
 
 /** 叶色槽位：每片叶子按种子随机取一种（颜色见 env/palette.ts）。 */
@@ -21,73 +22,79 @@ export const LEAF_SLOTS = ["leafLight", "leaf", "leafOlive"] as const satisfies 
 export type LeafSlot = (typeof LEAF_SLOTS)[number];
 
 /**
- * 一片叶子：拉长的八面体（局部单位形，见 LEAF_VERTS），尖头朝 +x。局部坐标缩放到半轴 x = 叶长、y = 叶厚、z = 叶宽，
- * 朝向 = 绕 y 的 yaw、绕叶长轴的 tilt、绕叶厚轴的 roll（YXZ 顺序）。
+ * 一片叶子：三裂的常春藤形（局部单位形，见 LEAF_OUTLINE），拉伸成封闭实体，尖头朝 +x，叶面法线沿 y。
+ * 局部坐标缩放到半轴 x = 叶长、y = 叶厚、z = 叶宽，朝向 = 绕 y 的 yaw、绕叶长轴的 tilt、绕叶厚轴的 roll（YXZ 顺序）。
  */
 export type Leaf = {
   center: V3;
   half: V3;
   yaw: number;
   tilt: number;
-  /** 垂下的藤叶用：把叶长轴转到接近竖直，尖头朝下。 */
   roll: number;
-  /** 是否挂在垂下的藤条上（否则铺在藤架顶上）。 */
+  /** 是否挂在藤条上（否则铺在藤架顶上）。 */
   strand: boolean;
   slot: LeafSlot;
 };
 
-/** 一条垂下的细茎（轴对齐盒，不投影）。 */
-export type Stem = Aabb;
+/** 藤条（细茎）的一小段：a → b 的细方柱，不投影。 */
+export type Stem = { a: V3; b: V3 };
 
-// ───────────── 叶子的形状：单位坐标里的凸体 ─────────────
-// 两圈四边形截面（x = −0.2 处最宽最厚，x = 0.45 处收窄）加一个尖头（+x）和一个圆钝的基部（−x）：16 个三角面。
-// 所有顶点都在单位球内，所以"半轴 = 叶长 / 叶宽 / 叶厚的一半"的椭球永远包得住它（测试和包围盒因此保守）。
-// 叶厚：x = −0.2 处全厚 leaf[2]（≥ 3 cm），x = 0.45 处 0.7 倍（≥ 2.2 cm），尖头和基部收成一点。
-const RING_A = { x: -0.2, y: 0.979, z: 0.979 };
-const RING_B = { x: 0.45, y: 0.7, z: 0.7 }; // 与 RING_A 成比例（0.979 → 0.7）：四边形侧面是平的，整体才是凸体
-const TIP: V3 = { x: 1, y: 0, z: 0 };
-const BASE: V3 = { x: -0.9, y: 0, z: 0 };
-const ring = (r: { x: number; y: number; z: number }): V3[] => [
-  { x: r.x, y: r.y, z: 0 },
-  { x: r.x, y: 0, z: r.z },
-  { x: r.x, y: -r.y, z: 0 },
-  { x: r.x, y: 0, z: -r.z },
+/** 一条藤：折线路径（从横条里出发）和它的种类。 */
+export type Strand = { kind: "fringe" | "side" | "diag"; path: V3[] };
+
+// ───────────── 叶子的形状：单位坐标里的常春藤轮廓，拉伸成封闭实体 ─────────────
+/**
+ * 七个轮廓顶点（x = 叶长方向，z = 叶宽方向，都在 [−1, 1] 里）：尖头、两个内凹的缺口、两个侧裂片尖、两个基部肩。
+ * 成三裂的常春藤 / 心形轮廓（中裂片最长，两个侧裂片向外斜），基部是平的（茎接在这里）。
+ */
+export const LEAF_OUTLINE: ReadonlyArray<readonly [number, number]> = [
+  [1.0, 0.0],
+  [0.32, 0.26],
+  [0.06, 0.86],
+  [-0.58, 0.4],
+  [-0.58, -0.4],
+  [0.06, -0.86],
+  [0.32, -0.26],
 ];
-/** 叶子的 6 + 4 + 4 个顶点里去掉重复后的 10 个顶点（局部单位坐标）。 */
-export const LEAF_VERTS: readonly V3[] = [TIP, BASE, ...ring(RING_A), ...ring(RING_B)];
-
+/** 局部单位坐标里的叶厚：y = ±1（再乘半厚）。 */
 const sub = (a: V3, b: V3): V3 => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
 const cross = (a: V3, b: V3): V3 => ({ x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x });
 const dot = (a: V3, b: V3) => a.x * b.x + a.y * b.y + a.z * b.z;
 
-/** 叶子的三角面（局部单位坐标，缠绕方向朝外）。 */
+/** 叶子的三角面（局部单位坐标，缠绕方向朝外）：上下两个盖（对非凸轮廓做耳切）+ 每条边一个侧面。 */
 function leafTriangles(): Array<[V3, V3, V3]> {
-  const A = ring(RING_A);
-  const B = ring(RING_B);
+  const n = LEAF_OUTLINE.length;
+  const top = (i: number): V3 => ({ x: LEAF_OUTLINE[i]![0], y: 1, z: LEAF_OUTLINE[i]![1] });
+  const bot = (i: number): V3 => ({ x: LEAF_OUTLINE[i]![0], y: -1, z: LEAF_OUTLINE[i]![1] });
   const raw: Array<[V3, V3, V3]> = [];
-  for (let k = 0; k < 4; k++) {
-    const k1 = (k + 1) % 4;
-    raw.push([BASE, A[k]!, A[k1]!]);
-    raw.push([A[k]!, B[k]!, B[k1]!], [A[k]!, B[k1]!, A[k1]!]);
-    raw.push([B[k]!, TIP, B[k1]!]);
+  const tris = THREE.ShapeUtils.triangulateShape(
+    LEAF_OUTLINE.map(([x, z]) => new THREE.Vector2(x, z)),
+    [],
+  );
+  for (const [a, b, c] of tris) {
+    raw.push([top(a!), top(b!), top(c!)]);
+    raw.push([bot(a!), bot(c!), bot(b!)]);
   }
-  // 凸体：内部点（原点附近）到面心的方向与法线同向才是朝外；反了就换两个顶点
-  const inside: V3 = { x: -0.1, y: 0, z: 0 };
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n;
+    raw.push([top(i), bot(i), bot(j)], [top(i), bot(j), top(j)]);
+  }
+  // 朝外：盖看 y 分量；侧面看法线与"从轮廓重心指向这条边中点"同向。反了就换两个顶点
+  const cx = LEAF_OUTLINE.reduce((s, p) => s + p[0], 0) / n;
+  const cz = LEAF_OUTLINE.reduce((s, p) => s + p[1], 0) / n;
   return raw.map(([a, b, c]) => {
-    const n = cross(sub(b, a), sub(c, a));
-    const centroid = { x: (a.x + b.x + c.x) / 3, y: (a.y + b.y + c.y) / 3, z: (a.z + b.z + c.z) / 3 };
-    return dot(n, sub(centroid, inside)) >= 0 ? [a, b, c] : [a, c, b];
+    const nn = cross(sub(b, a), sub(c, a));
+    const isCap = a.y === b.y && b.y === c.y;
+    const outward = isCap ? nn.y * a.y : nn.x * ((a.x + b.x + c.x) / 3 - cx) + nn.z * ((a.z + b.z + c.z) / 3 - cz);
+    return outward >= 0 ? [a, b, c] : [a, c, b];
   });
 }
 export const LEAF_TRIANGLES = leafTriangles();
-
-/** 叶子凸体的面（局部单位坐标）：n·p ≤ d 为内部。射线求交用（测试里的 hitsLeaf）。 */
-export const LEAF_PLANES: ReadonlyArray<{ n: V3; d: number }> = LEAF_TRIANGLES.map(([a, b, c]) => {
-  const n0 = cross(sub(b, a), sub(c, a));
-  const l = Math.hypot(n0.x, n0.y, n0.z);
-  const n = { x: n0.x / l, y: n0.y / l, z: n0.z / l };
-  return { n, d: dot(n, a) };
-});
+/** 叶子的 14 个顶点（上下各 7）。 */
+export const LEAF_VERTS: readonly V3[] = LEAF_OUTLINE.flatMap(([x, z]) => [
+  { x, y: 1, z },
+  { x, y: -1, z },
+]);
 
 /** 单位叶子的几何体（非索引、平面法线）：每个三角面一个法线，叶子读成"剪纸"。 */
 export function leafGeometry(): THREE.BufferGeometry {
@@ -123,95 +130,226 @@ export function trellisRects(layout: Layout): Rect[] {
 const rad = (deg: number) => (deg * Math.PI) / 180;
 const [LEAF_L, LEAF_W, LEAF_T] = VINES.leaf;
 
-/** 旋转后的单位球（叶子的外接椭球）在世界三个方向的半尺寸：矩阵每一行（旋转 × 缩放）的模长。 */
-function extents(l: Leaf): V3 {
+/** 叶子实体在世界三个方向的精确范围（14 个顶点变换后的包围盒）：返回相对 center 的 [min, max]。 */
+export function leafExtent(l: Leaf): { min: V3; max: V3 } {
   const m = leafMatrix(l).elements;
-  return { x: Math.hypot(m[0]!, m[4]!, m[8]!), y: Math.hypot(m[1]!, m[5]!, m[9]!), z: Math.hypot(m[2]!, m[6]!, m[10]!) };
+  const min = { x: Infinity, y: Infinity, z: Infinity };
+  const max = { x: -Infinity, y: -Infinity, z: -Infinity };
+  for (const v of LEAF_VERTS) {
+    // 矩阵（列主序）已含平移：相对 center 的位置 = 去掉平移的部分
+    const x = m[0]! * v.x + m[4]! * v.y + m[8]! * v.z;
+    const y = m[1]! * v.x + m[5]! * v.y + m[9]! * v.z;
+    const z = m[2]! * v.x + m[6]! * v.y + m[10]! * v.z;
+    min.x = Math.min(min.x, x);
+    min.y = Math.min(min.y, y);
+    min.z = Math.min(min.z, z);
+    max.x = Math.max(max.x, x);
+    max.y = Math.max(max.y, y);
+    max.z = Math.max(max.z, z);
+  }
+  return { min, max };
 }
 
-type Generated = { leaves: Leaf[]; stems: Stem[] };
+type Generated = { leaves: Leaf[]; stems: Stem[]; strands: Strand[] };
 
-/** 同一个种子得到同一批叶子和茎（纯函数）。 */
+const lerp = (r: readonly [number, number], t: number) => r[0] + (r[1] - r[0]) * t;
+const smooth = (a: number, b: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+const norm = (v: V3): V3 => {
+  const l = Math.hypot(v.x, v.y, v.z) || 1;
+  return { x: v.x / l, y: v.y / l, z: v.z / l };
+};
+
+/** 同一个种子得到同一批叶子、茎和藤（纯函数）。 */
 function generate(layout: Layout): Generated {
   const rnd = mulberry32(VINES.seed);
   const leaves: Leaf[] = [];
   const stems: Stem[] = [];
+  const strands: Strand[] = [];
   const outer = outerZ(layout);
   const pickSlot = (): LeafSlot => {
     const r = rnd();
     return r < VINES.leafMix[0] ? "leafLight" : r < VINES.leafMix[0] + VINES.leafMix[1] ? "leaf" : "leafOlive";
   };
+  /** 近似正态：三个均匀数之和，范围 ±1.5（乘 spread 后是 ±1.5·spread）。 */
+  const gauss = () => (rnd() + rnd() + rnd() - 1.5) * 0.8;
 
-  // 铺在藤架上的叶子：位置在矩形内均匀，叶层抬在木梁之上，朝向随机，倾角 ±25°
+  // 铺在藤架上的叶子：一部分聚成团（团心随机、团内近似正态），其余均匀；叶层抬在木梁之上，朝向随机，倾角 ±25°
   for (const r of trellisRects(layout)) {
-    const n = Math.round(VINES.density * (r.x1 - r.x0) * (r.z1 - r.z0));
+    const area = (r.x1 - r.x0) * (r.z1 - r.z0);
+    const n = Math.round(VINES.density * area);
+    const centers = Array.from({ length: Math.max(1, Math.round(VINES.trellisClumps * area)) }, () => ({
+      x: r.x0 + rnd() * (r.x1 - r.x0),
+      z: r.z0 + rnd() * (r.z1 - r.z0),
+    }));
     for (let i = 0; i < n; i++) {
-      const s = VINES.trellisScale[0] + rnd() * (VINES.trellisScale[1] - VINES.trellisScale[0]); // 叶片大小的随机缩放
-      const slot = pickSlot();
+      const s = lerp(VINES.trellisScale, rnd());
+      let x: number;
+      let z: number;
+      if (rnd() < VINES.trellisClump) {
+        const c = centers[Math.floor(rnd() * centers.length)]!;
+        x = Math.min(r.x1, Math.max(r.x0, c.x + gauss() * VINES.trellisSpread));
+        z = Math.min(r.z1, Math.max(r.z0, c.z + gauss() * VINES.trellisSpread));
+      } else {
+        x = r.x0 + rnd() * (r.x1 - r.x0);
+        z = r.z0 + rnd() * (r.z1 - r.z0);
+      }
       leaves.push({
-        center: {
-          x: r.x0 + rnd() * (r.x1 - r.x0),
-          y: VINES.y + VINES.leafLift[0] + rnd() * (VINES.leafLift[1] - VINES.leafLift[0]),
-          z: r.z0 + rnd() * (r.z1 - r.z0),
-        },
+        center: { x, y: VINES.y + VINES.leafLift[0] + rnd() * (VINES.leafLift[1] - VINES.leafLift[0]), z },
         half: { x: (LEAF_L / 2) * s, y: LEAF_T / 2, z: (LEAF_W / 2) * s },
         yaw: rnd() * Math.PI * 2,
         tilt: rad((rnd() * 2 - 1) * 25),
-        roll: 0,
+        roll: rad((rnd() * 2 - 1) * 12),
         strand: false,
-        slot,
+        slot: pickSlot(),
       });
     }
   }
 
-  /** 一条从横条下沿垂下的藤：x、z 是藤的位置，minY 是叶子最低点的下限，reach 是想垂多长（m）；叶间距 strandStep。 */
-  const hang = (x: number, z: number, minY: number, length: number) => {
-    const top = VINES.y - 0.04;
-    const yEnd = Math.max(top - length, minY);
-    let lowest = top;
-    for (let y = top; y >= yEnd; y -= VINES.strandStep) {
-      const s = VINES.strandScale[0] + rnd() * (VINES.strandScale[1] - VINES.strandScale[0]);
-      const leaf: Leaf = {
-        center: { x: x + (rnd() - 0.5) * 0.08, y, z: z + (rnd() - 0.5) * 0.08 },
-        half: { x: (LEAF_L / 2) * s, y: LEAF_T / 2, z: (LEAF_W / 2) * s },
-        yaw: rnd() * Math.PI * 2,
-        tilt: rad((rnd() * 2 - 1) * 15),
-        // 叶长轴转到接近竖直、尖头朝下（Rz(−90°) 把 +x 转到 −y），再带一点随机的歪
-        roll: rad(-(65 + rnd() * 25)),
-        strand: true,
-        slot: pickSlot(),
-      };
-      if (leaf.center.y - extents(leaf).y < minY) break;
+  /** 一条藤的折线路径（弧长约每 stemStep 一个点）。 */
+  const sample = (f: (u: number) => V3, length: number): V3[] => {
+    const n = Math.max(2, Math.round(length / VINES.stemStep));
+    return Array.from({ length: n + 1 }, (_, i) => f(i / n));
+  };
+
+  /** 一片挂在藤上的叶：叶基在 p，叶尖朝 d（加一点随机的歪，≤ 25°），叶面绕叶尖方向随机转 ±strandRoll°，大小随机。 */
+  const strandLeaf = (p: V3, d: V3, scale: readonly [number, number] = VINES.strandScale): Leaf => {
+    const sc = lerp(scale, rnd());
+    const jit = rad(rnd() * 25);
+    const ja = rnd() * Math.PI * 2;
+    const c0 = cross(d, { x: 0, y: 0, z: 1 });
+    const side = Math.hypot(c0.x, c0.y, c0.z) < 1e-3 ? { x: 1, y: 0, z: 0 } : norm(c0);
+    const up2 = cross(side, d);
+    const tip = norm({
+      x: d.x * Math.cos(jit) + (side.x * Math.cos(ja) + up2.x * Math.sin(ja)) * Math.sin(jit),
+      y: d.y * Math.cos(jit) + (side.y * Math.cos(ja) + up2.y * Math.sin(ja)) * Math.sin(jit),
+      z: d.z * Math.cos(jit) + (side.z * Math.cos(ja) + up2.z * Math.sin(ja)) * Math.sin(jit),
+    });
+    // 叶面法线：先取"朝外（+z）且垂直于叶尖方向"，再绕叶尖方向转 ±strandRoll°
+    const out: V3 = { x: 0, y: 0, z: 1 };
+    let nrm = sub(out, { x: tip.x * dot(out, tip), y: tip.y * dot(out, tip), z: tip.z * dot(out, tip) });
+    if (Math.hypot(nrm.x, nrm.y, nrm.z) < 1e-3) nrm = { x: 0, y: 1, z: 0 };
+    nrm = norm(nrm);
+    const phi = rad((rnd() * 2 - 1) * VINES.strandRoll);
+    const w = cross(tip, nrm);
+    const ny = norm({
+      x: nrm.x * Math.cos(phi) + w.x * Math.sin(phi),
+      y: nrm.y * Math.cos(phi) + w.y * Math.sin(phi),
+      z: nrm.z * Math.cos(phi) + w.z * Math.sin(phi),
+    });
+    const nz = cross(tip, ny);
+    const basis = new THREE.Matrix4().makeBasis(new THREE.Vector3(tip.x, tip.y, tip.z), new THREE.Vector3(ny.x, ny.y, ny.z), new THREE.Vector3(nz.x, nz.y, nz.z));
+    const e = new THREE.Euler().setFromRotationMatrix(basis, "YXZ");
+    const half = { x: (LEAF_L / 2) * sc, y: LEAF_T / 2, z: (LEAF_W / 2) * sc };
+    // 叶基（轮廓 x = −0.58 处）落在藤上：中心沿叶尖方向前移 0.58 个半长
+    return {
+      center: { x: p.x + tip.x * half.x * 0.58, y: p.y + tip.y * half.x * 0.58, z: p.z + tip.z * half.x * 0.58 },
+      half,
+      yaw: e.y,
+      tilt: e.x,
+      roll: e.z,
+      strand: true,
+      slot: pickSlot(),
+    };
+  };
+
+  /** 沿路径按随机间距挂叶子；叶子最低点低于 minY 就停。tuft > 0 时在藤的下端再攒一小簇叶子（离茎 ±tuftSpread m），这是窗边台面和光斑南半边的叶影来源。 */
+  const dress = (path: V3[], minY: number, tuft = 0) => {
+    const cum = [0];
+    for (let i = 1; i < path.length; i++) cum.push(cum[i - 1]! + Math.hypot(path[i]!.x - path[i - 1]!.x, path[i]!.y - path[i - 1]!.y, path[i]!.z - path[i - 1]!.z));
+    const total = cum[cum.length - 1]!;
+    const at = (s: number) => {
+      let i = 1;
+      while (i < cum.length - 1 && cum[i]! < s) i++;
+      const t = (s - cum[i - 1]!) / Math.max(1e-9, cum[i]! - cum[i - 1]!);
+      const a = path[i - 1]!;
+      const b = path[i]!;
+      return { p: { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t }, d: norm({ x: b.x - a.x, y: b.y - a.y, z: b.z - a.z }) };
+    };
+    const fits = (l: Leaf) => l.center.y + leafExtent(l).min.y >= minY;
+    let lastS = 0;
+    let end = at(0);
+    for (let s = lerp(VINES.strandStep, rnd()) * 0.6; s <= total; s += lerp(VINES.strandStep, rnd())) {
+      const { p, d } = at(s);
+      const leaf = strandLeaf(p, d);
+      if (!fits(leaf)) break;
       leaves.push(leaf);
-      lowest = Math.min(lowest, y);
+      lastS = s;
+      end = { p, d };
     }
-    // 细茎：从横条里（插进 2 cm）一直到最低那片叶子的中心
-    const e = VINES.stem / 2;
-    stems.push({ min: { x: x - e, y: lowest, z: z - e }, max: { x: x + e, y: VINES.y - 0.02, z: z + e } });
+    for (let k = 0; k < tuft; k++) {
+      const p = { x: end.p.x + (rnd() * 2 - 1) * VINES.tuftSpread, y: end.p.y + (rnd() * 2 - 1) * 0.06, z: end.p.z + (rnd() * 2 - 1) * 0.05 };
+      const leaf = strandLeaf(p, norm({ x: (rnd() * 2 - 1) * 0.5, y: -1, z: (rnd() - 0.3) * 0.3 }), VINES.tuftScale);
+      if (fits(leaf)) leaves.push(leaf);
+    }
+    // 细茎：路径上到最后一片叶子之后 4 cm 的那一段
+    const keep = Math.min(total, lastS + 0.04);
+    const kept: V3[] = [];
+    for (let i = 0; i < path.length; i++) {
+      if (cum[i]! <= keep) kept.push(path[i]!);
+    }
+    if (kept.length < path.length && keep > cum[kept.length - 1]!) kept.push(at(keep).p);
+    for (let i = 1; i < kept.length; i++) stems.push({ a: kept[i - 1]!, b: kept[i]! });
+    return kept;
+  };
+
+  const top = VINES.y - 0.02; // 细茎插进横条 2 cm
+  /** 垂下的藤：从 (x0, z0) 出发，横向按 S 形摆动（上端不动，越往下摆得越开），z 也有轻微的漂移。 */
+  const hanging = (kind: Strand["kind"], x0: number, z0: number, length: number, minY: number, tuft = 0) => {
+    const amp = lerp(VINES.sway, rnd()) * (rnd() < 0.5 ? -1 : 1);
+    const cycles = 0.7 + rnd() * 0.5;
+    const phase = rnd();
+    const zAmp = (rnd() * 2 - 1) * 0.03;
+    const path = sample((u) => ({ x: x0 + amp * Math.sin(2 * Math.PI * (u * cycles + phase)) * smooth(0, 0.35, u), y: top - u * length, z: z0 + zAmp * Math.sin(2 * Math.PI * u) }), length);
+    strands.push({ kind, path: dress(path, minY, tuft) });
+  };
+  /** 斜藤：沿窗楣 / 窗框角斜着走 diagLen，带一点弯；方向朝洞内（离边近）或随机（但整条路径不出窗洞 ±0.2 m）。 */
+  const diagonal = (o: Opening, k: number) => {
+    const west = k % 2 === 0;
+    const x0 = west ? o.from + 0.15 + rnd() * 0.5 : o.to - 0.15 - rnd() * 0.5;
+    const length = lerp(VINES.diagLen, rnd());
+    const ang = rad(lerp(VINES.diagAngle, rnd()));
+    const dir = west ? 1 : -1; // 朝洞内走
+    const z0 = outer + (rnd() < 0.5 ? VINES.strandZ : VINES.sideZ[0]);
+    const bend = (rnd() * 2 - 1) * 0.08;
+    const path = sample(
+      (u) => ({
+        x: x0 + dir * Math.cos(ang) * length * u,
+        y: top - Math.sin(ang) * length * u - bend * Math.sin(Math.PI * u) - 0.04 * u * u,
+        z: z0,
+      }),
+      length,
+    );
+    strands.push({ kind: "diag", path: dress(path, VINES.fringeMinY) });
   };
 
   for (const o of windowsOf(layout)) {
-    // 窗边的短流苏，成簇：每扇窗 clumps 个簇心（窗洞内均匀），strands 条藤按簇心 ± clumpSpread 分布；长度随机，最长到 fringeMinY。
-    const centers = Array.from({ length: VINES.clumps }, () => o.from + 0.15 + rnd() * (o.to - o.from - 0.3));
-    for (let k = 0; k < VINES.strands; k++) {
-      const x = centers[k % VINES.clumps]! + (rnd() * 2 - 1) * VINES.clumpSpread;
-      const reach = 0.45 + rnd() * 0.55; // 这条藤垂到最大长度的几分之几
-      hang(x, outer + VINES.strandZ, VINES.fringeMinY, (VINES.y - 0.04 - VINES.fringeMinY) * reach);
+    // 下垂的流苏：fringeStrands 条在窗洞东侧 85 % 的范围里分层均匀散开（叶影向西漂 1–1.5 m，要遮住台面和光斑南半边就得在这里），
+    // 全挂在最前一根横条（z = 外皮 + 1.48：这样台面上才有影，见 layout.ts 的 VINES 注释）；叶子垂到 y ≈ 2.1–2.3，下端攒一簇叶子
+    const x0 = o.from + 0.85;
+    const slot = (o.to + 0.6 - x0) / VINES.fringeStrands;
+    for (let k = 0; k < VINES.fringeStrands; k++) {
+      const x = x0 + (k + rnd()) * slot;
+      const z = outer + VINES.sideZ[1];
+      hanging("fringe", x, z, lerp(VINES.fringeLen, rnd()), VINES.strandMinY, VINES.tuft);
     }
-    // 长藤条：挂在窗洞两侧（西、东、再随机一侧），离窗洞边 sideInset，长度 sideLen（受 strandMinY 限制）
+    // 窗洞两侧的长藤：西侧一条在洞内，其余在东缘以外（叶影向西漂）；挂在第 3 / 4 根横条下，垂到 strandMinY
     for (let k = 0; k < VINES.sideStrands; k++) {
-      const west = k === 0 ? true : k === 1 ? false : rnd() < 0.5;
-      const inset = VINES.sideInset[0] + rnd() * (VINES.sideInset[1] - VINES.sideInset[0]);
-      const x = west ? o.from + inset : o.to - inset;
-      const length = VINES.sideLen[0] + rnd() * (VINES.sideLen[1] - VINES.sideLen[0]);
-      hang(x, outer + VINES.strandZ, VINES.strandMinY, length);
+      const west = k === 0;
+      const x = west ? o.from + lerp(VINES.sideInset, rnd()) : o.to + lerp(VINES.sideEastOut, rnd()) - (k === 1 ? 0.45 : 0);
+      const z = outer + VINES.sideZ[k % VINES.sideZ.length]!;
+      hanging("side", x, z, lerp(VINES.sideLen, rnd()), VINES.strandMinY, VINES.tuftSide);
     }
+    for (let k = 0; k < VINES.diagStrands; k++) diagonal(o, k);
   }
-  return { leaves, stems };
+  return { leaves, stems, strands };
 }
 
 export const vineLeaves = (layout: Layout): Leaf[] => generate(layout).leaves;
 export const vineStems = (layout: Layout): Stem[] => generate(layout).stems;
+export const vineStrands = (layout: Layout): Strand[] => generate(layout).strands;
 
 /**
  * 藤架木梁（轴对齐盒）：每扇窗两根托臂从墙里（插入 embed）挑出，托臂顶在横条之下 2 cm 处与横条互相插入 2 cm；
@@ -255,10 +393,11 @@ export function vinesBounds(layout: Layout): Aabb {
   };
   for (const b of trellisBoxes(layout)) grow(b.min, b.max);
   const g = generate(layout);
-  for (const b of g.stems) grow(b.min, b.max);
+  const r = VINES.stem;
+  for (const s of g.stems) grow({ x: Math.min(s.a.x, s.b.x) - r, y: Math.min(s.a.y, s.b.y) - r, z: Math.min(s.a.z, s.b.z) - r }, { x: Math.max(s.a.x, s.b.x) + r, y: Math.max(s.a.y, s.b.y) + r, z: Math.max(s.a.z, s.b.z) + r });
   for (const l of g.leaves) {
-    const e = extents(l);
-    grow({ x: l.center.x - e.x, y: l.center.y - e.y, z: l.center.z - e.z }, { x: l.center.x + e.x, y: l.center.y + e.y, z: l.center.z + e.z });
+    const e = leafExtent(l);
+    grow({ x: l.center.x + e.min.x, y: l.center.y + e.min.y, z: l.center.z + e.min.z }, { x: l.center.x + e.max.x, y: l.center.y + e.max.y, z: l.center.z + e.max.z });
   }
   return { min, max };
 }
@@ -266,9 +405,19 @@ export function vinesBounds(layout: Layout): Aabb {
 const boxGeo = (b: Aabb) =>
   new THREE.BoxGeometry(b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z).translate((b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2, (b.min.z + b.max.z) / 2);
 
+/** 一段细茎：四棱柱（不封端，8 个三角面），两端各多伸 2 mm，转角处不留缝。 */
+const stemGeo = (s: Stem) => {
+  const a = new THREE.Vector3(s.a.x, s.a.y, s.a.z);
+  const b = new THREE.Vector3(s.b.x, s.b.y, s.b.z);
+  const len = a.distanceTo(b) + 0.004;
+  const g = new THREE.CylinderGeometry((VINES.stem / 2) * Math.SQRT2, (VINES.stem / 2) * Math.SQRT2, len, 4, 1, true).rotateY(Math.PI / 4);
+  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+  return g.applyMatrix4(new THREE.Matrix4().compose(a.clone().add(b).multiplyScalar(0.5), q, new THREE.Vector3(1, 1, 1)));
+};
+
 /**
  * 叶子按叶色各合并成一个网格（三个绘制调用，投影、受影）；细茎和木梁各一个（不投影）。不描边：太密，描出来是一团。
- * 木梁不投影：细直的梁影会在地板上画出一格一格的"梯子"，盖过叶影；细茎只有 1.2 cm，薄于投影体的下限。斑驳的光只由叶片产生。
+ * 木梁不投影：细直的梁影会在地板上画出一格一格的"梯子"，盖过叶影；细茎只有 0.8 cm，薄于投影体的下限。斑驳的光只由叶片产生。
  */
 export function buildVines(layout: Layout): THREE.Group {
   const group = new THREE.Group();
@@ -288,9 +437,9 @@ export function buildVines(layout: Layout): THREE.Group {
     group.add(mesh);
   }
 
-  const stemMerged = mergeGeometries(vineStems(layout).map(boxGeo));
+  const stemMerged = mergeGeometries(vineStems(layout).map(stemGeo));
   if (!stemMerged) throw new Error("vines: mergeGeometries failed for stems");
-  const stems = new THREE.Mesh(stemMerged, celMaterial("leafOlive"));
+  const stems = new THREE.Mesh(stemMerged, celMaterial("vineStem"));
   stems.name = "vine-stems";
   stems.castShadow = false;
   stems.receiveShadow = true;
