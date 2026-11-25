@@ -74,7 +74,7 @@ describe("decor (window wall)", () => {
     }
   });
 
-  it("2b. every decor item taller than 0.25 m (the lamps, the vases, the curtains) is at least 1.0 m (horizontal) from every seat position; exactly one vase per pier, 0.36 m from that pier's lamp, none at the counter ends", () => {
+  it("2b. every decor item taller than 0.25 m (the lamps, the vases, the curtains) is at least 1.0 m (horizontal) from every seat position; exactly one vase per pier, 0.45 m from that pier's lamp (vase on the pier edge, lamp 0.09 m off the pier centre), none at the counter ends", () => {
     const tooClose = (items: Decor[]) =>
       items.flatMap((d) => (height(d) > 0.25 ? LAYOUT.seats.filter((s) => Math.hypot(d.pos.x - s.pos.x, d.pos.z - s.pos.z) < VASE_SEAT_MIN).map((s) => `${d.id} vs ${s.id}`) : []));
     expect(VASE_SEAT_MIN).toBeGreaterThanOrEqual(1.0);
@@ -82,13 +82,13 @@ describe("decor (window wall)", () => {
     // 这条规则会咬人：台面西端那个旧位置（离端头 0.19 m）离最近的座位只有约 0.9 m
     const old: Decor = { id: "old-vase-w", asset: "vase_hydrangea", pos: { x: counter.x0 + 0.19, z: 9.55 }, y: DIMS.tableHeight, yaw: 0 };
     expect(tooClose([old]).length).toBeGreaterThan(0);
-    // 每道窗间墙正好一瓶，离那道墙的灯 0.36 m；台面两端没有花瓶
+    // 每道窗间墙正好一瓶，离那道墙的灯 0.45 m（第 5 轮：灯往远离瓶的一侧挪 0.09 m，瓶不动：墙边 0.36 m 是窗间墙半宽，瓶再往外就站到窗洞前，也违反规则 2；离座位的 1.0 m 规则对瓶的上限是 0.39 m）；台面两端没有花瓶
     const lampXs = LAYOUT.decor.filter((d) => d.asset === "lamp_brass").map((d) => d.pos.x);
     expect(vases).toHaveLength(lampXs.length);
     for (const x of lampXs) {
       const mine = vases.filter((v) => Math.abs(v.pos.x - x) < 0.5);
       expect(mine, `pier at ${x}`).toHaveLength(1);
-      expect(Math.abs(mine[0]!.pos.x - x), `pier at ${x}`).toBeCloseTo(0.36, 2);
+      expect(Math.abs(mine[0]!.pos.x - x), `pier at ${x}`).toBeCloseTo(0.45, 2);
     }
     for (const v of vases) {
       expect(v.pos.x - counter.x0, v.id).toBeGreaterThan(1.5);

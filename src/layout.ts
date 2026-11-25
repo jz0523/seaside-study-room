@@ -321,7 +321,8 @@ export const BOARDS = {
 const CURTAIN = { y: 0.76, standoff: 0.1, reach: 0.3, innerHalf: 0.333 /* 窗帘包围盒内缘到本地原点的距离，略大于包围盒总宽 0.665 的一半（manifest） */, stagger: 0.005 /* 右幅比左幅向室内多挪的深度（m）：中线处两幅重叠约 1 cm，重叠的两张布面不共面 */ };
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 const COUNTER_DECOR_Z = 9.55;
-const VASE_BESIDE_LAMP = 0.36; // 花瓶中心离同一道窗间墙上那盏灯的距离
+const VASE_BESIDE_LAMP = 0.45; // 花瓶中心离同一道窗间墙上那盏灯的距离（第 5 轮：0.36 → 0.45，花头和灯罩的轮廓分开）
+const VASE_FROM_PIER_MID = 0.36; // 花瓶离窗间墙中线的距离 = 窗间墙半宽 0.36（再远就站到窗洞前；0.36 → 0.45 靠把灯往另一侧挪 0.09 m 得到，瓶的位置不动）
 /** 高于 0.25 m 的摆件离每个座位的最小水平距离（m）：第 4 轮评审——坐着时视野里不该有离脸一米以内的花瓶。 */
 export const VASE_SEAT_MIN = 1.0;
 const BOOK_YAWS = [0.18, -0.25, 0.1, -0.15];
@@ -337,13 +338,19 @@ const libDecor = (): Decor[] => {
     out.push({ id: `curtain-r-${i + 1}`, asset: "curtain_r", pos: { x: r3(o.from + CURTAIN.reach - CURTAIN.innerHalf), z: r3(cz - CURTAIN.stagger) }, y: CURTAIN.y, yaw: 0 });
     out.push({ id: `books-${i + 1}`, asset: "book_stack", pos: { x: r2(c + (i % 2 === 0 ? 0.12 : -0.12)), z: COUNTER_DECOR_Z }, y: DIMS.tableHeight, yaw: BOOK_YAWS[i % BOOK_YAWS.length]! });
   });
-  for (let i = 0; i + 1 < wins.length; i++) out.push({ id: `lamp-${i + 1}`, asset: "lamp_brass", pos: { x: r2((wins[i]!.to + wins[i + 1]!.from) / 2), z: COUNTER_DECOR_Z }, y: DIMS.tableHeight, yaw: 0 });
-  // 花瓶：每道窗间墙的灯旁各一瓶（共三瓶），离灯 0.36 m（灯半宽 0.172 + 瓶半宽约 0.18：包围盒不重叠），西 / 东两侧交替（第 4 轮评审：台面两端离最近的座位只有 0.85 m，
-  // 西端那瓶几乎贴着镜头，所以台面两端不再摆花瓶）。高的东西离每个座位的水平距离 >= VASE_SEAT_MIN（decor.test.ts 逐条核对）：
-  // 窗间墙中线离相邻座位 1.11 m，瓶离灯 0.36 m → x 方向 0.75 m，台面中线偏后 0.70 m（座位 z 8.85、台面 z 9.55）→ 水平距离 1.026 m。
+  // 瓶在窗间墙中线的西 / 东侧 0.36 m（墙边），灯在瓶的另一侧 VASE_BESIDE_LAMP 处（偏离中线 0.09 m）
+  const vaseSide = (i: number) => (i % 2 === 0 ? -1 : 1);
   for (let i = 0; i + 1 < wins.length; i++) {
-    const lamp = out.find((d) => d.id === `lamp-${i + 1}`)!;
-    out.push({ id: `vase-${i + 1}`, asset: "vase_hydrangea", pos: { x: r2(lamp.pos.x + (i % 2 === 0 ? -VASE_BESIDE_LAMP : VASE_BESIDE_LAMP)), z: COUNTER_DECOR_Z }, y: DIMS.tableHeight, yaw: 0 });
+    const mid = (wins[i]!.to + wins[i + 1]!.from) / 2;
+    out.push({ id: `lamp-${i + 1}`, asset: "lamp_brass", pos: { x: r2(mid + vaseSide(i) * (VASE_FROM_PIER_MID - VASE_BESIDE_LAMP)), z: COUNTER_DECOR_Z }, y: DIMS.tableHeight, yaw: 0 });
+  }
+  // 花瓶：每道窗间墙的灯旁各一瓶（共三瓶），西 / 东两侧交替（第 4 轮评审：台面两端离最近的座位只有 0.85 m，西端那瓶几乎贴着镜头，所以台面两端不再摆花瓶）。
+  // 瓶站在窗间墙边（中线 ∓ 0.36 m），灯在瓶的另一侧 0.45 m 处（灯半宽 0.172 + 瓶半宽约 0.18：包围盒之间留约 9 cm）。
+  // 高的东西离每个座位的水平距离 >= VASE_SEAT_MIN（decor.test.ts 逐条核对）：窗间墙中线离相邻座位 1.11 m，瓶离中线 0.36 m → x 方向 0.75 m，
+  // 台面中线偏后 0.70 m（座位 z 8.85、台面 z 9.55）→ 水平距离 1.026 m；灯偏离中线 0.09 m（朝远离瓶的一侧）→ 离那一侧座位 x 方向 1.02 m、水平距离 1.24 m。
+  for (let i = 0; i + 1 < wins.length; i++) {
+    const mid = (wins[i]!.to + wins[i + 1]!.from) / 2;
+    out.push({ id: `vase-${i + 1}`, asset: "vase_hydrangea", pos: { x: r2(mid + vaseSide(i) * VASE_FROM_PIER_MID), z: COUNTER_DECOR_Z }, y: DIMS.tableHeight, yaw: 0 });
   }
   return out;
 };
