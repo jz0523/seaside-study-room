@@ -134,18 +134,29 @@ export function boxGeometry(b: Box): THREE.BufferGeometry {
   return new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0).translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
 }
 
-export type Shell = { group: THREE.Group; floors: THREE.Mesh[]; walls: THREE.Mesh; ceilings: THREE.Mesh };
+/** walls：每种饰面一个网格（灰泥、白漆木栏杆），只含布局里实际用到的饰面。 */
+export type Shell = { group: THREE.Group; floors: THREE.Mesh[]; walls: THREE.Mesh[]; ceilings: THREE.Mesh };
 
-export function buildShell(layout: Layout): Shell {
+/** 饰面 → 材质。 */
+const FINISH_SLOT = { plaster: "wall", rail: "woodWhite" } as const;
+
+/** planks：室内地板和露台用拼缝变体（参考场景不开：拼缝会抬高探针的方差）。 */
+export function buildShell(layout: Layout, opts: { planks?: boolean } = {}): Shell {
+  const planks = opts.planks ?? false;
   const group = new THREE.Group();
   group.name = "shell";
-  const wallGeo = mergeGeometries(layout.walls.map(wallSurface));
-  if (!wallGeo) throw new Error("shell: mergeGeometries failed for walls (incompatible attributes)");
-  const walls = new THREE.Mesh(wallGeo, celMaterial("wall"));
-  walls.name = "walls";
-  // 室内场景：墙和天花板必须投影，阳光才只能从门窗进来，窗格光斑才会出现。
-  walls.castShadow = true;
-  walls.receiveShadow = true;
+  const walls = (["plaster", "rail"] as const).flatMap((finish) => {
+    const list = layout.walls.filter((w) => (w.finish ?? "plaster") === finish);
+    if (list.length === 0) return [];
+    const geo = mergeGeometries(list.map(wallSurface));
+    if (!geo) throw new Error(`shell: mergeGeometries failed for ${finish} walls (incompatible attributes)`);
+    const mesh = new THREE.Mesh(geo, celMaterial(FINISH_SLOT[finish]));
+    mesh.name = `walls-${finish}`;
+    // 室内场景：墙和天花板必须投影，阳光才只能从门窗进来，窗格光斑才会出现。
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    return [mesh];
+  });
 
   // 天花板板精确等于房间矩形（与 shellSolidAt 一致，灯光探针依赖它），不向墙外悬出。
   const slabs = layout.rooms.flatMap((r) =>
@@ -171,12 +182,12 @@ export function buildShell(layout: Layout): Shell {
     const geo = new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2).translate(r.rect.x0 + w / 2, 0, r.rect.z0 + d / 2);
     const normal = geo.getAttribute("normal");
     for (let i = 0; i < normal.count; i++) if (normal.getY(i) < 0.9) throw new Error(`floor ${r.id}: normal ${i} is not +y`);
-    const mesh = new THREE.Mesh(geo, celMaterial(r.id === "terrace" ? "deck" : "floor"));
+    const mesh = new THREE.Mesh(geo, celMaterial(r.id === "terrace" ? "deck" : "floor", planks ? "planks" : "plain"));
     mesh.name = `floor-${r.id}`;
     mesh.receiveShadow = true;
     return mesh;
   });
 
-  group.add(walls, ceilings, ...floors);
+  group.add(...walls, ceilings, ...floors);
   return { group, floors, walls, ceilings };
 }

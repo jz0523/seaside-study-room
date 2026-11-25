@@ -32,7 +32,7 @@ function boot(): App {
   const canvas = document.getElementById("scene") as HTMLCanvasElement;
   const uiRoot = document.getElementById("ui") as HTMLElement;
 
-  const { renderer, scene, camera, lights, shell, graybox, avatar, ring, ref, outdoor } = buildScene(canvas, { refMode });
+  const { renderer, scene, camera, lights, shell, architecture, graybox, avatar, ring, ref, outdoor } = buildScene(canvas, { refMode });
 
   // ── 应用层 ──
   const nav = buildNav(LAYOUT);
@@ -54,7 +54,7 @@ function boot(): App {
   const input = new Input(window, canvas);
   const picker = new Picker(camera, {
     floors: shell.floors,
-    walls: [shell.walls, shell.ceilings],
+    walls: [...shell.walls, shell.ceilings, ...architecture],
     furniture: graybox ? [graybox] : [],
     seats: refMode ? [] : LAYOUT.seats,
   });

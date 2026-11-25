@@ -11,7 +11,17 @@ export type Opening = { kind: "door" | "window"; from: number; to: number; sill:
  * axis "x"：墙沿 x 方向延伸，位于 z = at；axis "z"：墙沿 z 方向延伸，位于 x = at。
  * 墙按中心线到中心线定义，厚度为 DIMS.wallThickness，以 at 为中心；使用方不在拐角处额外延长。
  */
-export type Wall = { id: string; axis: "x" | "z"; at: number; from: number; to: number; height: number; openings: Opening[] };
+export type Wall = {
+  id: string;
+  axis: "x" | "z";
+  at: number;
+  from: number;
+  to: number;
+  height: number;
+  openings: Opening[];
+  /** 饰面：plaster（灰泥，默认）或 rail（白漆木栏杆）。外壳按饰面把墙合并成不同的网格。 */
+  finish?: "plaster" | "rail";
+};
 export type ObstacleKind = "table" | "counter" | "shelf" | "sofa" | "lounger" | "planter";
 export type Obstacle = { id: string; kind: ObstacleKind; rect: Rect; height: number };
 /** 座位所在的家具类型。拾取半径、要不要单独画椅子、悬停圈放哪，都按它查（见 world/fixtures.ts）。 */
@@ -122,6 +132,47 @@ const rect = (x0: number, z0: number, x1: number, z1: number): Rect => ({ x0, z0
 const win = (from: number, to: number, sill = 0.9): Opening => ({ kind: "window", from, to, sill, head: 3.0 });
 /** 自习室南墙的窗台：比窗边台面（DIMS.tableHeight）高 4 cm，低于入座眼高，坐下就能看到海。 */
 const LIB_SILL = 0.7;
+
+/**
+ * 建筑细部（world/architecture.ts）的全部尺寸，单位米。
+ * 阴影规则（env/lights.ts）：贴墙 / 贴天花板的盒子要么插进宿主 ≥ embed，要么离宿主 ≥ embed；投影体最薄处 ≥ 2 cm。
+ * 盒子之间要么恰好相接（背靠背），要么互相插入 ≥ embed，不留 < 2 cm 的缝，也不做 < 2 cm 的浅插。
+ * 约定：n 是垂直墙面方向，"露出"= 超出墙面多少；"埋入"= 插进墙里多少。
+ */
+export const TRIM = {
+  /** 插进宿主的深度，也是"离宿主至少多远"的间隙。 */
+  embed: 0.02,
+  /** 木墙裙（自习室四面墙的室内侧）：压条顶 = 南窗窗台板顶（窗台 + 窗台板抬高的 0.02），板条每 0.6 m 一根（露出 0.035，与压条、窗台板齐平）。 */
+  wainscot: {
+    top: LIB_SILL + 0.02,
+    plateProud: 0.025,
+    battenProud: 0.035,
+    battenWidth: 0.05,
+    battenPitch: 0.6,
+    capHeight: 0.04,
+    capProud: 0.035,
+  },
+  /** 踢脚线（没有墙裙的休息室）。 */
+  baseboard: { height: 0.12, proud: 0.02, minRun: 0.1 },
+  /** 窗框：截面深度（沿墙厚，居中）与伸进洞口的宽度。窗台板：厚、向室内挑出、离外墙面的退让。 */
+  frame: { depth: 0.07, reveal: 0.05 },
+  sillBoard: { thick: 0.04, proud: 0.035, setback: 0.05 },
+  /** 竖梃（宽 = 深）；落地玻璃的竖梃间距约 spacing；自习室南窗的横档（中心高度、截面）。 */
+  mullion: { width: 0.05, spacing: 1.03 },
+  transom: { y: 2.45, section: 0.05 },
+  /** 窗帘杆：高度、直径、离墙面（中心）、托座间距与截面（托座宽）。 */
+  rod: { y: 3.08, diameter: 0.024, standoff: 0.08, bracketStep: 1.5, bracket: 0.03 },
+  /** 门套：宽、露出（埋入同 embed）。 */
+  casing: { width: 0.1, proud: 0.02 },
+  /**
+   * 天花梁：截面宽、高（含埋进天花板的 embed）、各房间的 x 坐标。
+   * 自习室的梁比计划的 2, 4, … 12 整体西移 0.6 m：天花板探针（房间正中 x = 7）从 library-overview 机位看，视线以约 10° 仰角擦过正前方的梁（x = 6，底面 3.44），
+   * 探针的 5 像素圆盘会被梁挡住；梁落在 5.4 / 7.4，视线在 5.4 处比梁底低 0.12 m，7.4 离探针 0.33 m（≥ 0.25），在探针之后。
+   */
+  beam: { width: 0.14, height: 0.18, xs: { library: [1.4, 3.4, 5.4, 7.4, 9.4, 11.4], lounge: [16, 18, 20, 22] } as Record<string, number[]> },
+  /** 软木板：宽、高、底边离地、露出；外框宽与露出。 */
+  cork: { width: 2.4, height: 1.2, y0: 0.9, proud: 0.03, frameWidth: 0.05, frameProud: 0.04 },
+} as const;
 const glass = (from: number, to: number): Opening => ({ kind: "window", from, to, sill: 0.05, head: 3.2 });
 /**
  * 通透栏杆：矮墙（0.6 m）里开一排 window 洞，剩下 5 cm 地脚 + 0.52–0.60 m 扶手 + 立柱。
@@ -209,8 +260,8 @@ export const LAYOUT: Layout = {
     { id: "lounge-n", axis: "x", at: 0, from: 14, to: 23, height: 3.6, openings: [] },
     { id: "lounge-e", axis: "z", at: 23, from: 0, to: 6.5, height: 3.6, openings: [] },
     { id: "lounge-s", axis: "x", at: 6.5, from: 14, to: 23, height: 3.6, openings: [glass(14.3, 17.4), door(17.5, 19.5, 2.6), glass(19.6, 22.7)] },
-    { id: "rail-s", axis: "x", at: 10, from: 14, to: 23, height: 0.6, openings: railBays(14, 23, [15.9, 17.7, 19.5, 20.7]) }, // 立柱避开躺椅 x = 15.2 / 16.9 / 21.4 至少 0.6 m
-    { id: "rail-e", axis: "z", at: 23, from: 6.5, to: 10, height: 0.6, openings: railBays(6.5, 10, 1) },
+    { id: "rail-s", axis: "x", at: 10, from: 14, to: 23, height: 0.6, openings: railBays(14, 23, [15.9, 17.7, 19.5, 20.7]), finish: "rail" }, // 立柱避开躺椅 x = 15.2 / 16.9 / 21.4 至少 0.6 m
+    { id: "rail-e", axis: "z", at: 23, from: 6.5, to: 10, height: 0.6, openings: railBays(6.5, 10, 1), finish: "rail" },
   ],
   // 椅子、凳子、豆袋故意不算障碍物：玩家走到 seat.approach，可以穿过空椅子。
   obstacles: [

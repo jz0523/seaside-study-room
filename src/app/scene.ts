@@ -8,6 +8,7 @@ import { createRenderer } from "../env/renderer";
 import { buildGraybox } from "../world/graybox";
 import { createHoverRing } from "../world/hover";
 import { buildRefScene } from "../world/refscene";
+import { buildArchitecture } from "../world/architecture";
 import { buildShell, type Shell } from "../world/shell";
 import { buildVines, vinesBounds } from "../world/vines";
 import { createPlaceholderAvatar, type PlaceholderAvatar } from "../avatar/placeholder";
@@ -19,6 +20,8 @@ export type SceneHandles = {
   camera: THREE.PerspectiveCamera;
   lights: Lights;
   shell: Shell;
+  /** 建筑细部的网格（窗框、墙裙、梁……）；加入拾取器的 walls 类。参考模式下为空。 */
+  architecture: THREE.Mesh[];
   /** 参考模式下为 null（只有参考物，没有家具）。 */
   graybox: THREE.Mesh | null;
   avatar: PlaceholderAvatar;
@@ -45,7 +48,7 @@ export function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boolean }
   const lights = createLights(scene, bounds, { maxMapSize: Math.min(4096, renderer.capabilities.maxTextureSize) });
 
   // ── 内容层 ──
-  const shell = buildShell(LAYOUT);
+  const shell = buildShell(LAYOUT, { planks: !opts.refMode });
   scene.add(shell.group);
   const ref = refPlacement(LAYOUT);
   const built = opts.refMode ? null : buildGraybox(LAYOUT);
@@ -53,11 +56,15 @@ export function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boolean }
   if (built) scene.add(built.mesh, built.outline);
   if (opts.refMode) scene.add(buildRefScene(ref));
   else scene.add(buildVines(LAYOUT));
+  // 建筑细部：参考场景不加（竖梃的影子会穿过光斑）。必须在 shadowMap.needsUpdate 之前加完。
+  const archGroup = opts.refMode ? null : buildArchitecture(LAYOUT);
+  if (archGroup) scene.add(archGroup);
+  const architecture = archGroup ? (archGroup.children as THREE.Mesh[]) : [];
   const avatar = createPlaceholderAvatar();
   if (!opts.refMode) scene.add(avatar.group);
   const ring = createHoverRing();
   scene.add(ring);
   renderer.shadowMap.needsUpdate = true; // 静态场景：阴影只算这一次（整个静态场景都加完之后）
 
-  return { renderer, scene, camera, lights, shell, graybox, avatar, ring, ref, outdoor };
+  return { renderer, scene, camera, lights, shell, architecture, graybox, avatar, ring, ref, outdoor };
 }

@@ -85,6 +85,11 @@
       "date": "2026-11-24",
       "what": "Task 6 (beach, sea, shared water level): new shot \"sea\" (probeSource __seaProbes): probes sandDry [213,241] and seaFar [148,182] matched against flat.sandDry / flat.seaFar with paletteTol 14; frame limits pctOver253Max 0.2, pctUnder40Max 0.5, pctChannelOver253Max 0.2; deterministic true. Also Part A before it (PAINT wash 0.7→0.42, sky wash x1.6 instead of x2.0, cloud wash x0.3 instead of x0.4): no band or tolerance in this file was touched by it",
       "why": "the flat backdrop planes were replaced by the beach / sea shaders, so the new look needs its own colour-selection check. Luma bands are the plan's starting values (FLAT value luma ± 14 for the sand 227.0, ± 17 for the sea 165.2) and did not have to move. Readings when added (GPU Intel Arc, paint layer on, frozen at STILL_T): sandDry luma 229.6 rgb(249,229,184) (max channel diff from flat.sandDry 2.8, sd 1.5), seaFar luma 169.2 rgb(80,188,242) (diff 5.6, sd 2.6), 0.00 % of pixels with luma ≥ 253, 0.00 % below 40, 0.00 % with a channel ≥ 253. paletteTol is 14 instead of the plan's 22: the worst reading is 5.6, so 14 is about 2.5x the worst reading and still a 'right colour' check, not a lock. The first run of this shot FAILED the two frame checks (0.23 % luma ≥ 253, 0.42 % with a channel ≥ 253, limit 0.2 %): the paper grain was added to white foam and the cream glint unclamped and pushed them past 253; fixed in the sea shader (the grain is capped at 0.97 linear like the cel materials), not by touching those limits"
+    },
+    {
+      "date": "2026-11-24",
+      "what": "Task 8 (architecture trims): library-overview.frame.meanMin 171→165. Everything else UNCHANGED (probe bands, paletteTol, 0.2 % limits, budget; ref untouched)",
+      "why": "the plan's goal A is mean luma >= 165 (the reference paintings measure 163-167); 171 was the Task 3 lock (183.9 minus 12). The new saturated honey-wood trims (ceiling beams, window frames, wainscot) darken the frame: measured by switching parts off in the same shot, mean luma 183.2 with no trims and plank floor off, 182.7 with plank floors only, 171.4 with trims only, 170.9 with both (limit 171, so it failed by 0.1). The planks cost 0.5 at most; the trims cost about 12, mostly the six ceiling beams (honey wood in shade, a large share of the top of the frame). The probes are not affected (ceiling 209.6, southPier 206.4, midWall 191.6, all inside their bands; the three probe discs are clear of every trim, see architecture.test.ts). Readings when changed: mean 170.9, 0.00 % luma >= 253, 0.00 % < 40, 0.00 % channel >= 253, 25 draw calls, 26750 triangles (reading after the wainscot battens moved to woodDark: same mean 170.9)"
     }
   ],
   "maxProbeSd": 10,
@@ -172,7 +177,7 @@
       "paletteTol": 24,
       "deterministic": true,
       "frame": {
-        "meanMin": 171,
+        "meanMin": 165,
         "pctOver253Max": 0.2,
         "pctUnder40Max": 0.5,
         "pctChannelOver253Max": 0.2

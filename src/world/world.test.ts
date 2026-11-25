@@ -77,7 +77,7 @@ describe("Picker", () => {
   const shell = buildShell(LAYOUT);
   const graybox = buildGraybox(LAYOUT).mesh;
   const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.05, 100);
-  const picker = new Picker(camera, { floors: shell.floors, walls: [shell.walls, shell.ceilings], furniture: [graybox], seats: LAYOUT.seats });
+  const picker = new Picker(camera, { floors: shell.floors, walls: [...shell.walls, shell.ceilings], furniture: [graybox], seats: LAYOUT.seats });
 
   const look = (from: [number, number, number], to: [number, number, number], up: [number, number, number] = [0, 1, 0]) => {
     camera.up.set(...up);
@@ -297,18 +297,17 @@ describe("wallSurface (exterior faces only)", () => {
   });
 
   test("the wall mesh has fewer triangles than the old merged boxes (468)", () => {
-    const geo = buildShell(LAYOUT).walls.geometry;
-    const count = (geo.index ? geo.index.count : geo.getAttribute("position").count) / 3;
+    const count = buildShell(LAYOUT).walls.reduce((a, m) => a + (m.geometry.index ? m.geometry.index.count : m.geometry.getAttribute("position").count) / 3, 0);
     console.log("wall mesh triangles:", count);
     expect(count).toBeLessThan(468);
   });
 });
 
 describe("budget guard", () => {
-  test("shell is 5 meshes, graybox 1 plus its outline hull, under 5000 triangles", () => {
+  test("shell is 6 meshes (two wall finishes, ceilings, three floors), graybox 1 plus its outline hull, under 5000 triangles", () => {
     const shell = buildShell(LAYOUT);
     const { mesh: gray, outline } = buildGraybox(LAYOUT);
-    expect(shell.group.children).toHaveLength(5);
+    expect(shell.group.children).toHaveLength(6);
     const meshes = [...(shell.group.children as THREE.Mesh[]), gray, outline];
     const tris = meshes.reduce((a, m) => a + (m.geometry.index ? m.geometry.index.count : m.geometry.getAttribute("position").count) / 3, 0);
     expect(tris).toBeLessThan(5000);
