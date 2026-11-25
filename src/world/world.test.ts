@@ -3,8 +3,9 @@ import { describe, expect, test } from "vitest";
 import { DIMS, LAYOUT, seatById } from "../layout";
 import { SHORELINE_Z } from "../env/backdrop";
 import { shellSolidAt } from "../env/sun";
-import { buildGraybox, chairGeometries, hoverRingAnchor } from "./graybox";
-import { Picker, seatPickRadius } from "./picking";
+import { buildGraybox, chairGeometries } from "./graybox";
+import { hoverRingAnchor } from "./hover";
+import { Picker } from "./picking";
 import { buildShell, wallBoxes, wallSurface } from "./shell";
 
 const wall = (id: string) => LAYOUT.walls.find((w) => w.id === id)!;
@@ -100,6 +101,21 @@ describe("Picker", () => {
     }
   });
 
+  test("picks a seat when the furniture is a group of child meshes", () => {
+    const seatA = LAYOUT.seats.find((s) => s.id === "tblA-n-2")!;
+    const child = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.06, 0.44));
+    child.position.set(seatA.pos.x, seatA.seatHeight, seatA.pos.z);
+    const group = new THREE.Group();
+    group.add(child);
+    group.updateMatrixWorld(true);
+    const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.05, 100);
+    cam.position.set(seatA.pos.x, 3, seatA.pos.z + 0.01);
+    cam.lookAt(seatA.pos.x, seatA.seatHeight, seatA.pos.z);
+    cam.updateMatrixWorld(true);
+    const groupPicker = new Picker(cam, { floors: [], walls: [], furniture: [group], seats: LAYOUT.seats });
+    expect(groupPicker.pick(0, 0)).toEqual({ kind: "seat", seatId: "tblA-n-2" });
+  });
+
   test("a wall or a table top picks nothing", () => {
     expect(look([3, 1.5, 6.8], [0, 1.5, 6.8])).toBeNull();
     expect(look([4.6, 3, 5.0], [4.6, 0, 5.0], [0, 0, -1])).toBeNull();
@@ -168,20 +184,6 @@ describe("Picker", () => {
     const s = seatById("win-1");
     const p = down(s.pos.x + 0.45, s.pos.z);
     expect(p?.kind).toBe("floor");
-  });
-});
-
-describe("seatPickRadius", () => {
-  test("documented values per group", () => {
-    expect(seatPickRadius(seatById("win-1"))).toBe(0.35);
-    expect(seatPickRadius(seatById("tblA-n-1"))).toBe(0.35);
-    expect(seatPickRadius(seatById("tblB-s-2"))).toBe(0.35);
-    expect(seatPickRadius(seatById("read-w"))).toBe(0.35);
-    expect(seatPickRadius(seatById("stool-1"))).toBe(0.35);
-    expect(seatPickRadius(seatById("bean-1"))).toBe(0.5);
-    expect(seatPickRadius(seatById("sofaA-1"))).toBe(0.75);
-    expect(seatPickRadius(seatById("sofaB-1"))).toBe(0.75);
-    expect(seatPickRadius(seatById("lounger-1"))).toBe(1.15);
   });
 });
 

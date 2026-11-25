@@ -59,7 +59,7 @@ declare global {
       spawn: { x: number; z: number; yaw: number };
       /** 坐姿眼睛比座面高多少（DIMS.eyeSeatOffset）：座位眼高 = seatHeight + eyeSeatOffset。 */
       eyeSeatOffset: number;
-      seats: Array<{ id: string; kind: string; group: string; pos: { x: number; z: number }; approach: { x: number; z: number }; yaw: number; seatHeight: number }>;
+      seats: Array<{ id: string; kind: string; group: string; fixture: string; pos: { x: number; z: number }; approach: { x: number; z: number }; yaw: number; seatHeight: number }>;
     };
     /** 世界点在页面上的坐标（CSS 像素，当前相机）；onScreen 表示在画面内且在相机前方。 */
     __project(p: Point): { x: number; y: number; onScreen: boolean };
@@ -244,6 +244,7 @@ export function installHooks(ctx: HookContext): () => void {
       id: s.id,
       kind: s.kind,
       group: s.group,
+      fixture: s.fixture,
       pos: { x: s.pos.x, z: s.pos.z },
       approach: { x: s.approach.x, z: s.approach.z },
       yaw: s.yaw,

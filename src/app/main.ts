@@ -4,7 +4,7 @@ import { PlayerController, type Phase } from "../player/controller";
 import { CameraRig } from "../camera/rig";
 import { type Pose } from "../camera/math";
 import { Input } from "../input/input";
-import { hoverRingAnchor } from "../world/graybox";
+import { hoverRingAnchor } from "../world/hover";
 import { Picker } from "../world/picking";
 import { detectLang, t } from "../i18n/strings";
 import { mountUi, unmountUi } from "../ui/mount";

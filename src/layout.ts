@@ -14,10 +14,13 @@ export type Opening = { kind: "door" | "window"; from: number; to: number; sill:
 export type Wall = { id: string; axis: "x" | "z"; at: number; from: number; to: number; height: number; openings: Opening[] };
 export type ObstacleKind = "table" | "counter" | "shelf" | "sofa" | "lounger" | "planter";
 export type Obstacle = { id: string; kind: ObstacleKind; rect: Rect; height: number };
+/** 座位所在的家具类型。拾取半径、要不要单独画椅子、悬停圈放哪，都按它查（见 world/fixtures.ts）。 */
+export type Fixture = "chair" | "chairLow" | "armchair" | "stool" | "bean" | "sofa" | "lounger";
 export type Seat = {
   id: string;
   kind: "study" | "rest";
   group: string;
+  fixture: Fixture;
   pos: Vec2;
   yaw: number;
   /** 入座前站立的可行走点，也是起身后回到的点。 */
@@ -83,6 +86,7 @@ function seat(
   id: string,
   kind: Seat["kind"],
   group: string,
+  fixture: Fixture,
   x: number,
   z: number,
   yaw: number,
@@ -91,42 +95,42 @@ function seat(
 ): Seat {
   const f = forward(yaw);
   const a = typeof approach === "number" ? { x: r2(x - f.x * approach), z: r2(z - f.z * approach) } : approach;
-  return { id, kind, group, pos: { x: r2(x), z: r2(z) }, yaw, approach: a, seatHeight };
+  return { id, kind, group, fixture, pos: { x: r2(x), z: r2(z) }, yaw, approach: a, seatHeight };
 }
 
 /** 每扇南窗两个座位：窗中心 ± 0.55 m，由开口推出。 */
 const LIB_SOUTH_OPENINGS = [win(0.7, 3.3), win(4.0, 6.6), win(7.4, 10.0), win(10.7, 13.3)];
 const windowSeats = LIB_SOUTH_OPENINGS.flatMap((o, i) => {
   const c = (o.from + o.to) / 2;
-  return [-0.55, 0.55].map((dx, k) => seat(`win-${i * 2 + k + 1}`, "study", "win", c + dx, 8.85, SEA, 0.65));
+  return [-0.55, 0.55].map((dx, k) => seat(`win-${i * 2 + k + 1}`, "study", "win", "chairLow", c + dx, 8.85, SEA, 0.65));
 });
 
 const tableSeats = (id: string, cx: number): Seat[] =>
   [-1.2, 0, 1.2].flatMap((dx, i) => [
-    seat(`${id}-n-${i + 1}`, "study", id, cx + dx, 4.05, SEA, 0.6),
-    seat(`${id}-s-${i + 1}`, "study", id, cx + dx, 5.95, LAND, 0.6),
+    seat(`${id}-n-${i + 1}`, "study", id, "chair", cx + dx, 4.05, SEA, 0.6),
+    seat(`${id}-s-${i + 1}`, "study", id, "chair", cx + dx, 5.95, LAND, 0.6),
   ]);
 
 const readingSeats = [
-  seat("read-w", "study", "read", 1.2, 2.55, EAST, 0.6),
-  seat("read-e", "study", "read", 3.2, 2.55, WEST, 0.6),
-  seat("read-n", "study", "read", 2.2, 1.55, SEA, 0.6),
-  seat("read-s", "study", "read", 2.2, 3.55, LAND, 0.6),
+  seat("read-w", "study", "read", "armchair", 1.2, 2.55, EAST, 0.6),
+  seat("read-e", "study", "read", "armchair", 3.2, 2.55, WEST, 0.6),
+  seat("read-n", "study", "read", "armchair", 2.2, 1.55, SEA, 0.6),
+  seat("read-s", "study", "read", "armchair", 2.2, 3.55, LAND, 0.6),
 ];
 
 const restSeats = [
-  seat("sofaA-1", "rest", "sofaA", 18.6, 0.75, SEA, -0.8, 0.38),
-  seat("sofaA-2", "rest", "sofaA", 19.6, 0.75, SEA, -0.8, 0.38),
-  seat("sofaB-1", "rest", "sofaB", 14.65, 1.7, EAST, -0.9, 0.38),
-  seat("sofaB-2", "rest", "sofaB", 14.65, 2.7, EAST, -0.9, 0.38),
-  seat("bean-1", "rest", "bean", 18.5, 4.4, SEA, 0.6, 0.25),
-  seat("bean-2", "rest", "bean", 16.6, 4.9, SEA, 0.6, 0.25),
-  seat("stool-1", "rest", "stool", 20.4, 5.55, SEA, 0.6, 0.62),
-  seat("stool-2", "rest", "stool", 21.25, 5.55, SEA, 0.6, 0.62),
-  seat("stool-3", "rest", "stool", 22.1, 5.55, SEA, 0.6, 0.62),
-  seat("lounger-1", "rest", "lounger", 15.2, 8.3, SEA, { x: 15.95, z: 8.3 }, 0.3),
-  seat("lounger-2", "rest", "lounger", 16.9, 8.3, SEA, { x: 17.65, z: 8.3 }, 0.3),
-  seat("lounger-3", "rest", "lounger", 21.4, 8.3, SEA, { x: 20.65, z: 8.3 }, 0.3),
+  seat("sofaA-1", "rest", "sofaA", "sofa", 18.6, 0.75, SEA, -0.8, 0.38),
+  seat("sofaA-2", "rest", "sofaA", "sofa", 19.6, 0.75, SEA, -0.8, 0.38),
+  seat("sofaB-1", "rest", "sofaB", "sofa", 14.65, 1.7, EAST, -0.9, 0.38),
+  seat("sofaB-2", "rest", "sofaB", "sofa", 14.65, 2.7, EAST, -0.9, 0.38),
+  seat("bean-1", "rest", "bean", "bean", 18.5, 4.4, SEA, 0.6, 0.25),
+  seat("bean-2", "rest", "bean", "bean", 16.6, 4.9, SEA, 0.6, 0.25),
+  seat("stool-1", "rest", "stool", "stool", 20.4, 5.55, SEA, 0.6, 0.62),
+  seat("stool-2", "rest", "stool", "stool", 21.25, 5.55, SEA, 0.6, 0.62),
+  seat("stool-3", "rest", "stool", "stool", 22.1, 5.55, SEA, 0.6, 0.62),
+  seat("lounger-1", "rest", "lounger", "lounger", 15.2, 8.3, SEA, { x: 15.95, z: 8.3 }, 0.3),
+  seat("lounger-2", "rest", "lounger", "lounger", 16.9, 8.3, SEA, { x: 17.65, z: 8.3 }, 0.3),
+  seat("lounger-3", "rest", "lounger", "lounger", 21.4, 8.3, SEA, { x: 20.65, z: 8.3 }, 0.3),
 ];
 
 const lounger = (id: string, x: number): Obstacle => ({ id, kind: "lounger", rect: rect(x - 0.35, 7.5, x + 0.35, 9.4), height: 0.35 });
