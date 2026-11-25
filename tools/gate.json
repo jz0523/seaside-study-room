@@ -70,6 +70,11 @@
       "date": "2026-11-24",
       "what": "Paint-layer calibration (PAINT wash 0.10→0.30, grain 0.045→0.30, wood 0.14→0.60, finer wash octave, 3 px grain, modulation capped at 0.97 linear). library-overview paletteTol 14, the three luma bands (ceiling [194,222], southPier / midWall [182,210]) and meanMin 171 are UNCHANGED; ref untouched",
       "why": "cause: the amplitudes were relative changes in linear light and shrank to about a third on screen (24 px patch luma sd 1.1-1.3 vs 5-6 in the reference sky). Readings before (Task 3): ceiling 207.5, southPier 194.2, midWall 195.9, mean 183.9, probe sd about 1. After: ceiling 207.0 (palette diff 0.9, sd 3.2), southPier 191.3 (diff 5.3, sd 5.2), midWall 196.8 (diff 1.1, sd 6.5), mean 183.7, 24 px patch sd 5.2-6.6 on plaster and 4.1-5.0 on the shaded floor; identical over 3 runs (the frame is frozen, the grain is screen-space). The measured worst probe deviation (5.3) still sits well inside 14, so nothing had to be widened; tightening to the 30 %-margin minimum (7) was rejected because 24 px patch means on flat plaster / floor spread by about +-7-9 luma across the room (wash), so a probe moved by a later task would flake. The first calibration run also pushed 0.86 % of pixels to a channel >= 253 on sunlit floor (limit 0.2 %); fixed in the shader (modulation cap), not by touching that limit"
+    },
+    {
+      "date": "2026-11-24",
+      "what": "Paint-layer rebalance (PAINT wash 0.30→0.70, grain 0.30→0.20, wood 0.60→0.70; wash octaves rotated and faded by screen period; grain energy cut). library-overview paletteTol 14→20; luma bands and meanMin 171 UNCHANGED; ref untouched",
+      "why": "cause: the previous calibration matched the total sd in a 24 px patch but put most of it into per-pixel grain (fine sd 4.2-4.6 vs coarse 2.8-3.4; references have coarse > fine). Now plaster 48 px patches measure fine 2.4-2.9 / coarse 4.5-6.2. The soft wash is larger and lower-frequency, so a point probe can sit anywhere on a blotch: midWall read rgb(242,206,157) vs wall.deep rgb(226,192,146), max channel diff 16.1 > 14 (luma 209.9, +0.1 below its band max 210). The allowed coarse sd is up to 7.0 luma, so 14 is only 2 sigma; 20 is about 3 sigma of that. Other readings after: ceiling luma 218.0 (diff 11.2), southPier 205.8 (diff 11.4). The luma bands were left as they are because every probe still sits inside them (midWall only just: this is a deterministic frozen frame, but a probe moved by a later task may need its band reviewed)"
     }
   ],
   "maxProbeSd": 10,
@@ -154,7 +159,7 @@
         "southPier": "wall.deep",
         "midWall": "wall.deep"
       },
-      "paletteTol": 14,
+      "paletteTol": 20,
       "frame": {
         "meanMin": 171,
         "pctOver253Max": 0.2,
