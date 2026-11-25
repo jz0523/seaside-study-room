@@ -121,6 +121,16 @@ export function architectureBoxes(layout: Layout): ArchBox[] {
           const [b0, b1] = nr(s, W.plateProud - E, W.battenProud);
           for (let k = 0; k < count; k++) {
             const c = seg[0] + pitch * (k + 0.5);
+            // 台面端头之外的这根板条会从台面端头上方探出 2 cm（它比台面顶 0.66 高到 0.68，中段被台面挡住）：台面两端各 counterEndClear 以内不放
+            const nearCounterEnd =
+              wall.axis === "x" &&
+              layout.obstacles.some(
+                (o) =>
+                  o.kind === "counter" &&
+                  Math.abs((s < 0 ? o.rect.z1 : o.rect.z0) - (wall.at + s * HALF)) < 0.15 &&
+                  ((c > o.rect.x1 && c < o.rect.x1 + W.counterEndClear) || (c < o.rect.x0 && c > o.rect.x0 - W.counterEndClear)),
+              );
+            if (nearCounterEnd) continue;
             // 贴着窗边台面背缘的板条：台面比压条低，板条顶若高过台面，就会从台面与窗台板之间露出 5 cm 的深色方块，所以止于台面顶以下 4 cm
             const behindCounter =
               wall.axis === "x" &&

@@ -93,7 +93,8 @@ def counter_window(width=None):
     E = kit.TRIM_EMBED
     back = -d / 2 - E                      # 后沿（插进墙 2 cm）
     top_d = d + E
-    parts = [kit.rbox("top", (w, top_d, th), (0, back + top_d / 2, h - th / 2), "woodCounter", bevel=0.028, segments=3)]
+    # 台面：棱边全是 2.8 cm 的单段 45° 倒角（平直着色）。原来的 3 段圆角每段约 1 cm，远看一个像素里挤着几段，明暗带落在亚像素上，前沿读成一排点（第 6 轮验收）
+    parts = [kit.chamfer_box("top", (w, top_d, th), (0, back + top_d / 2, h - th / 2), "woodCounter", 0.028)]
     # 背板（墙裙）：浅一档的木（woodPanel），前面离台面后沿 8 cm（居中 y_pf），后面与台面同样插进墙 2 cm；从地面到 z 0.62（插进台面 2 cm）
     y_pf = -d / 2 + 0.08                   # 背板前面
     pw = w - 0.12

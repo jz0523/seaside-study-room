@@ -248,6 +248,21 @@ describe("architectureBoxes", () => {
     for (const b of north) expect(b.max[1]).toBeGreaterThan(DIMS.tableHeight);
   });
 
+  test("no batten stands within counterEndClear beyond either end of the window counter (its top 2 cm would show above the counter end as a dark square), and none that is left pokes above the counter top there", () => {
+    const counter = LAYOUT.obstacles.find((o) => o.id === "counter-window")!.rect;
+    const south = LAYOUT.walls.find((w) => w.id === "lib-s")!;
+    const c = TRIM.wainscot.counterEndClear;
+    const onSouth = byPart("wainscot-batten").filter((b) => Math.abs(b.min[2] - south.at) < 0.3);
+    expect(onSouth.length).toBeGreaterThan(10);
+    for (const b of onSouth) {
+      const x = (b.min[0] + b.max[0]) / 2;
+      expect(x > counter.x1 && x < counter.x1 + c, `batten at ${x} east of the counter`).toBe(false);
+      expect(x < counter.x0 && x > counter.x0 - c, `batten at ${x} west of the counter`).toBe(false);
+    }
+    // 剩下的板条全在台面背后（止于台面顶以下 4 cm）：南墙上没有任何板条高过台面顶
+    for (const b of onSouth) expect(b.max[1]).toBeLessThanOrEqual(DIMS.tableHeight - 0.04 + 1e-9);
+  });
+
   // 6. 休息室竖梃
   test("lounge glass mullions are at most 5 cm wide and about 1.03 m apart", () => {
     const south = LAYOUT.walls.find((w) => w.id === "lounge-s")!;

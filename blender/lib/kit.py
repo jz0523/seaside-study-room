@@ -8,7 +8,7 @@ import os
 
 import bmesh
 import bpy
-from mathutils import Euler, Vector
+from mathutils import Euler, Matrix, Vector
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
@@ -151,6 +151,22 @@ def rbox(name, size, center, slot, bevel=0.015, segments=2, rot=(0.0, 0.0, 0.0))
     _apply_bevel(o, min(bevel, min(size) * 0.45), segments)
     _place(o, center, rot)
     return _name_only(o, name, slot)
+
+
+def chamfer_box(name, size, center, slot, width, max_seg=0.5):
+    """棱边全是单段 45° 倒角的盒子：每个倒角面是一整块平面（平直着色，不插值法线），宽 width * √2。
+    和 rbox 的区别：rbox 的圆角由 2–3 段 1 cm 宽的窄面组成、法线平滑过渡，远看一个像素里挤着几段，明暗带（受光 → 背光）落在亚像素的一条上，读成一排点；
+    单段倒角每面 4 cm 左右，在 10 m 处约 2–3 个像素，颜色稳定。用于台面（第 6 轮验收：台面前沿的点状亮线）。size 的最小边要 > 2 × width。"""
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1.0, matrix=Matrix.Translation(center) @ Matrix.Diagonal((size[0], size[1], size[2], 1.0)))
+    bmesh.ops.bevel(bm, geom=list(bm.edges), offset=width, offset_type="OFFSET", segments=1, profile=0.5, affect="EDGES")
+    # 长边每 max_seg 一刀：台面 12.4 m 长，一个四边形要跨半个画面，三角形插值的世界坐标 / 阴影坐标误差大，受光边缘上有个别像素的帧哈希每隔几帧差 1 级
+    long_edges = [e for e in bm.edges if abs(e.verts[0].co.x - e.verts[1].co.x) > max_seg]
+    if long_edges:
+        longest = max(abs(e.verts[0].co.x - e.verts[1].co.x) for e in long_edges)
+        bmesh.ops.subdivide_edges(bm, edges=long_edges, cuts=int(longest // max_seg), use_grid_fill=True)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return mesh_object(name, bm, slot, 40.0)
 
 
 def cyl(name, radius, height, center, slot, verts=20, bevel=0.01, radius_top=None, rot=(0.0, 0.0, 0.0)):

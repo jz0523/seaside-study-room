@@ -201,6 +201,8 @@ export const TRIM = {
     battenPitch: 0.6,
     capHeight: 0.04,
     capProud: 0.035,
+    /** 台面两端之外这么远（m）以内不放板条：台面把板条的中段挡住，只剩顶上 2 cm 露在台面上方，读成一个深色小方块（第 6 轮验收）。 */
+    counterEndClear: 0.5,
   },
   /** 踢脚线（没有墙裙的休息室）。 */
   baseboard: { height: 0.12, proud: 0.02, minRun: 0.1 },
