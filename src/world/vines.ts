@@ -77,17 +77,19 @@ export function vineLeaves(layout: Layout): Leaf[] {
     }
   }
 
-  // 垂下的藤条：从藤架前沿往下，每 strandStep 一片叶，叶子最低点不低于 strandMinY；x 取窗洞左右两侧各三分之一（避开正中）
+  // 垂下的藤条，成簇：每扇窗 clumps 个簇心（窗洞内均匀），strands 条藤按簇心 ± clumpSpread 分布；
+  // 每条藤从藤架前沿往下，每 strandStep 一片叶，长度随机（最长到 strandMinY，叶子最低点不低于它）。成簇比均匀散布更像垂挂的枝叶。
   for (const o of windowsOf(layout)) {
-    const w = o.to - o.from;
+    const centers = Array.from({ length: VINES.clumps }, () => o.from + 0.15 + rnd() * (o.to - o.from - 0.3));
     for (let k = 0; k < VINES.strands; k++) {
-      const left = k % 2 === 0;
-      const x = left ? o.from + (rnd() * w) / 3 : o.to - (rnd() * w) / 3;
+      const x = centers[k % VINES.clumps]! + (rnd() * 2 - 1) * VINES.clumpSpread;
       const z = outer + VINES.strandZ;
-      for (let y = VINES.y - 0.1; ; y -= VINES.strandStep) {
-        const s = 1 + rnd() * 0.3;
+      const reach = 0.45 + rnd() * 0.55; // 这条藤垂到最大长度的几分之几
+      const yEnd = VINES.y - (VINES.y - 0.04 - VINES.strandMinY) * reach;
+      for (let y = VINES.y - 0.04; y >= yEnd; y -= VINES.strandStep) {
+        const s = VINES.strandScale[0] + rnd() * (VINES.strandScale[1] - VINES.strandScale[0]);
         const leaf: Leaf = {
-          center: { x: x + (rnd() - 0.5) * 0.08, y, z: z + (rnd() - 0.5) * 0.1 },
+          center: { x: x + (rnd() - 0.5) * 0.1, y, z: z + (rnd() - 0.5) * 0.1 },
           half: { x: (LEAF_L / 2) * s, y: LEAF_T / 2, z: (LEAF_W / 2) * s },
           yaw: rnd() * Math.PI * 2,
           tilt: rad((rnd() * 2 - 1) * 15),

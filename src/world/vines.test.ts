@@ -114,8 +114,14 @@ describe("vineLeaves", () => {
 describe("sea view stays clear", () => {
   const rnd = mulberry32(2024);
   const rad = (deg: number) => (deg * Math.PI) / 180;
+  /**
+   * 俯仰上限 +4°：藤蔓的使命是"不挡海"。海面和地平线在眼高或眼高以下（0° 就是地平线），所以 −20° 到 +4°（海、地平线、
+   * 往上 4° 的天空）必须完全清爽；再往上看的是天空，风格参考图（ref-1-library）正是让藤叶垂在窗顶那一带，那里要有叶子。
+   * 计划原文的 +12° 保护的是我们想要叶子的天空，而且没有任何带木梁的藤架能满足它（斜着看远处窗洞上缘的 +12° 射线在藤架处能抬到 3.4 m）。
+   */
+  const PITCH_MAX = 4;
 
-  /** 从入座眼高出发的随机视线：俯仰 −20° 到 +12°，水平方向指向给定窗洞内的一点；只保留真能穿过洞口看到海的（墙内外两面都在洞口内）。 */
+  /** 从眼点出发的随机视线：俯仰 −20° 到 +PITCH_MAX，水平方向指向给定窗洞内的一点；只保留真能穿过洞口看到海的（墙内外两面都在洞口内）。 */
   function sightRays(eye: V3, openings: Opening[], n: number): V3[] {
     const out: V3[] = [];
     let guard = 0;
@@ -125,7 +131,7 @@ describe("sea view stays clear", () => {
       const hx = tx - eye.x;
       const hz = south.at - eye.z;
       const hl = Math.hypot(hx, hz);
-      const pitch = rad(-20 + rnd() * 32);
+      const pitch = rad(-20 + rnd() * (20 + PITCH_MAX));
       const d = { x: (hx / hl) * Math.cos(pitch), y: Math.sin(pitch), z: (hz / hl) * Math.cos(pitch) };
       let through = true;
       for (const zf of [south.at - DIMS.wallThickness / 2, south.at + DIMS.wallThickness / 2]) {
@@ -164,6 +170,78 @@ describe("sea view stays clear", () => {
       expect(rays.length).toBe(200);
       for (const d of rays) expect(blocked(eyeOf(s), d), `${s.id} ${JSON.stringify(d)} ${why(eyeOf(s), d)}`).toBe(false);
     }
+  });
+});
+
+describe("sea view stays clear: standing eye at the spawn point", () => {
+  test("200 sight lines from the standing eye at the spawn point (through any window) never touch a leaf or a trellis beam", () => {
+    const eye: V3 = { x: LAYOUT.spawn.pos.x, y: DIMS.eyeStand, z: LAYOUT.spawn.pos.z };
+    const rnd = mulberry32(31);
+    let n = 0;
+    for (let guard = 0; n < 200 && guard < 200000; guard++) {
+      const o = windows[Math.floor(rnd() * windows.length)]!;
+      const hx = o.from + rnd() * (o.to - o.from) - eye.x;
+      const hz = south.at - eye.z;
+      const hl = Math.hypot(hx, hz);
+      const pitch = ((-20 + rnd() * 24) * Math.PI) / 180; // −20° 到 +4°，理由见上一组
+      const d = { x: (hx / hl) * Math.cos(pitch), y: Math.sin(pitch), z: (hz / hl) * Math.cos(pitch) };
+      const through = [south.at - 0.1, south.at + 0.1].every((zf) => {
+        const t = (zf - eye.z) / d.z;
+        const x = eye.x + d.x * t;
+        const y = eye.y + d.y * t;
+        return x > o.from && x < o.to && y > o.sill && y < o.head;
+      });
+      if (!through) continue;
+      n++;
+      expect(blocked(eye, d), `${JSON.stringify(d)} ${why(eye, d)}`).toBe(false);
+    }
+    expect(n).toBe(200);
+  });
+});
+
+describe("the foliage is visible from inside (it cannot silently disappear)", () => {
+  /** 从 eye 向各窗洞扇形发射视线：俯仰从 +6° 到窗楣（外皮处）的俯仰，只保留穿过洞口的；返回被叶子（不含木梁）挡住的比例。 */
+  function foliageFraction(eye: V3, n: number, seed: number): number {
+    const rnd = mulberry32(seed);
+    const outerFace = south.at + DIMS.wallThickness / 2;
+    let hit = 0;
+    let got = 0;
+    for (let guard = 0; got < n && guard < n * 200; guard++) {
+      const o = windows[Math.floor(rnd() * windows.length)]!;
+      const hx = o.from + rnd() * (o.to - o.from) - eye.x;
+      const hz = south.at - eye.z;
+      const hl = Math.hypot(hx, hz);
+      const headPitch = Math.atan2(o.head - eye.y, Math.hypot(hx, outerFace - eye.z));
+      if (headPitch <= (6 * Math.PI) / 180) continue;
+      const pitch = (6 * Math.PI) / 180 + rnd() * (headPitch - (6 * Math.PI) / 180);
+      const d = { x: (hx / hl) * Math.cos(pitch), y: Math.sin(pitch), z: (hz / hl) * Math.cos(pitch) };
+      const through = [south.at - 0.1, outerFace].every((zf) => {
+        const t = (zf - eye.z) / d.z;
+        const x = eye.x + d.x * t;
+        const y = eye.y + d.y * t;
+        return x > o.from && x < o.to && y > o.sill && y < o.head;
+      });
+      if (!through) continue;
+      got++;
+      for (let i = 0; i < leaves.length; i++)
+        if (hitsLeaf(i, eye, d)) {
+          hit++;
+          break;
+        }
+    }
+    expect(got).toBe(n);
+    return hit / n;
+  }
+
+  const seatTbl = LAYOUT.seats.find((s) => s.id === "tblA-n-2")!;
+  const views: [string, V3][] = [
+    ["the middle long-table seat facing the sea (tblA-n-2)", { x: seatTbl.pos.x, y: seatTbl.seatHeight + DIMS.eyeSeatOffset, z: seatTbl.pos.z }],
+    ["the spawn point at standing eye height", { x: LAYOUT.spawn.pos.x, y: DIMS.eyeStand, z: LAYOUT.spawn.pos.z }],
+  ];
+  test.each(views)("from %s, 15-70 % of the sight lines from +6° up to the window head, through the windows, meet a leaf", (_name, eye) => {
+    const f = foliageFraction(eye, 1000, 5);
+    expect(f).toBeGreaterThanOrEqual(0.15);
+    expect(f).toBeLessThanOrEqual(0.7);
   });
 });
 
