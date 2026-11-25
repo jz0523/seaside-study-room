@@ -63,7 +63,7 @@ export const NO_OUTLINE_SLOTS: ReadonlySet<SlotName> = SHEER_SLOTS;
 export const FLAT = {
   skyTop: 0x6cb5fa,
   skyHorizon: 0xbcdaf6,
-  cloud: 0xf0ecea,
+  cloud: 0xfaf7f2,
   cloudShade: 0xd8e0ee,
   seaFar: 0x4eb8ec,
   seaMid: 0x63cae7,

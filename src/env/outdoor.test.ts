@@ -2,47 +2,114 @@ import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { STILL_T } from "./clock";
 import { FLAT } from "./palette";
-import { SHORE } from "../layout";
+import { LAYOUT, SHORE } from "../layout";
 import { SEA_LEVEL, beachHeight, washAt } from "./shore";
 import {
   CLOUD_ASPECT,
+  CLOUD_ATLAS,
+  CLOUD_BASE_WAVE,
   CLOUD_BASE_Y,
   CLOUD_FIELD,
+  CLOUD_FRAG,
+  CLOUD_LARGE,
+  CLOUD_MIN_ELEVATION,
   CLOUD_SEED,
   CLOUD_SHAPES,
+  CLOUD_SMALL,
   CLOUD_TEX,
+  CLOUD_VERT,
+  LARGE_SHAPES,
   SAND_FRAG,
   SEA_FRAG,
   SKY_FRAG,
   cloudAt,
+  cloudAtlasPixels,
+  cloudGeometry,
   cloudLayout,
   cloudPixels,
   cloudShape,
   createOutdoor,
-  injectCloudFragment,
   sandGeometry,
 } from "./outdoor";
 
 describe("clouds", () => {
+  const spawn = { x: LAYOUT.spawn.pos.x, y: 1.2, z: LAYOUT.spawn.pos.z };
+  /** 云平底中心从出生点附近（眼高 1.2 m）看的仰角（度）。 */
+  const baseElevation = (c: ReturnType<typeof cloudLayout>[number], t: number) => {
+    const d = Math.hypot(cloudAt(c, t) - spawn.x, c.z - spawn.z);
+    return (Math.atan2(c.y - spawn.y, d) * 180) / Math.PI;
+  };
+  const isSmall = (c: { shape: number }) => c.shape >= LARGE_SHAPES;
+  const SEEDS = [7, 8, 99, CLOUD_SEED];
+
   it("lays out the same clouds for the same seed", () => {
     expect(cloudLayout(7)).toEqual(cloudLayout(7));
     expect(cloudLayout(7)).not.toEqual(cloudLayout(8));
   });
-  it("keeps every cloud above the horizon band and south of the building", () => {
-    for (const seed of [7, 8, 99, CLOUD_SEED]) {
-      for (const c of cloudLayout(seed)) {
-        expect(c.y).toBeGreaterThanOrEqual(CLOUD_FIELD.yMin);
-        expect(c.y).toBeLessThanOrEqual(CLOUD_FIELD.yMax);
-        expect(c.z).toBeGreaterThanOrEqual(CLOUD_FIELD.zMin);
-        expect(c.z).toBeLessThanOrEqual(CLOUD_FIELD.zMax);
-        expect(c.width).toBeGreaterThan(20);
+  it("has 14–18 clouds in two size classes: a few large ones and a band of small ones about a third as wide", () => {
+    expect(CLOUD_FIELD.count).toBeGreaterThanOrEqual(14);
+    expect(CLOUD_FIELD.count).toBeLessThanOrEqual(18);
+    for (const seed of SEEDS) {
+      const all = cloudLayout(seed);
+      expect(all).toHaveLength(CLOUD_FIELD.count);
+      const small = all.filter(isSmall);
+      const large = all.filter((c) => !isSmall(c));
+      expect(large).toHaveLength(CLOUD_FIELD.large);
+      expect(small.length).toBeGreaterThan(large.length);
+      const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
+      const ratio = mean(small.map((c) => c.width)) / mean(large.map((c) => c.width));
+      expect(ratio).toBeGreaterThan(0.25);
+      expect(ratio).toBeLessThan(0.42);
+      for (const c of large) {
+        expect(c.width).toBeGreaterThanOrEqual(CLOUD_LARGE.wMin);
+        expect(c.width).toBeLessThanOrEqual(CLOUD_LARGE.wMax);
+        expect(c.y).toBeGreaterThanOrEqual(CLOUD_LARGE.yMin);
+        expect(c.y).toBeLessThanOrEqual(CLOUD_LARGE.yMax);
+        expect(c.z).toBeGreaterThanOrEqual(CLOUD_LARGE.zMin);
+        expect(c.z).toBeLessThanOrEqual(CLOUD_LARGE.zMax);
+      }
+      for (const c of small) {
+        expect(c.width).toBeGreaterThanOrEqual(CLOUD_SMALL.wMin);
+        expect(c.width).toBeLessThanOrEqual(CLOUD_SMALL.wMax);
+        expect(c.y).toBeGreaterThanOrEqual(CLOUD_SMALL.yMin);
+        expect(c.y).toBeLessThanOrEqual(CLOUD_SMALL.yMax);
+        expect(c.z).toBeGreaterThanOrEqual(CLOUD_SMALL.zMin);
+        expect(c.z).toBeLessThanOrEqual(CLOUD_SMALL.zMax);
+      }
+      for (const c of all) {
         expect(c.speed).toBeGreaterThanOrEqual(0.25);
         expect(c.speed).toBeLessThanOrEqual(0.6);
         expect(c.x).toBeGreaterThanOrEqual(CLOUD_FIELD.xMin);
         expect(c.x).toBeLessThan(CLOUD_FIELD.xMax);
       }
     }
-    expect(cloudLayout(7)).toHaveLength(CLOUD_FIELD.count);
+  });
+  it("uses at least 6 distinct shapes, and no two neighbouring clouds of a class share one", () => {
+    for (const seed of SEEDS) {
+      const all = cloudLayout(seed);
+      expect(new Set(all.map((c) => c.shape)).size).toBeGreaterThanOrEqual(6);
+      for (const group of [all.filter(isSmall), all.filter((c) => !isSmall(c))]) {
+        const sorted = [...group].sort((a, b) => a.x - b.x);
+        for (let i = 1; i < sorted.length; i++) expect(sorted[i]!.shape).not.toBe(sorted[i - 1]!.shape);
+      }
+    }
+  });
+  it("no cloud's base is ever below 2° elevation seen from the spawn point, over the whole drift (the horizon is never touched)", () => {
+    for (const seed of SEEDS) {
+      for (const c of cloudLayout(seed)) {
+        for (let t = 0; t < 4000; t += 37) expect(baseElevation(c, t), `seed ${seed} t ${t}`).toBeGreaterThanOrEqual(CLOUD_MIN_ELEVATION);
+      }
+    }
+  });
+  it("the small clouds form a band 2°–8° above the horizon as seen from the spawn point, at every time", () => {
+    for (const seed of SEEDS) {
+      for (const c of cloudLayout(seed).filter(isSmall)) {
+        for (let t = 0; t < 4000; t += 37) {
+          expect(baseElevation(c, t)).toBeGreaterThanOrEqual(2);
+          expect(baseElevation(c, t)).toBeLessThanOrEqual(8);
+        }
+      }
+    }
   });
   it("drifts east and wraps inside the field", () => {
     const c = cloudLayout(7)[0]!;
@@ -58,13 +125,18 @@ describe("clouds", () => {
 
 describe("cloud shapes", () => {
   for (let s = 0; s < CLOUD_SHAPES; s++) {
-    it(`shape ${s}: neighbouring circles overlap heavily and the flat base is derived from them`, () => {
+    it(`shape ${s}: 5–7 lobes of clearly different sizes that overlap, and the flat base is derived from them`, () => {
       const sh = cloudShape(s);
+      expect(sh.blobs.length).toBeGreaterThanOrEqual(5);
+      expect(sh.blobs.length).toBeLessThanOrEqual(7);
+      const rs = sh.blobs.map((b) => b.r);
+      expect(Math.max(...rs) / Math.min(...rs)).toBeGreaterThanOrEqual(1.6);
       for (let i = 1; i < sh.blobs.length; i++) {
         const a = sh.blobs[i - 1]!;
         const b = sh.blobs[i]!;
-        // 圆心在 x 方向上的步进 ≤ 0.78 个（较小的）半径；归一化是整体缩放，比值不变
-        expect(b.cx - a.cx).toBeLessThanOrEqual(0.78 * Math.min(a.r, b.r) + 1e-9);
+        // 圆心在 x 方向上的步进 ≤ 1.3 个（较小的）半径（一定叠住：< 两个半径之和）；归一化是整体缩放，比值不变
+        expect(b.cx - a.cx).toBeLessThanOrEqual(1.3 * Math.min(a.r, b.r) + 1e-9);
+        expect(b.cx - a.cx).toBeLessThan(a.r + b.r);
         expect(b.cx).toBeGreaterThan(a.cx);
       }
       // 下边 = 最高的圆底，上边 = 最低的圆心，左右 = 最外两个圆心：不是独立取值
@@ -74,18 +146,27 @@ describe("cloud shapes", () => {
       expect(sh.rect.x0).toBeCloseTo(sh.blobs[0]!.cx, 12);
       expect(sh.rect.x1).toBeCloseTo(sh.blobs[sh.blobs.length - 1]!.cx, 12);
       expect(sh.rect.y1).toBeGreaterThan(sh.rect.y0);
-      // 整朵云留在贴图里并有边距
+      // 整朵云（含絮）留在格子里并有边距
       for (const b of sh.blobs) {
         expect(b.cx - b.r).toBeGreaterThan(0.02);
         expect(b.cx + b.r).toBeLessThan(0.98);
       }
+      expect(sh.wisps).toHaveLength(s % 3);
+      for (const w of sh.wisps) {
+        expect(w.cx - w.rx).toBeGreaterThan(0.02);
+        expect(w.cx + w.rx).toBeLessThan(0.98);
+        expect(w.rx).toBeGreaterThan(1.8 * w.ry); // 扁长
+        expect(w.cy - w.ry).toBeGreaterThan(sh.base); // 絮在平底之上
+      }
       expect(sh.top).toBeLessThan(CLOUD_ASPECT - 0.03);
     });
-    it(`shape ${s}: pixels are two palette values, the border is transparent (no rectangular edge) and the base is flat`, () => {
+    it(`shape ${s}: pixels are two palette values, the border is transparent (no rectangular edge), the base is wavy and the shade is only the underside`, () => {
       const { w, h } = CLOUD_TEX;
+      const sh = cloudShape(s);
       const px = cloudPixels(s);
       expect(px.length).toBe(w * h * 4);
       const a = (i: number, j: number) => px[(j * w + i) * 4 + 3]!;
+      const dimAt = (i: number, j: number) => px[(j * w + i) * 4 + 2]! === (FLAT.cloudShade & 255);
       for (let i = 0; i < w; i++) {
         expect(a(i, 0)).toBe(0);
         expect(a(i, h - 1)).toBe(0);
@@ -97,42 +178,125 @@ describe("cloud shapes", () => {
       // 颜色只有两个值（FLAT.cloud / FLAT.cloudShade），透明处也是——采样不会混进黑边
       const seen = new Set<number>();
       let opaque = 0;
+      let dim = 0;
       for (let k = 0; k < px.length; k += 4) {
         seen.add((px[k]! << 16) | (px[k + 1]! << 8) | px[k + 2]!);
-        if (px[k + 3]! >= 128) opaque++;
+        if (px[k + 3]! >= 128) {
+          opaque++;
+          if (px[k + 2]! === (FLAT.cloudShade & 255)) dim++;
+        }
       }
       expect([...seen].sort()).toEqual([FLAT.cloud, FLAT.cloudShade].sort());
-      // 云占贴图的一大块，但不是全部
-      expect(opaque / (w * h)).toBeGreaterThan(0.2);
+      // 云占格子的一大块，但不是全部
+      expect(opaque / (w * h)).toBeGreaterThan(0.15);
       expect(opaque / (w * h)).toBeLessThan(0.7);
-      // 平底：贴图最下面那一行不透明像素（略高于 base 的一行）的数量远多于 base 之下
-      const rowOpaque = (j: number) => {
-        let n = 0;
-        for (let i = 0; i < w; i++) if (a(i, j) >= 128) n++;
-        return n;
-      };
-      const baseRow = Math.round(CLOUD_BASE_Y * w);
-      expect(rowOpaque(baseRow - 6)).toBe(0);
-      expect(rowOpaque(baseRow + 6)).toBeGreaterThan(w * 0.3);
-      // 暗部在下半部：最下面一行不透明像素里暗色占多数，最高处的不透明像素全是亮色
-      const shadeShare = (j: number) => {
-        let dim = 0;
-        let n = 0;
-        for (let i = 0; i < w; i++)
-          if (a(i, j) >= 128) {
-            n++;
-            if (px[(j * w + i) * 4 + 2]! === (FLAT.cloudShade & 255)) dim++;
-          }
-        return n ? dim / n : 0;
-      };
-      expect(shadeShare(baseRow + 6)).toBeGreaterThan(0.7);
-      expect(shadeShare(Math.round(cloudShape(s).top * w) - 8)).toBe(0);
+      // 阴影只在下面约四分之一（按面积：一成多到不到三成；下面的行更宽，所以面积占比比高度占比略大）
+      expect(dim / opaque).toBeGreaterThan(0.12);
+      expect(dim / opaque).toBeLessThan(0.28);
+      // 平底：每一列最低的不透明像素的高度不是一个常数（起伏），幅度不超过 CLOUD_BASE_WAVE 加外缘噪声
+      const bottoms: number[] = [];
+      for (let i = 0; i < w; i++) {
+        let j = 0;
+        while (j < h && a(i, j) < 128) j++;
+        const x = (i + 0.5) / w;
+        if (j < h && sh.blobs.some((b) => Math.abs(x - b.cx) < b.r * 0.6)) bottoms.push((j + 0.5) / w);
+      }
+      expect(bottoms.length).toBeGreaterThan(w * 0.3);
+      const lo = Math.min(...bottoms);
+      const hi = Math.max(...bottoms);
+      expect(hi - lo).toBeGreaterThan(0.006); // 不是尺子线
+      expect(hi - lo).toBeLessThan(CLOUD_BASE_WAVE + 0.026 + 2 / w); // 起伏本身 + 外缘噪声把填缝矩形下沿抬起的最多 0.013 的两倍
+      expect(lo).toBeGreaterThan(sh.base - CLOUD_BASE_WAVE / 2 - 2 / w);
+      // 阴影在下面：平底之上一小段的不透明像素里暗色占多数；阴影的最高点不超过云高的 45 %；云的最高处的不透明像素全是亮色
+      const row = Math.round((sh.base + CLOUD_BASE_WAVE) * w);
+      let low = 0;
+      let lowDim = 0;
+      let maxDimRow = 0;
+      for (let i = 0; i < w; i++) {
+        if (a(i, row) >= 128) {
+          low++;
+          if (dimAt(i, row)) lowDim++;
+        }
+        for (let j = 0; j < h; j++) if (a(i, j) >= 128 && dimAt(i, j)) maxDimRow = Math.max(maxDimRow, j);
+      }
+      expect(low).toBeGreaterThan(w * 0.2);
+      expect(lowDim / low).toBeGreaterThan(0.4);
+      expect(maxDimRow / w).toBeLessThan(sh.base + 0.45 * (sh.top - sh.base));
+      const topRow = Math.round(sh.top * w) - 6;
+      for (let i = 0; i < w; i++) if (a(i, topRow) >= 128) expect(dimAt(i, topRow)).toBe(false);
     });
   }
-  it("the cloud colours come from the palette and the shade is cooler (bluer relative to red) than the lit value", () => {
+  it("the shapes are all different from each other", () => {
+    const keys = Array.from({ length: CLOUD_SHAPES }, (_, s) => JSON.stringify(cloudShape(s)));
+    expect(new Set(keys).size).toBe(CLOUD_SHAPES);
+  });
+  it("the lit colour is white enough (≥ #faf7f2) and the shade is cooler (bluer relative to red) than the lit value", () => {
     const r = (c: number) => (c >> 16) & 255;
     const b = (c: number) => c & 255;
+    expect(r(FLAT.cloud)).toBeGreaterThanOrEqual(0xfa);
     expect(b(FLAT.cloudShade) - r(FLAT.cloudShade)).toBeGreaterThan(b(FLAT.cloud) - r(FLAT.cloud));
+  });
+});
+
+describe("cloud geometry (one merged mesh)", () => {
+  const clouds = cloudLayout(CLOUD_SEED);
+  const g = cloudGeometry(clouds);
+  it("has four vertices and two triangles per cloud, with a per-vertex anchor, speed and shape", () => {
+    expect(g.getAttribute("position").count).toBe(clouds.length * 4);
+    expect(g.getIndex()!.count).toBe(clouds.length * 6);
+    const anchor = g.getAttribute("aAnchor");
+    const shape = g.getAttribute("aShape");
+    clouds.forEach((c, i) => {
+      for (let k = 0; k < 4; k++) {
+        expect(anchor.getX(i * 4 + k)).toBeCloseTo(c.x, 3);
+        expect(anchor.getY(i * 4 + k)).toBeCloseTo(c.y, 3);
+        expect(anchor.getZ(i * 4 + k)).toBeCloseTo(c.z, 3);
+        expect(anchor.getW(i * 4 + k)).toBeCloseTo(c.speed, 5);
+        expect(shape.getX(i * 4 + k)).toBe(c.shape);
+      }
+    });
+  });
+  it("every triangle faces north (−z, toward the building) and the quads have the cloud's width and the cell's aspect", () => {
+    const p = g.getAttribute("position");
+    const idx = g.getIndex()!;
+    for (let i = 0; i < idx.count; i += 3) {
+      const a = new THREE.Vector3().fromBufferAttribute(p, idx.getX(i));
+      const b = new THREE.Vector3().fromBufferAttribute(p, idx.getX(i + 1));
+      const c = new THREE.Vector3().fromBufferAttribute(p, idx.getX(i + 2));
+      expect(b.sub(a).cross(c.sub(a)).z).toBeLessThan(0);
+    }
+    clouds.forEach((c, i) => {
+      const xs = [0, 1, 2, 3].map((k) => p.getX(i * 4 + k));
+      const ys = [0, 1, 2, 3].map((k) => p.getY(i * 4 + k));
+      expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(c.width, 4);
+      expect((Math.max(...ys) - Math.min(...ys)) / c.width).toBeCloseTo(CLOUD_ASPECT, 5);
+      expect(Math.min(...ys)).toBeCloseTo(-CLOUD_BASE_Y * c.width, 4); // 锚点高度 = 平底
+    });
+  });
+  it("flipped clouds are mirrored in u", () => {
+    const uv = g.getAttribute("uv");
+    clouds.forEach((c, i) => {
+      expect(uv.getX(i * 4)).toBe(c.flip ? 1 : 0);
+      expect(uv.getX(i * 4 + 1)).toBe(c.flip ? 0 : 1);
+    });
+    expect(clouds.some((c) => c.flip)).toBe(true);
+    expect(clouds.some((c) => !c.flip)).toBe(true);
+  });
+  it("the atlas holds every shape's cell exactly (cell pixels land at their column / row)", () => {
+    const { w, h } = CLOUD_TEX;
+    const atlas = cloudAtlasPixels();
+    expect(atlas.length).toBe(w * CLOUD_ATLAS.cols * h * CLOUD_ATLAS.rows * 4);
+    for (const s of [0, 5, CLOUD_SHAPES - 1]) {
+      const cell = cloudPixels(s);
+      const c0 = (s % CLOUD_ATLAS.cols) * w;
+      const r0 = Math.floor(s / CLOUD_ATLAS.cols) * h;
+      for (const [i, j] of [[w >> 1, h >> 2], [w >> 2, h >> 1], [w - 40, 30]] as const) {
+        const o = ((r0 + j) * w * CLOUD_ATLAS.cols + c0 + i) * 4;
+        const q = (j * w + i) * 4;
+        expect([...atlas.subarray(o, o + 4)]).toEqual([...cell.subarray(q, q + 4)]);
+      }
+    }
+    expect(CLOUD_ATLAS.cols * CLOUD_ATLAS.rows).toBeGreaterThanOrEqual(CLOUD_SHAPES);
   });
 });
 
@@ -164,45 +328,41 @@ describe("sky and cloud shaders", () => {
     expect(SKY_FRAG).toContain("skyNoise(r2 * q * 4.0 + 7.0)");
     expect(SKY_FRAG).not.toMatch(/sin\s*\(dot/);
   });
-  it("the cloud injection adds the paint code before the opaque output and fails loudly when an anchor is missing", () => {
-    const src = "#include <common>\nvoid main() {\n#include <opaque_fragment>\n}";
-    const out = injectCloudFragment(src);
-    expect(out.indexOf("paintGrain(gl_FragCoord.xy)")).toBeLessThan(out.indexOf("#include <opaque_fragment>"));
-    expect(out).toContain("outgoingLight *= 1.0 + cloudMod * uPaint;");
-    expect(() => injectCloudFragment("void main() {}")).toThrow(/anchor not found/);
+  it("the cloud shaders drift from a shared time uniform and per-vertex speed, discard the transparent texels, and gate paint by uPaint", () => {
+    const span = (CLOUD_FIELD.xMax - CLOUD_FIELD.xMin).toFixed(1);
+    expect(CLOUD_VERT).toContain(`mod(aAnchor.x - ${CLOUD_FIELD.xMin.toFixed(1)} + uTime * aAnchor.w, ${span})`);
+    expect(CLOUD_FRAG).toContain("if (t.a < 0.5) discard;");
+    expect(CLOUD_FRAG).toContain("outgoingLight *= 1.0 + cloudMod * uPaint;");
+    expect(CLOUD_FRAG).toContain("outgoingLight *= 1.0 - 0.04 * uPaint;");
+    expect(CLOUD_FRAG).toContain("#include <colorspace_fragment>");
+    expect(CLOUD_FRAG.indexOf("paintGrain(gl_FragCoord.xy)")).toBeLessThan(CLOUD_FRAG.indexOf("#include <colorspace_fragment>"));
   });
 });
 
 describe("createOutdoor", () => {
-  it("adds one sky dome and one mesh per cloud, shares three textures, and moves the clouds with time", () => {
+  it("adds one sky dome and ONE merged cloud mesh (the clouds cost one draw call), and moves the clouds with time through the shared uniform", () => {
     const scene = new THREE.Scene();
     const outdoor = createOutdoor(scene);
     const sky = scene.children.filter((o) => o.name === "sky");
-    const clouds = scene.children.filter((o): o is THREE.Mesh => o.name === "cloud" && o instanceof THREE.Mesh);
+    const clouds = scene.children.filter((o): o is THREE.Mesh => o.name === "clouds" && o instanceof THREE.Mesh);
     expect(sky).toHaveLength(1);
-    expect(clouds).toHaveLength(CLOUD_FIELD.count);
-    expect(new Set(clouds.map((m) => (m.material as THREE.MeshBasicMaterial).map)).size).toBeLessThanOrEqual(CLOUD_SHAPES);
+    expect(clouds).toHaveLength(1);
     const skyMesh = sky[0] as THREE.Mesh;
     expect(skyMesh.renderOrder).toBe(-1);
     expect(skyMesh.frustumCulled).toBe(false);
     expect((skyMesh.material as THREE.ShaderMaterial).depthWrite).toBe(false);
     expect((skyMesh.material as THREE.ShaderMaterial).side).toBe(THREE.BackSide);
-    // 云朝北（法线 −z），平底在 c.y 之上
-    for (const m of clouds) {
-      const nz = m.geometry.getAttribute("normal");
-      for (let i = 0; i < nz.count; i++) expect(nz.getZ(i)).toBeCloseTo(-1, 6); // 旋转烘进了几何：正面朝 −z（朝建筑）
-      expect((m.material as THREE.MeshBasicMaterial).alphaTest).toBe(0.5);
-      expect((m.material as THREE.MeshBasicMaterial).transparent).toBe(false);
-    }
-    const x0 = clouds.map((m) => m.position.x);
-    outdoor.update(0);
-    const at0 = clouds.map((m) => m.position.x);
+    const cm = clouds[0]!.material as THREE.ShaderMaterial;
+    expect(clouds[0]!.frustumCulled).toBe(false);
+    expect(cm.transparent).toBe(false);
+    expect(clouds[0]!.geometry.getAttribute("position").count).toBe(CLOUD_FIELD.count * 4);
+    // 整个场景里云只有一个网格、一个材质
+    expect(scene.children.filter((o) => o.name.startsWith("cloud"))).toHaveLength(1);
+    expect(cm.uniforms.uTime!.value).toBe(0);
     outdoor.update(STILL_T);
-    const atStill = clouds.map((m) => m.position.x);
-    expect(atStill).not.toEqual(at0);
+    expect(cm.uniforms.uTime!.value).toBe(STILL_T);
     outdoor.update(STILL_T);
-    expect(clouds.map((m) => m.position.x)).toEqual(atStill); // 同一个 t 同一个位置：冻结就是不变
-    expect(x0).toHaveLength(CLOUD_FIELD.count);
+    expect(cm.uniforms.uTime!.value).toBe(STILL_T); // 同一个 t 同一个位置：冻结就是不变
   });
   it("the sky follows the camera so it has no parallax", () => {
     const scene = new THREE.Scene();

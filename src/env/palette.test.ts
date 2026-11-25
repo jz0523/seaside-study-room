@@ -77,6 +77,10 @@ describe("palette contract", () => {
     expect(luma(FLAT.sandWet)).toBeLessThan(luma(FLAT.sandDry));
     expect(luma(FLAT.cloudShade)).toBeLessThan(luma(FLAT.cloud));
   });
+  it("reference — the clouds are near-white (the lit colour is bright enough before the paint layer darkens it)", () => {
+    expect(luma(FLAT.cloud)).toBeGreaterThanOrEqual(245);
+    expect(Math.max(...Object.values(rgb(FLAT.cloud)))).toBeLessThanOrEqual(250);
+  });
   it("reference — the ink line is a warm dark brown", () => {
     const o = rgb(FLAT.outline);
     expect(o.r).toBeGreaterThan(o.g);
