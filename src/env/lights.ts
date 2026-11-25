@@ -41,6 +41,7 @@ export type Aabb = { min: V3; max: V3 };
  *     要等再设一次 renderer.shadowMap.needsUpdate = true 才会投影 / 受影。
  * 要让盒子外的东西参与阴影：把传给 createLights 的包围盒扩大到把它们包进去（例如与树的包围盒取并集），
  * 代价是像素变大（像素边长 = 盒子在光空间里的长边 / 贴图长边），偏移也随之按像素变大（见 SHADOW_BIAS_TEXELS）。
+ * 窗外的藤架就是这样并进来的：它在南墙以南、朝太阳一侧，不并进来就会被近平面裁掉，一片叶影都没有（见 unionBounds、world/vines.ts 的 vinesBounds）。
  */
 export function buildingBounds(layout: Layout): Aabb {
   const half = DIMS.wallThickness / 2;
@@ -53,6 +54,14 @@ export function buildingBounds(layout: Layout): Aabb {
   }
   const top = Math.max(...layout.walls.map((w) => w.height), ...layout.rooms.map((r) => (r.ceiling === null ? 0 : r.ceiling + DIMS.ceilingSlab)));
   return { min: { x: Math.min(...xs), y: 0, z: Math.min(...zs) }, max: { x: Math.max(...xs), y: top, z: Math.max(...zs) } };
+}
+
+/** 两个包围盒的并集：把盒外的投影体（例如藤架）并进阴影相机的覆盖范围。 */
+export function unionBounds(a: Aabb, b: Aabb): Aabb {
+  return {
+    min: { x: Math.min(a.min.x, b.min.x), y: Math.min(a.min.y, b.min.y), z: Math.min(a.min.z, b.min.z) },
+    max: { x: Math.max(a.max.x, b.max.x), y: Math.max(a.max.y, b.max.y), z: Math.max(a.max.z, b.max.z) },
+  };
 }
 
 /** 太阳阴影相机的取景：光源位置 / 目标 / 上方向，正交视锥的六个面（光空间，米），阴影贴图尺寸和一个贴图像素在世界里的边长。 */

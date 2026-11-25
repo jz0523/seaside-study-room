@@ -3,12 +3,13 @@ import { LAYOUT } from "../layout";
 import { FLAT } from "../env/palette";
 import { type Animated } from "../env/clock";
 import { NO_OUTDOOR, createOutdoor } from "../env/outdoor";
-import { buildingBounds, createLights, type Lights } from "../env/lights";
+import { buildingBounds, createLights, unionBounds, type Lights } from "../env/lights";
 import { createRenderer } from "../env/renderer";
 import { buildGraybox } from "../world/graybox";
 import { createHoverRing } from "../world/hover";
 import { buildRefScene } from "../world/refscene";
 import { buildShell, type Shell } from "../world/shell";
+import { buildVines, vinesBounds } from "../world/vines";
 import { createPlaceholderAvatar, type PlaceholderAvatar } from "../avatar/placeholder";
 import { refPlacement, type RefPlacement } from "./probes";
 
@@ -38,7 +39,10 @@ export function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boolean }
   // 参考场景只量灯光：不要天空球和云（背景保持纯色，颜色门的统计不受影响）
   const outdoor = opts.refMode ? NO_OUTDOOR : createOutdoor(scene);
   // 阴影贴图长边 4096，但不超过这块 GPU 的纹理上限（超了 three 会悄悄裁掉一边，像素不再是正方形）。
-  const lights = createLights(scene, buildingBounds(LAYOUT), { maxMapSize: Math.min(4096, renderer.capabilities.maxTextureSize) });
+  // 非参考模式：窗外的藤架在南墙以南、朝太阳一侧，在建筑包围盒之外，要并进阴影相机的覆盖范围，叶影才会落到地板上。
+  // 参考模式不建藤架，也不并包围盒：参考场景的阴影拟合和灯光门的读数保持原样。
+  const bounds = opts.refMode ? buildingBounds(LAYOUT) : unionBounds(buildingBounds(LAYOUT), vinesBounds(LAYOUT));
+  const lights = createLights(scene, bounds, { maxMapSize: Math.min(4096, renderer.capabilities.maxTextureSize) });
 
   // ── 内容层 ──
   const shell = buildShell(LAYOUT);
@@ -48,6 +52,7 @@ export function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boolean }
   const graybox = built?.mesh ?? null;
   if (built) scene.add(built.mesh, built.outline);
   if (opts.refMode) scene.add(buildRefScene(ref));
+  else scene.add(buildVines(LAYOUT));
   const avatar = createPlaceholderAvatar();
   if (!opts.refMode) scene.add(avatar.group);
   const ring = createHoverRing();
