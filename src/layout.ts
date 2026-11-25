@@ -255,7 +255,7 @@ function seat(
 }
 
 /** 每扇南窗两个座位：窗中心 ± 0.55 m，由开口推出。 */
-const LIB_SOUTH_OPENINGS = [win(0.7, 3.3), win(4.0, 6.6), win(7.4, 10.0), win(10.7, 13.3)];
+const LIB_SOUTH_OPENINGS = [win(0.72, 3.32), win(4.04, 6.64), win(7.36, 9.96), win(10.68, 13.28)];
 const windowSeats = LIB_SOUTH_OPENINGS.flatMap((o, i) => {
   const c = (o.from + o.to) / 2;
   return [-0.55, 0.55].map((dx, k) => seat(`win-${i * 2 + k + 1}`, "study", "win", "chairLow", c + dx, 8.85, SEA, 0.65));
@@ -297,7 +297,7 @@ const LIB_COUNTER = rect(0.8, 9.25, 13.2, 9.9);
  * 窗帘：下边缘 y = 0.76（墙裙压条 0.72 之上），挂在窗帘杆（TRIM.rod.y = 3.08）下；
  *   z = 墙内皮 − 0.10：厚 0.143 的窗帘背面离墙 ≥ 2.8 cm（阴影规则：不贴着墙又不插进墙），杆（z 中心 − 0.08）穿过布的上沿；
  *   外缘压在窗间墙上，内缘伸进窗洞 curtainReach = 0.30 m（窗帘包围盒总宽 0.656：多出的宽度全部落在窗间墙一侧）；
- *   0.7 m 宽的窗间墙前，相邻两幅窗帘正好在墙的中线相接（包围盒重叠 1.2 cm）；0.8 m 宽的那一道中线两边各留 4 cm 墙面。
+ *   三道窗间墙和两端边距都是 0.72 m（窗 0.72–3.32 / 4.04–6.64 / 7.36–9.96 / 10.68–13.28）：相邻两幅窗帘在墙的中线相接，中间留 0.8 cm 墙缝（≤ 1 cm 读作相接）。
  * 台面上的东西 y = DIMS.tableHeight；z = 台面中线偏后（9.55）：站在窗帘正前方（窗帘前表面 9.73），与窗帘错开 ≥ 2 cm，
  *   台灯顶（0.66 + 0.49 = 1.15）高于窗帘下沿（0.76），所以必须在 z 上错开：灯的黄铜圈半径 0.172 → 后沿 9.722，窗帘前表面 ≥ 9.74。
  * 高的东西（台灯 0.49、花瓶 0.49）放在窗间墙正前方（灯）和台面两端（瓶），离每个座位 ≥ 0.45 m，不挡坐着看海的视线；
@@ -337,7 +337,7 @@ export const LAYOUT: Layout = {
   walls: [
     { id: "lib-n", axis: "x", at: 0, from: 0, to: 14, height: 3.6, openings: [] },
     { id: "lib-w", axis: "z", at: 0, from: 0, to: 10, height: 3.6, openings: [] },
-    { id: "lib-s", axis: "x", at: 10, from: 0, to: 14, height: 3.6, openings: [win(0.7, 3.3, LIB_SILL), win(4.0, 6.6, LIB_SILL), win(7.4, 10.0, LIB_SILL), win(10.7, 13.3, LIB_SILL)] },
+    { id: "lib-s", axis: "x", at: 10, from: 0, to: 14, height: 3.6, openings: LIB_SOUTH_OPENINGS.map((o) => win(o.from, o.to, LIB_SILL)) },
     { id: "mid", axis: "z", at: 14, from: 0, to: 10, height: 3.6, openings: [door(3.5, 5.9, 2.4), win(7.2, 9.4)] },
     { id: "lounge-n", axis: "x", at: 0, from: 14, to: 23, height: 3.6, openings: [] },
     { id: "lounge-e", axis: "z", at: 23, from: 0, to: 6.5, height: 3.6, openings: [] },

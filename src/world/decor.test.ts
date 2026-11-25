@@ -92,7 +92,7 @@ describe("decor (window wall)", () => {
       }
   });
 
-  it("4c. at a pier the two curtain panels meet at the pier's centre line: they touch or overlap by <= 2 cm on 0.7 m piers; the 0.8 m pier keeps a wall gap of <= 10 cm", () => {
+  it("4c. all three piers are equal and at each the two curtain panels meet at the centre line: wall gap <= 1 cm or overlap <= 2 cm", () => {
     const pierGap: { w: number; gap: number }[] = [];
     for (let i = 0; i + 1 < windows.length; i++) {
       const l = footprint(curtains.find((d) => d.id === `curtain-l-${i + 1}`)!);
@@ -103,10 +103,13 @@ describe("decor (window wall)", () => {
       expect(overlapX, `pier ${i + 1} overlap`).toBeLessThanOrEqual(0.02 + 1e-9);
       expect(l.x1, `pier ${i + 1} left panel reaches the centre line`).toBeGreaterThanOrEqual(centre - 0.05);
       pierGap.push({ w: pierW, gap: -overlapX });
-      if (pierW < 0.75) expect(overlapX, `pier ${i + 1} (${pierW.toFixed(2)} m) has no wall showing`).toBeGreaterThanOrEqual(0);
-      else expect(-overlapX).toBeLessThanOrEqual(0.1 + 1e-9);
+      expect(-overlapX, `pier ${i + 1} (${pierW.toFixed(2)} m) wall gap`).toBeLessThanOrEqual(0.01 + 1e-9);
     }
     expect(pierGap).toHaveLength(3);
+    // 三道窗间墙等宽，两端边距也一样（0.72 m）
+    expect(new Set(pierGap.map((p) => p.w.toFixed(3))).size).toBe(1);
+    expect(windows[0]!.from).toBeCloseTo(0.72, 6);
+    expect(14 - windows[3]!.to).toBeCloseTo(0.72, 6);
   });
 
   it("4b. curtains hang clear of the wall: back face >= 2 cm from the wall, bottom at 0.76, top at the rod", () => {

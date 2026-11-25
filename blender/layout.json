@@ -78,29 +78,29 @@
       "openings": [
         {
           "kind": "window",
-          "from": 0.7,
-          "to": 3.3,
+          "from": 0.72,
+          "to": 3.32,
           "sill": 0.7,
           "head": 3
         },
         {
           "kind": "window",
-          "from": 4,
-          "to": 6.6,
+          "from": 4.04,
+          "to": 6.64,
           "sill": 0.7,
           "head": 3
         },
         {
           "kind": "window",
-          "from": 7.4,
-          "to": 10,
+          "from": 7.36,
+          "to": 9.96,
           "sill": 0.7,
           "head": 3
         },
         {
           "kind": "window",
-          "from": 10.7,
-          "to": 13.3,
+          "from": 10.68,
+          "to": 13.28,
           "sill": 0.7,
           "head": 3
         }
@@ -414,12 +414,12 @@
       "group": "win",
       "fixture": "chairLow",
       "pos": {
-        "x": 1.45,
+        "x": 1.47,
         "z": 8.85
       },
       "yaw": 0,
       "approach": {
-        "x": 1.45,
+        "x": 1.47,
         "z": 8.2
       },
       "seatHeight": 0.4
@@ -430,12 +430,12 @@
       "group": "win",
       "fixture": "chairLow",
       "pos": {
-        "x": 2.55,
+        "x": 2.57,
         "z": 8.85
       },
       "yaw": 0,
       "approach": {
-        "x": 2.55,
+        "x": 2.57,
         "z": 8.2
       },
       "seatHeight": 0.4
@@ -446,12 +446,12 @@
       "group": "win",
       "fixture": "chairLow",
       "pos": {
-        "x": 4.75,
+        "x": 4.79,
         "z": 8.85
       },
       "yaw": 0,
       "approach": {
-        "x": 4.75,
+        "x": 4.79,
         "z": 8.2
       },
       "seatHeight": 0.4
@@ -462,12 +462,12 @@
       "group": "win",
       "fixture": "chairLow",
       "pos": {
-        "x": 5.85,
+        "x": 5.89,
         "z": 8.85
       },
       "yaw": 0,
       "approach": {
-        "x": 5.85,
+        "x": 5.89,
         "z": 8.2
       },
       "seatHeight": 0.4
@@ -478,12 +478,12 @@
       "group": "win",
       "fixture": "chairLow",
       "pos": {
-        "x": 8.15,
+        "x": 8.11,
         "z": 8.85
       },
       "yaw": 0,
       "approach": {
-        "x": 8.15,
+        "x": 8.11,
         "z": 8.2
       },
       "seatHeight": 0.4
@@ -494,12 +494,12 @@
       "group": "win",
       "fixture": "chairLow",
       "pos": {
-        "x": 9.25,
+        "x": 9.21,
         "z": 8.85
       },
       "yaw": 0,
       "approach": {
-        "x": 9.25,
+        "x": 9.21,
         "z": 8.2
       },
       "seatHeight": 0.4
@@ -510,12 +510,12 @@
       "group": "win",
       "fixture": "chairLow",
       "pos": {
-        "x": 11.45,
+        "x": 11.43,
         "z": 8.85
       },
       "yaw": 0,
       "approach": {
-        "x": 11.45,
+        "x": 11.43,
         "z": 8.2
       },
       "seatHeight": 0.4
@@ -526,12 +526,12 @@
       "group": "win",
       "fixture": "chairLow",
       "pos": {
-        "x": 12.55,
+        "x": 12.53,
         "z": 8.85
       },
       "yaw": 0,
       "approach": {
-        "x": 12.55,
+        "x": 12.53,
         "z": 8.2
       },
       "seatHeight": 0.4
@@ -1008,7 +1008,7 @@
       "id": "curtain-l-1",
       "asset": "curtain_l",
       "pos": {
-        "x": 3.328,
+        "x": 3.348,
         "z": 9.8
       },
       "y": 0.76,
@@ -1018,7 +1018,7 @@
       "id": "curtain-r-1",
       "asset": "curtain_r",
       "pos": {
-        "x": 0.672,
+        "x": 0.692,
         "z": 9.8
       },
       "y": 0.76,
@@ -1028,7 +1028,7 @@
       "id": "books-1",
       "asset": "book_stack",
       "pos": {
-        "x": 2.12,
+        "x": 2.14,
         "z": 9.55
       },
       "y": 0.66,
@@ -1038,7 +1038,7 @@
       "id": "curtain-l-2",
       "asset": "curtain_l",
       "pos": {
-        "x": 6.628,
+        "x": 6.668,
         "z": 9.8
       },
       "y": 0.76,
@@ -1048,7 +1048,7 @@
       "id": "curtain-r-2",
       "asset": "curtain_r",
       "pos": {
-        "x": 3.972,
+        "x": 4.012,
         "z": 9.8
       },
       "y": 0.76,
@@ -1058,7 +1058,7 @@
       "id": "books-2",
       "asset": "book_stack",
       "pos": {
-        "x": 5.18,
+        "x": 5.22,
         "z": 9.55
       },
       "y": 0.66,
@@ -1068,7 +1068,7 @@
       "id": "curtain-l-3",
       "asset": "curtain_l",
       "pos": {
-        "x": 10.028,
+        "x": 9.988,
         "z": 9.8
       },
       "y": 0.76,
@@ -1078,7 +1078,7 @@
       "id": "curtain-r-3",
       "asset": "curtain_r",
       "pos": {
-        "x": 7.372,
+        "x": 7.332,
         "z": 9.8
       },
       "y": 0.76,
@@ -1088,7 +1088,7 @@
       "id": "books-3",
       "asset": "book_stack",
       "pos": {
-        "x": 8.82,
+        "x": 8.78,
         "z": 9.55
       },
       "y": 0.66,
@@ -1098,7 +1098,7 @@
       "id": "curtain-l-4",
       "asset": "curtain_l",
       "pos": {
-        "x": 13.328,
+        "x": 13.308,
         "z": 9.8
       },
       "y": 0.76,
@@ -1108,7 +1108,7 @@
       "id": "curtain-r-4",
       "asset": "curtain_r",
       "pos": {
-        "x": 10.672,
+        "x": 10.652,
         "z": 9.8
       },
       "y": 0.76,
@@ -1118,7 +1118,7 @@
       "id": "books-4",
       "asset": "book_stack",
       "pos": {
-        "x": 11.88,
+        "x": 11.86,
         "z": 9.55
       },
       "y": 0.66,
@@ -1128,7 +1128,7 @@
       "id": "lamp-1",
       "asset": "lamp_brass",
       "pos": {
-        "x": 3.65,
+        "x": 3.68,
         "z": 9.55
       },
       "y": 0.66,
@@ -1148,7 +1148,7 @@
       "id": "lamp-3",
       "asset": "lamp_brass",
       "pos": {
-        "x": 10.35,
+        "x": 10.32,
         "z": 9.55
       },
       "y": 0.66,

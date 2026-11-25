@@ -144,7 +144,7 @@ describe("critic round 1 decisions", () => {
     }
     for (const o of libS.openings)
       expect(winSeats.filter((s) => s.pos.x >= o.from && s.pos.x <= o.to), `${o.from}-${o.to}`).toHaveLength(2);
-    expect(winSeats.map((s) => s.pos.x)).toEqual([1.45, 2.55, 4.75, 5.85, 8.15, 9.25, 11.45, 12.55]);
+    expect(winSeats.map((s) => s.pos.x)).toEqual([1.47, 2.57, 4.79, 5.89, 8.11, 9.21, 11.43, 12.53]);
   });
 
   test("library south sills sit just above the window counter and well below the seated eye", () => {
