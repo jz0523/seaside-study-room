@@ -1155,6 +1155,16 @@
       "yaw": 0
     },
     {
+      "id": "vase-m",
+      "asset": "vase_hydrangea",
+      "pos": {
+        "x": 6.64,
+        "z": 9.55
+      },
+      "y": 0.66,
+      "yaw": 0
+    },
+    {
       "id": "vase-w",
       "asset": "vase_hydrangea",
       "pos": {

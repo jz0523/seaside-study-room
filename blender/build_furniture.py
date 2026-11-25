@@ -9,6 +9,7 @@
 import json
 import math
 import os
+import random
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
@@ -159,11 +160,11 @@ def lamp_brass():
 
 
 def _floret_mesh(entries):
-    """一组小花的 bmesh（一个对象里若干个互不相连的封闭实体）。entries = [(法线方向 n, 绕自身法线的转角, 核心球半径)]。
-    每朵小花是一个"四瓣星"：基环 8 个顶点（四个瓣尖半径 1.8 cm、四个凹口半径 0.85 cm）在核心球的切平面上，
-    上顶点高出切平面 0.75 cm，下顶点埋进球里 1.2 cm——整朵约 3.6 cm 宽，16 个三角面。"""
+    """一组小花的 bmesh（一个对象里若干个互不相连的封闭实体）。entries = [(法线方向 n, 绕自身法线的转角, 核心球半径, 大小倍数)]。
+    每朵小花是一个"四瓣星"：基环 8 个顶点（四个瓣尖半径 3.6 cm、四个凹口半径 2.1 cm，乘大小倍数）贴着核心球面（环上每点沿球面下沉 r²/2rc，
+    所以瓣尖不会悬空），中心顶点高出切平面 1.3 cm，底顶点埋进球里——整朵约 7 cm 宽，16 个三角面。"""
     bm = bmesh.new()
-    for n, roll, rc in entries:
+    for n, roll, rc, sc in entries:
         n = Vector(n).normalized()
         q = Vector((0, 0, 1)).rotation_difference(n)
         def at(x, y, z):
@@ -171,10 +172,10 @@ def _floret_mesh(entries):
             return bm.verts.new(v + n * rc)
         ring = []
         for k in range(8):
-            r = 0.018 if k % 2 == 0 else 0.0085
+            r = (0.036 if k % 2 == 0 else 0.021) * sc
             a = k * math.pi / 4
-            ring.append(at(r * math.cos(a), r * math.sin(a), 0.0))
-        top, bot = at(0, 0, 0.0075), at(0, 0, -0.012)
+            ring.append(at(r * math.cos(a), r * math.sin(a), -(r * r) / (2 * rc)))
+        top, bot = at(0, 0, 0.013 * sc), at(0, 0, -0.03)
         for k in range(8):
             j = (k + 1) % 8
             bm.faces.new((ring[k], ring[j], top))
@@ -200,53 +201,85 @@ def _leaf(name, base, yaw_deg, droop_deg, slot, length=0.12, width=0.07, thick=0
     return kit.mesh_object(name, bm, slot, 40.0)
 
 
+def _floret_points(n_keep, seed):
+    """斐波那契球面点，去掉最下面的（被花梗和别的花头遮住），每点加一点固定的随机抖动；返回 [(单位方向, 转角, 大小倍数)]。"""
+    rnd = random.Random(seed)
+    pts = []
+    for i in range(40):
+        zz = 1 - 2 * (i + 0.5) / 40
+        rr = math.sqrt(1 - zz * zz)
+        ph = i * math.pi * (3 - math.sqrt(5)) + seed
+        d = Vector((rr * math.cos(ph), rr * math.sin(ph), zz))
+        d = (d + Vector((rnd.uniform(-1, 1), rnd.uniform(-1, 1), rnd.uniform(-1, 1))) * 0.09).normalized()
+        pts.append((d, rnd.uniform(0, math.pi / 2), rnd.uniform(0.88, 1.12)))
+    pts = [p for p in pts if p[0].z > -0.62]
+    return pts[:n_keep]
+
+
+def _pick_slots(pts, weights, seed):
+    """按权重给每朵小花选槽位（petalBlue / petalWhite / petalLilac），与已选的近邻同槽的权重 × 0.2（近邻对比）；
+    朝下的小花（法线 z < -0.15）蓝色权重 × 2.4、白色 × 0.5：它们落在花头下半的暗带里，成为"第二种更深的蓝"。"""
+    rnd = random.Random(seed * 31 + 7)
+    out = []
+    for i, (d, _, _) in enumerate(pts):
+        w = dict(weights)
+        if d.z < -0.15:
+            w["petalBlue"] *= 2.4
+            w["petalWhite"] *= 0.5
+        for j in range(i):
+            if d.dot(pts[j][0]) > 0.57:
+                w[out[j]] *= 0.2
+        tot = sum(w.values())
+        r = rnd.random() * tot
+        for slot, ww in w.items():
+            r -= ww
+            if r <= 0:
+                break
+        out.append(slot)
+    return out
+
+
 @builder("vase_hydrangea")
 def vase_hydrangea():
-    """白瓷瓶 + 三团大绣球花头（核心球 + 每团 34 朵"四瓣"小花，每朵只取蓝或白一种色）+ 五片尖叶。总高约 0.50。"""
+    """白瓷瓶 + 三团大绣球花头 + 六片大叶。总高约 0.50。
+    每个花头：核心球（半径 6.5 cm，_noline；小花的基环落在半径 7.8 cm 的壳上）+ 26 朵 7 cm 宽的"四瓣"小花（按槽位 petalBlue / petalWhite / petalLilac 分成几个对象，
+    每朵由带近邻对比的种子随机选槽，朝下的偏蓝）+ 一个"轮廓球"（带起伏的球，比小花壳的平均半径小约 0.5 cm，藏在花瓣里，
+    只有它的描边外壳从花瓣之间凸出来，给花头一条凹凸不平的墨线；同花头的主色槽位，_nocast）。"""
     k = 1.2
     vase = kit.lathe("vase", [(r * k, z * k) for r, z in [
         (0, 0), (0.04, 0), (0.054, 0.008), (0.065, 0.05), (0.063, 0.1), (0.048, 0.134), (0.037, 0.148), (0.043, 0.16), (0, 0.16),
     ]], "ceramic", steps=16)
     mouth = 0.17
     parts = [vase]
-    # 三个花头：(中心, 主色, 少数色)；中间最高的一团以白为主，两侧两团以蓝为主
+    # 三个花头：(中心, 主色槽位, 槽位权重)；中间最高的一团以白为主带淡紫，两侧两团以蓝为主带淡紫
     heads = [
-        ((0.0, 0.01, 0.41), "petalWhite", "petalBlue"),
-        ((0.095, -0.02, 0.325), "petalBlue", "petalWhite"),
-        ((-0.09, 0.03, 0.335), "petalBlue", "petalWhite"),
+        ((0.0, 0.01, 0.41), "petalWhite", {"petalWhite": 0.55, "petalLilac": 0.33, "petalBlue": 0.12}),
+        ((0.095, -0.02, 0.325), "petalBlue", {"petalBlue": 0.52, "petalLilac": 0.30, "petalWhite": 0.18}),
+        ((-0.09, 0.03, 0.335), "petalBlue", {"petalBlue": 0.52, "petalLilac": 0.30, "petalWhite": 0.18}),
     ]
-    rc = 0.08  # 核心球半径；小花上顶点再高出 0.75 cm → 花头半径 8.75 cm
-    for hi, (c, main, other) in enumerate(heads):
-        # 花梗：从瓶口到花头中心下方 2 cm（直径 2.4 cm 的八棱柱），两端各埋进瓶口和花头 ≥ 2 cm
-        a0, a1 = Vector((c[0] * 0.15, c[1] * 0.15, mouth - 0.05)), Vector(c) - Vector((0, 0, 0.0))
+    rc = 0.065  # 核心球半径
+    rf = 0.078  # 小花基环所在的壳半径；小花中心顶点再高出 1.3 cm → 花头半径约 9 cm
+    for hi, (c, main, weights) in enumerate(heads):
+        # 花梗：从瓶口到花头中心（直径 2.4 cm 的八棱柱），两端各埋进瓶口和花头 ≥ 2 cm
+        a0, a1 = Vector((c[0] * 0.15, c[1] * 0.15, mouth - 0.05)), Vector(c)
         d = a1 - a0
         mid = (a0 + a1) / 2
         rot = tuple(math.degrees(x) for x in Vector((0, 0, 1)).rotation_difference(d.normalized()).to_euler())
         parts.append(kit.cyl(f"stem{hi}", 0.012, d.length, tuple(mid), "leaf", verts=8, bevel=0, rot=rot))
-        parts.append(kit.blob(f"head{hi}", rc, c, main, subdiv=2))
-        # 斐波那契球面点：40 个点去掉最下面的 6 个（被花梗和别的花头遮住的底部）→ 34 朵
-        pts = []
-        for i in range(40):
-            zz = 1 - 2 * (i + 0.5) / 40
-            rr = math.sqrt(1 - zz * zz)
-            ph = i * math.pi * (3 - math.sqrt(5))
-            pts.append((rr * math.cos(ph), rr * math.sin(ph), zz))
-        pts = [p for p in pts if p[2] > -0.7][:34]
-        groups = {main: [], other: []}
-        for i, p in enumerate(pts):
-            roll = (i * 0.9 + hi) % (math.pi / 2)
-            minority = (i * 5 + hi * 3) % 11 < 3  # 约 27 % 换成另一色，确定性
-            groups[other if minority else main].append((p, roll, rc))
+        parts.append(kit.blob(kit.noline(f"head{hi}"), rc, c, main, subdiv=1))
+        parts.append(kit.blob(kit.nocast(f"head{hi}_silhouette"), 0.076, c, main, subdiv=2, bump=0.05, seed=hi + 1))
+        pts = _floret_points(26, hi + 1)
+        slots = _pick_slots(pts, weights, hi + 1)
+        groups = {}
+        for (dv, roll, sc), slot in zip(pts, slots):
+            groups.setdefault(slot, []).append((dv, roll, rf, sc))
         for slot, ents in groups.items():
-            ents = [(Vector(p) , roll, rc_) for p, roll, rc_ in ents]
-            # 把单位球上的点平移到花头中心：基环相对中心定位，所以先在原点建，再平移
             bm = _floret_mesh(ents)
             bmesh.ops.translate(bm, verts=bm.verts, vec=c)
             parts.append(kit.mesh_object(kit.nocast(kit.noline(f"head{hi}_florets_{slot}")), bm, slot, 40.0))
-    # 五片尖叶：长 12 cm、宽 7 cm，下垂 20–40°，从瓶口上方的花梗丛里伸出
-    for i, (droop, slot) in enumerate([(24, "leaf"), (34, "leafOlive"), (40, "leaf"), (28, "leafOlive"), (36, "leaf")]):
-        yaw = i * 72 + 18
-        parts.append(_leaf(kit.nocast(f"leaf{i}"), (0, 0, 0.255), yaw, droop, slot))
+    # 六片大叶：长 14 cm、宽 8 cm，下垂 22–42°，两种绿；朝房间一侧（Blender −Y）的三片垂得更低、更靠前
+    for i, (yaw, droop, slot) in enumerate([(165, 30, "leaf"), (215, 38, "leafOlive"), (115, 24, "leaf"), (265, 34, "leafOlive"), (20, 42, "leaf"), (320, 28, "leafOlive")]):
+        parts.append(_leaf(kit.nocast(f"leaf{i}"), (0, 0, 0.262), yaw, droop, slot, length=0.14, width=0.08))
     return parts
 
 
@@ -281,19 +314,22 @@ def _curtain(side):
     """白纱窗帘。side = +1（curtain_l）：贴窗间墙的外缘在 +X，系带把中段束向 +X；side = -1 是它在 Blender 里的镜像。
     形状（从下往上量，t = 0 下摆，1 = 杆）：t > 0.55 几乎全宽直直垂下；0.55 → 0.30 内缘收向系带；系带在 t = 0.30；
     系带以下向下摆散开到约 0.34 宽，下摆是起伏的扇形边。
-    褶：每列按"褶相位 Φ"在 Y 方向起伏（脊朝一侧、谷朝另一侧），褶宽不等（杆到系带 6 道，系带以下 4 道，在系带处渐变），
-    Φ 里叠了随高度和位置变化的缓波，使褶线不是直尺。整块布只用 fabricSheer 一个材质槽、全部平滑着色（75° 内的棱不拆法线）：
-    褶的明暗不再靠逐面换色，而是运行时的纱着色器按世界空间法线算"布面侧倾"得到（见 src/env/cel.ts 的 CEL_SHEER）。再沿 Y 方向加厚到 2.5 cm（圆角边）。"""
+    褶（第 3 轮评审第 2 版）：杆以下 15 cm 几乎是平的（像挂在环上），再往下渐深，到系带处最深；系带以上 4 道褶，宽度 10–18 cm 不等、
+    深度不等（两道谷明显更深），系带以下 3 道褶。每道褶是一个对称的余弦轮廓（脊 → 谷 → 脊），所以镜像后左右两幅的"背光面积"相同
+    （上一版的缓波里带 u 的项会让轮廓偏向一侧，右幅比左幅暗得多）；Φ 里只叠了随高度变化的缓波，使褶线微微倾斜而不是直尺。
+    网格比上一版粗一半（24 列 × 20 行）：褶影由着色器按平滑法线算，不再依赖面的边界，只要轮廓（下摆扇形、收向系带的扫线）仍然光滑。
+    整块布只用 fabricSheer 一个材质槽、全部平滑着色（75° 内的棱不拆法线）；再沿 Y 方向加厚到 2.5 cm（圆角边）。"""
     H = 2.32
     B = 0.6558                    # 包围盒总宽（含圆角）；布局里 CURTAIN.innerHalf = 0.328（略大于 B / 2，所以窗洞里的深度恒 ≤ 0.30）
     rim = 0.006
     W = B - 2 * rim               # 杆处布的宽度
     tie_t, w_tie, w_hem = 0.30, 0.20, 0.34
-    cols = 40
-    ts = [0, 0.02, 0.04, 0.065, 0.10, 0.14, 0.18, 0.22, 0.255, 0.28, 0.30, 0.32, 0.345, 0.375, 0.41, 0.45, 0.49, 0.53, 0.57, 0.61, 0.65, 0.69, 0.73, 0.77, 0.81, 0.85, 0.89, 0.93, 0.965, 1.0]
+    cols = 24
+    ts = [0, 0.02, 0.04, 0.065, 0.10, 0.15, 0.20, 0.25, 0.285, 0.30, 0.32, 0.36, 0.42, 0.50, 0.58, 0.66, 0.74, 0.82, 0.91, 1.0]
     rows = len(ts)
     th = 0.025
     n_scallop = 3
+    amp_max = 0.032
 
     def smooth(a, b, x):
         u = min(1.0, max(0.0, (x - a) / (b - a)))
@@ -307,10 +343,11 @@ def _curtain(side):
             return w_tie + (W - w_tie) * smooth(tie_t, 0.55, t)
         return w_tie + (w_hem - w_tie) * (1 - t / tie_t) ** 1.3
 
-    def amp(t):
-        """褶皱振幅（米）：杆处浅（1.2 cm），越靠近系带越深（3.2 cm），系带以下约 2.8 cm。"""
+    def env(t):
+        """褶皱振幅（米）的包络：杆下 15 cm（t > 0.935）为 0，往下渐深，系带处最大 3.2 cm，系带以下约 2.8 cm。"""
+        top = 1 - smooth(0.80, 0.935, t)
         if t >= tie_t:
-            return 0.012 + 0.020 * math.exp(-(((t - tie_t) / 0.2) ** 2))
+            return amp_max * (0.45 + 0.55 * math.exp(-(((t - tie_t) / 0.35) ** 2))) * top
         return 0.028
 
     def bounds(widths):
@@ -321,8 +358,10 @@ def _curtain(side):
             out.append(acc)
         return out
 
-    B_UP = bounds([0.19, 0.135, 0.20, 0.15, 0.18, 0.145])   # 6 道褶，宽度不等
-    B_LOW = bounds([0.30, 0.20, 0.27, 0.23])                  # 4 道褶
+    B_UP = bounds([0.18, 0.10, 0.18, 0.18])   # 4 道褶，宽 10–18 cm（杆处），深度倍数见 M_UP
+    M_UP = [1.0, 0.5, 0.95, 0.55]             # 每道褶"谷"的深度倍数：第 1、3 道明显更深
+    B_LOW = bounds([0.36, 0.30, 0.34])        # 系带以下 3 道褶
+    M_LOW = [1.0, 0.7, 0.9]
 
     def phase_of(u, bs):
         n = len(bs) - 1
@@ -331,10 +370,19 @@ def _curtain(side):
                 return k + (u - bs[k]) / (bs[k + 1] - bs[k])
         return float(n)
 
+    def mult(phi, ms):
+        """谷（Φ = k + 0.5）处取 ms[k]，脊（整数 Φ）处取相邻两谷的平均，中间余弦插值。"""
+        n = len(ms)
+        x = min(max(phi - 0.5, 0.0), n - 1.0)
+        k = min(int(x), n - 2) if n > 1 else 0
+        f = x - k
+        f = (1 - math.cos(math.pi * f)) / 2
+        return ms[k] * (1 - f) + ms[k + 1] * f
+
     def PHI(u, t):
+        """褶相位（只随高度叠缓波，不含 u 的项，保证每道褶对称）。"""
         s_ = smooth(tie_t - 0.025, tie_t + 0.025, t)
-        phi = (1 - s_) * phase_of(u, B_LOW) + s_ * phase_of(u, B_UP)
-        return phi + 0.06 * math.sin(2 * math.pi * (2.7 * t + 1.3 * u)) + 0.04 * math.sin(2 * math.pi * (5.1 * t - 2.0 * u + 0.3))
+        return (1 - s_) * phase_of(u, B_LOW) + s_ * phase_of(u, B_UP) + 0.10 * math.sin(2 * math.pi * (1.1 * t + 0.2))
 
     def lift(u, t):
         """下摆的扇形：拱朝下、尖角朝上，t < 0.06 内渐隐；u = 0 在尖角（抬高）上，拱心处正好是 0。"""
@@ -346,7 +394,10 @@ def _curtain(side):
     def P(u, t):
         """面上一点（Blender 坐标）。u：0 = 自由内缘，1 = 贴墙外缘；t：0 = 下摆，1 = 杆。"""
         x = side * (W / 2 - width(t) * (1 - u))
-        y = amp(t) * math.cos(2 * math.pi * PHI(u, t))
+        s_ = smooth(tie_t - 0.025, tie_t + 0.025, t)
+        phi = PHI(u, t)
+        m = (1 - s_) * mult(phase_of(u, B_LOW), M_LOW) + s_ * mult(phase_of(u, B_UP), M_UP)
+        y = env(t) * m * math.cos(2 * math.pi * phi)
         z = rim + t * (H - 2 * rim) + lift(u, t)
         return Vector((x, y, z))
 
@@ -393,11 +444,11 @@ def _curtain(side):
     for k in range(9):
         s_ = k / 8
         pts.append((x_in + (x_end - x_in) * s_, 0.0, tie_z + 0.03 - 0.06 * 4 * s_ * (1 - s_)))
-    ry_tie = amp(tie_t) + th / 2 + 0.012
+    ry_tie = amp_max + th / 2 + 0.012
     strap = kit.tube(kit.noline("tie"), pts, ry_tie, 0.025, "fabricSheerFold", seg=8, ref=(0, 0, 1))
     # 黄铜挂钩：系带靠墙一端的球头，后面一根短柱伸向墙（不碰墙，不超出布的包围盒）
     hz = pts[-1][2]
-    ball = kit.blob(kit.nocast("hookBall"), 0.022, (x_end, 0.0, hz), "brass", subdiv=2)
+    ball = kit.blob(kit.nocast("hookBall"), 0.022, (x_end, 0.0, hz), "brass", subdiv=1)
     stem = kit.cyl(kit.nocast("hookStem"), 0.011, 0.05, (x_end, -0.025, hz), "brass", verts=10, bevel=0, rot=(90, 0, 0))
     return [cloth, strap, ball, stem]
 

@@ -52,7 +52,7 @@ describe("furniturePlacements", () => {
   });
 
   it("layout.decor 的每一项原样变成一个无 replaces 的摆放：8 把窗边椅 + 窗边台面 + 全部摆件", () => {
-    expect(LAYOUT.decor).toHaveLength(17);
+    expect(LAYOUT.decor).toHaveLength(18);
     expect(ps).toHaveLength(9 + LAYOUT.decor.length);
     const decorPs = ps.filter((p) => p.replaces === null);
     expect(decorPs).toHaveLength(LAYOUT.decor.length);

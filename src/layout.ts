@@ -326,6 +326,9 @@ const libDecor = (): Decor[] => {
     out.push({ id: `books-${i + 1}`, asset: "book_stack", pos: { x: r2(c + (i % 2 === 0 ? 0.12 : -0.12)), z: COUNTER_DECOR_Z }, y: DIMS.tableHeight, yaw: BOOK_YAWS[i % BOOK_YAWS.length]! });
   });
   for (let i = 0; i + 1 < wins.length; i++) out.push({ id: `lamp-${i + 1}`, asset: "lamp_brass", pos: { x: r2((wins[i]!.to + wins[i + 1]!.from) / 2), z: COUNTER_DECOR_Z }, y: DIMS.tableHeight, yaw: 0 });
+  // 中间那道窗间墙上、中间那盏灯西侧 0.36 m 再摆一瓶（要求的 0.32 m 会让两者的包围盒重叠 3.5 cm：灯半宽 0.172 + 瓶西侧 0.183 = 0.355，东侧同理）（第 3 轮评审：台面中段缺一点颜色）
+  const midLamp = out.find((d) => d.id === "lamp-2");
+  if (midLamp) out.push({ id: "vase-m", asset: "vase_hydrangea", pos: { x: r2(midLamp.pos.x - 0.36), z: COUNTER_DECOR_Z }, y: DIMS.tableHeight, yaw: 0 });
   out.push({ id: "vase-w", asset: "vase_hydrangea", pos: { x: r2(LIB_COUNTER.x0 + VASE_FROM_END), z: COUNTER_DECOR_Z }, y: DIMS.tableHeight, yaw: 0 });
   out.push({ id: "vase-e", asset: "vase_hydrangea", pos: { x: r2(LIB_COUNTER.x1 - VASE_FROM_END), z: COUNTER_DECOR_Z }, y: DIMS.tableHeight, yaw: 0 });
   return out;

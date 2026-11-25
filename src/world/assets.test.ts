@@ -262,7 +262,7 @@ describe("asset gate: public/assets/models/furniture.glb", () => {
     expect(bat.min[1]!).toBeLessThanOrEqual(0.001); // 一直到地面
   });
 
-  it("the hydrangea florets are all _noline (and _nocast); the core spheres keep their outline", async () => {
+  it("the hydrangea florets are all _noline (and _nocast); the smooth cores are _noline too, the lumpy silhouette sphere carries the head's ink line (outlined, _nocast)", () => {
     const vase = assetsOf(json).find((a) => a.id === "vase_hydrangea")!;
     const florets = vase.parts.filter((q) => q.name.includes("_florets_"));
     expect(florets.length).toBeGreaterThanOrEqual(3);
@@ -270,7 +270,13 @@ describe("asset gate: public/assets/models/furniture.glb", () => {
       expect(q.name.includes("_noline"), q.name).toBe(true);
       expect(isNoCast(q), q.name).toBe(true);
     }
-    for (let h = 0; h < 3; h++) expect(vase.parts.find((q) => q.name === `vase_hydrangea_head${h}`)!.name.includes("_noline")).toBe(false);
+    for (let h = 0; h < 3; h++) {
+      expect(vase.parts.find((q) => q.name.startsWith(`vase_hydrangea_head${h}_noline`)), `core ${h}`).toBeTruthy(); // 光滑核心球不再描边
+      const sil = vase.parts.find((q) => q.name.startsWith(`vase_hydrangea_head${h}_silhouette`))!;
+      expect(sil, `silhouette ${h}`).toBeTruthy();
+      expect(sil.name.includes("_noline"), sil.name).toBe(false); // 轮廓球描边：墨线沿它的凹凸外形
+      expect(isNoCast(sil), sil.name).toBe(true);
+    }
   });
 
   it("the lamp shade is ribbed: 32 segments (8 ribs x 4), still R 16 cm", () => {
@@ -348,34 +354,55 @@ describe("asset gate: public/assets/models/furniture.glb", () => {
     expect(rim.min[1]!).toBeLessThan(shade.min[1]! + 0.001); // 在灯罩下沿
   });
 
-  it("the hydrangea: 3 heads of 30-40 florets each (one colour per floret), 8-9 cm radius, mostly white / blue / blue, 5 thin leaves", () => {
+  it("the hydrangea: 3 heads of 22-28 florets each (one colour per floret, three petal slots, blue on the downward ones), 8-9 cm radius, mostly white / blue / blue, 6 large leaves", () => {
     const vase = assetsOf(json).find((a) => a.id === "vase_hydrangea")!;
     const mostly: string[] = [];
+    const allSlots = new Set<string>();
     for (let h = 0; h < 3; h++) {
       const fl = vase.parts.filter((q) => q.name.startsWith(`vase_hydrangea_head${h}_florets_`));
-      expect(fl.length, `head ${h}`).toBeGreaterThanOrEqual(1);
-      expect(fl.length).toBeLessThanOrEqual(2);
-      for (const q of fl) expect(isNoCast(q), q.name).toBe(true);
+      expect(fl.length, `head ${h}: one object per slot`).toBeGreaterThanOrEqual(3); // 蓝 / 白 / 淡紫三种颜色，每个花头都有
+      expect(fl.length).toBeLessThanOrEqual(3);
+      for (const q of fl) {
+        expect(isNoCast(q), q.name).toBe(true);
+        allSlots.add(slotOf(json, q.name));
+      }
+      expect(new Set(fl.map((q) => slotOf(json, q.name))), `head ${h} tones`).toEqual(new Set(["petalBlue", "petalWhite", "petalLilac"]));
       const n = fl.reduce((t, q) => t + q.triangles, 0) / 16; // 每朵 16 个三角面
       expect(Number.isInteger(n)).toBe(true);
-      expect(n, `florets in head ${h}`).toBeGreaterThanOrEqual(30);
-      expect(n).toBeLessThanOrEqual(40);
+      expect(n, `florets in head ${h}`).toBeGreaterThanOrEqual(22);
+      expect(n).toBeLessThanOrEqual(28);
       const main = fl.reduce((b, q) => (q.triangles > b.triangles ? q : b));
       mostly.push(slotOf(json, main.name));
-      // 核心球（会投影）与多数色同槽位；核心球 + 小花的外包 = 花头，半径 8–9 cm
-      const core = vase.parts.find((q) => q.name === `vase_hydrangea_head${h}`)!;
+      // 蓝色小花不止一两朵：每个花头至少 3 朵蓝（朝下的蓝在花头下半的暗带里，是"第二种蓝"）
+      const blue = fl.find((q) => slotOf(json, q.name) === "petalBlue")!;
+      expect(blue.triangles / 16, `blue florets in head ${h}`).toBeGreaterThanOrEqual(3);
+      // 核心球（会投影、不描边）和轮廓球（描边、不投影）都与多数色同槽位；核心球 + 轮廓球 + 小花的外包 = 花头，半径 8–9 cm
+      const core = vase.parts.find((q) => q.name.startsWith(`vase_hydrangea_head${h}_noline`))!;
+      const sil = vase.parts.find((q) => q.name.startsWith(`vase_hydrangea_head${h}_silhouette`))!;
       expect(isNoCast(core)).toBe(false);
       expect(slotOf(json, core.name)).toBe(slotOf(json, main.name));
-      const lo = [0, 1, 2].map((k) => Math.min(core.min[k]!, ...fl.map((q) => q.min[k]!)));
-      const hi = [0, 1, 2].map((k) => Math.max(core.max[k]!, ...fl.map((q) => q.max[k]!)));
-      const r = Math.min(...[0, 1, 2].map((k) => (hi[k]! - lo[k]!) / 2));
+      expect(slotOf(json, sil.name)).toBe(slotOf(json, main.name));
+      // 轮廓球：比核心球大、比小花壳小（藏在花瓣里，只有描边外壳凸出来）；半径 7–8.3 cm
+      const rSil = (sil.max[0]! - sil.min[0]!) / 2;
+      expect(rSil, `head ${h} silhouette radius`).toBeGreaterThanOrEqual(0.07);
+      expect(rSil).toBeLessThanOrEqual(0.083);
+      expect(rSil).toBeGreaterThan((core.max[0]! - core.min[0]!) / 2);
+      // 花头下面一圈故意没有小花（被花梗和别的花头遮住），所以半径只按水平方向（x、z 中的前后左右，glTF 的 x 与 z）量
+      const lo = [0, 2].map((k) => Math.min(core.min[k]!, ...fl.map((q) => q.min[k]!)));
+      const hi = [0, 2].map((k) => Math.max(core.max[k]!, ...fl.map((q) => q.max[k]!)));
+      const r = Math.min(...[0, 1].map((k) => (hi[k]! - lo[k]!) / 2));
       expect(r, `head ${h} radius`).toBeGreaterThanOrEqual(0.08);
       expect(r).toBeLessThanOrEqual(0.09);
+      expect(rSil, `head ${h}: silhouette hides under the florets`).toBeLessThan(r);
     }
+    expect(allSlots).toEqual(new Set(["petalBlue", "petalWhite", "petalLilac"]));
     expect(mostly.sort()).toEqual(["petalBlue", "petalBlue", "petalWhite"]);
     const leaves = vase.parts.filter((q) => /_leaf\d/.test(q.name));
-    expect(leaves).toHaveLength(5);
-    for (const q of leaves) expect(isNoCast(q), q.name).toBe(true);
+    expect(leaves).toHaveLength(6);
+    for (const q of leaves) {
+      expect(isNoCast(q), q.name).toBe(true);
+      expect(Math.max(q.max[0]! - q.min[0]!, q.max[2]! - q.min[2]!), q.name).toBeGreaterThanOrEqual(0.08); // 大叶：长约 14 cm（朝向不同，水平跨度至少 8 cm）
+    }
     expect(new Set(leaves.map((q) => slotOf(json, q.name)))).toEqual(new Set(["leaf", "leafOlive"]));
     expect(vase.max[1]! - vase.min[1]!).toBeGreaterThan(0.45);
     expect(vase.max[1]! - vase.min[1]!).toBeLessThan(0.52);
@@ -520,10 +547,13 @@ describe("runtime loader (libraryFromScene on the real GLB, parsed by GLTFLoader
 
   it("the curtain cloth: ONE sheer slot (no per-face fold slot) with smooth normals - vertices at the same position agree on their normal (critic round 3: folds come from the slope, not from face colours); the tie is not outlined at runtime but the cloth slot never is", async () => {
     const scene = await parse(readFileSync(GLB));
+    const shares: number[] = [];
     for (const id of ["curtain_l", "curtain_r"]) {
       const root = scene.children.find((c) => c.name === id)!;
       root.updateMatrixWorld(true);
       const slots = new Set<string>();
+      let zTop = 0; // 杆下 15 cm 内布面最大的前后偏移（应几乎是平的）
+      let zMid = 0; // 系带以上中段的最大前后偏移（褶的深度）
       let positions = 0;
       let split = 0;
       let foldArea = 0;
@@ -538,6 +568,11 @@ describe("runtime loader (libraryFromScene on the real GLB, parsed by GLTFLoader
         const g = o.geometry as THREE.BufferGeometry;
         const pos = g.getAttribute("position");
         const nor = g.getAttribute("normal");
+        for (let i = 0; i < pos.count; i++) {
+          const y = pos.getY(i);
+          if (y > 2.17) zTop = Math.max(zTop, Math.abs(pos.getZ(i)));
+          if (y > 1.0 && y < 1.6) zMid = Math.max(zMid, Math.abs(pos.getZ(i)));
+        }
         // 着色器的褶影（SHEER_FOLD）落在多大比例的"朝房间一侧"的布面积上：按顶点法线的 flank（背离太阳一侧为正）取 smoothstep，面积加权
         const va = new THREE.Vector3();
         const vb = new THREE.Vector3();
@@ -576,17 +611,25 @@ describe("runtime loader (libraryFromScene on the real GLB, parsed by GLTFLoader
       });
       expect([...slots], id).toEqual(["pal.fabricSheer"]);
       expect(positions, id).toBeGreaterThan(1000);
-      expect(foldArea / clothArea, `${id}: share of the cloth in fold shadow`).toBeGreaterThanOrEqual(0.15);
-      expect(foldArea / clothArea, `${id}: share of the cloth in fold shadow`).toBeLessThanOrEqual(0.5); // 左右两幅是镜像，但褶的两个侧面陡缓不同，所以落影比例不同（左 0.29，右 0.48）
+      shares.push(foldArea / clothArea);
+      // 落影比例：第 3 轮第 2 版实测左 0.312 / 右 0.316（上一版 0.29 / 0.48）；区间收紧到 0.2–0.4（评审目标 20–30 %，纱着色器的 smoothstep 过渡带算半个）
+      expect(foldArea / clothArea, `${id}: share of the cloth in fold shadow`).toBeGreaterThanOrEqual(0.2);
+      expect(foldArea / clothArea, `${id}: share of the cloth in fold shadow`).toBeLessThanOrEqual(0.4);
+      // 杆下 15 cm 几乎是平的（像挂在环上：|z| ≤ 圆角半厚 1.25 cm + 0.15 cm），中段褶的深度 ≥ 3 cm（实测约 4.4 cm）
+      expect(zTop, `${id}: top 15 cm flat`).toBeLessThanOrEqual(0.0125 + 0.0015 + 0.006);
+      expect(zMid, `${id}: pleat depth mid`).toBeGreaterThanOrEqual(0.03);
       expect(split / positions, `${id}: share of cloth positions with split normals`).toBeLessThanOrEqual(0.15); // 周边一圈圆角带（约 10 %）是硬边；平面着色的布这里是接近 100 %
     }
+    // 左右两幅镜像：每道褶的轮廓对称，背光面积相同（上一版右幅比左幅暗得多，差 0.19）
+    expect(Math.abs(shares[0]! - shares[1]!), "left / right fold shadow share").toBeLessThanOrEqual(0.03);
     const lib = libraryFromScene(scene);
     const tie = lib.get("curtain_l")!.filter((p) => p.slot === "fabricSheerFold");
     expect(tie.some((p) => p.line === false)).toBe(true); // 系带：不描边
     const vase = lib.get("vase_hydrangea")!;
     expect(vase.filter((p) => p.line === false).length).toBe(assetsOf(json).find((a) => a.id === "vase_hydrangea")!.parts.filter((q) => q.name.includes("_noline")).length);
     expect(vase.filter((p) => p.line === false && p.slot !== "leaf" && p.slot !== "leafOlive").length).toBeGreaterThanOrEqual(3);
-    expect(vase.some((p) => p.line !== false && (p.slot === "petalWhite" || p.slot === "petalBlue"))).toBe(true); // 核心球仍描边
+    // 每个花头恰好一个描边的花头零件（轮廓球）；小花和光滑核心球都不进描边外壳
+    expect(vase.filter((p) => p.line !== false && /^petal/.test(p.slot))).toHaveLength(3);
   });
 
   it("slots come from pal.<slot>; the lamp bulb is glow; the footprint of the counter matches the layout rectangle", async () => {

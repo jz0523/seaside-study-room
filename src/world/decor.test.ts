@@ -41,9 +41,9 @@ describe("decor (window wall)", () => {
   const books = LAYOUT.decor.filter((d) => d.asset === "book_stack");
   const curtains = LAYOUT.decor.filter(isCurtain);
 
-  it("counts: 3 lamps, 2 vases, 4 book stacks, 4 + 4 curtains, unique ids", () => {
+  it("counts: 3 lamps, 3 vases, 4 book stacks, 4 + 4 curtains, unique ids", () => {
     expect(lamps).toHaveLength(3);
-    expect(vases).toHaveLength(2);
+    expect(vases).toHaveLength(3);
     expect(books).toHaveLength(4);
     expect(curtains.filter((d) => d.asset === "curtain_l")).toHaveLength(4);
     expect(curtains.filter((d) => d.asset === "curtain_r")).toHaveLength(4);
