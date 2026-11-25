@@ -25,6 +25,9 @@ const dedupe = (xs) => xs.filter((x, i) => i === 0 || x !== xs[i - 1]);
 const W = 1280;
 const H = 720;
 const DRAG_RAD_PER_PX = 0.005; // src/camera/rig.ts 的 DRAG
+// 悬停拾取每 HOVER_EVERY = 3 帧做一次（src/app/main.ts）：鼠标停下后等 6 帧，其间至少完整拾取过两次，光标 / 提示必然已经更新。
+// 按帧数等而不是按毫秒等：这台机器的独显上 GPU 进程的 Present 偶尔一卡 490 ms（见 lib/harness.mjs），200 ms 的墙钟窗口里可能一帧都没跑。
+const HOVER_FRAMES = 6;
 
 class Abort extends Error {}
 
@@ -55,6 +58,16 @@ function makeContext(page, world) {
     page.evaluate(([a, b]) => a > 5 && b > 5 && a < innerWidth - 5 && b < innerHeight - 5 && document.elementFromPoint(a, b)?.id === "scene", [x, y]);
   c.hintText = () => page.evaluate(() => document.querySelector('[data-testid="hint"]')?.textContent ?? null);
   c.cursor = () => page.evaluate(() => getComputedStyle(document.getElementById("scene")).cursor);
+  // 等主循环跑完 n 帧：这里注册的 rAF 回调排在主循环那一帧的回调之后，所以返回时那 n 帧的 step / store 更新 / Preact 重渲染都已经完成。
+  c.frames = (n) =>
+    page.evaluate(
+      (k) =>
+        new Promise((done) => {
+          const tick = () => (--k <= 0 ? done() : requestAnimationFrame(tick));
+          requestAnimationFrame(tick);
+        }),
+      n,
+    );
 
   c.hold = async (key, ms) => {
     await page.keyboard.down(key);
@@ -92,8 +105,8 @@ function makeContext(page, world) {
       await sleep(stepMs);
     }
   };
-  // 逐帧记录 HUD 提示：在页面里挂一个每帧一次的记录器（rAF 回调排在主循环那一帧之后，那一帧的 store 更新和 Preact 重渲染的微任务已经跑完），
-  // 每帧同时读玩家的实时阶段和 DOM 里有没有提示——两者是同一帧的快照，不会错位。
+  // 逐帧记录阶段、镜头模式和 HUD 提示：在页面里挂一个每帧一次的记录器（rAF 回调排在主循环那一帧之后，那一帧的 store 更新和 Preact 重渲染的微任务已经跑完），
+  // 每帧同时读玩家的实时阶段、镜头模式和 DOM 里有没有提示——三者是同一帧的快照，不会错位。
   // 为什么不在 sampleUntil 里读：它的取样是 Node 侧每 50–100 ms 一次 evaluate，会插在"点击事件改了玩家阶段"和"下一帧更新 store / DOM"之间；
   // 这台机器上单帧偶尔会卡 200–500 ms（实测点座位后的帧间隔出现过 280 / 360 / 480 ms），这段时间里实时阶段是 path 而 DOM 还是点击前的提示，
   // 于是"走路时没有提示"偶发地读到 1 个样本（原来靠 t > 200 的豁免压住，卡帧一长就压不住）。
@@ -103,7 +116,8 @@ function makeContext(page, world) {
       let on = true;
       const tick = () => {
         if (!on) return;
-        log.push({ phase: window.__state().phase, hint: !!document.querySelector('[data-testid="hint"]') });
+        const st = window.__state();
+        log.push({ phase: st.phase, mode: st.mode, hint: !!document.querySelector('[data-testid="hint"]') });
         requestAnimationFrame(tick);
       };
       requestAnimationFrame(tick);
@@ -267,18 +281,19 @@ async function stepHover(c) {
   const p = await c.seatScreen(seat.id);
   check((await c.pickAt(p.x, p.y)) === `seat:${seat.id}`, `${seat.id} is clickable from here (screen ${Math.round(p.x)}, ${Math.round(p.y)})`);
   await c.page.mouse.move(p.x, p.y, { steps: 4 });
-  await c.page.waitForTimeout(200);
+  await c.frames(HOVER_FRAMES);
   const hint = await c.hintText();
   const cur = await c.cursor();
-  check(hint === expected, `hovering a seat shows ${JSON.stringify(expected)}; hint = ${JSON.stringify(hint)}`);
-  check(cur === "pointer", `hovering a seat gives a pointer cursor (cursor = ${cur})`);
+  check(hint === expected, `hovering a seat shows ${JSON.stringify(expected)} within ${HOVER_FRAMES} frames; hint = ${JSON.stringify(hint)}`);
+  check(cur === "pointer", `hovering a seat gives a pointer cursor within ${HOVER_FRAMES} frames (cursor = ${cur})`);
   const fp = await c.findPick("floor", [660, 620, 580, 540], [640, 400, 880, 200, 1080, 540, 740]);
   check(fp !== null, "found a floor point to move the mouse to");
   if (fp) {
     await c.page.mouse.move(fp[0], fp[1], { steps: 4 });
-    await c.page.waitForTimeout(200);
+    await c.frames(HOVER_FRAMES);
     const cur2 = await c.cursor();
-    check(cur2 === "default", `hovering the floor gives the default cursor (cursor = ${cur2})`);
+    // 上一条刚断言过光标是 pointer，所以这里读到 default 一定是这 6 帧里主循环改回去的（不是本来就没变）
+    check(cur2 === "default", `hovering the floor gives the default cursor again within ${HOVER_FRAMES} frames (cursor = ${cur2})`);
   }
 }
 
@@ -357,18 +372,20 @@ async function stepStand(c) {
   await c.standBtn.click();
   const stand = await c.sampleUntil((x) => x.phase === "free", { stepMs: 50, limitMs: 15000, t0: t1 });
   const standLog = await c.stopHintWatch();
-  const firstStanding = stand.find((x) => x.phase === "standing");
-  // leaveSeat 在点击后的下一帧才执行，所以第一个 standing 样本可能还是旧模式：
-  // 断言意图 —— 模式在第一个 standing 样本之后 150 ms 内、且仍在 standing 阶段时变成 third。
-  const toThird = firstStanding && stand.find((x) => x.phase === "standing" && x.mode === "third");
+  // 点击把阶段改成 standing，leaveSeat 在紧接着的那一帧的 step 里执行（main.ts）。按帧断言、不按毫秒：
+  // 逐帧记录里第一个 standing 帧起最多第 2 帧，模式必须已经是 third，并且此后整个 standing 阶段都保持 third。
+  // （原来是"第一个 standing 样本之后 150 ms 内"：样本是 Node 侧每 50 ms 取一次，独显上一帧偶尔卡 490 ms，窗口里可能一帧都没有。）
+  const standing = standLog.filter((x) => x.phase === "standing");
+  const thirdAt = standing.findIndex((x) => x.mode === "third");
+  const stays = thirdAt >= 0 && standing.slice(thirdAt).every((x) => x.mode === "third");
   check(
-    !!toThird && toThird.t - firstStanding.t <= 150,
-    firstStanding
-      ? `mode becomes third within 150 ms of "standing" and before "free" (${toThird ? `${toThird.t - firstStanding.t} ms after the first standing sample` : "never, while standing"})`
-      : "no standing sample observed",
+    thirdAt >= 0 && thirdAt <= 1 && stays,
+    standing.length
+      ? `mode becomes third within 2 frames of "standing" and stays third until "free" (${thirdAt < 0 ? `never: ${standing.length} standing frames, modes ${dedupe(standing.map((x) => x.mode)).join(" > ")}` : `at standing frame ${thirdAt + 1} of ${standing.length}${stays ? "" : ", but it changed back later"}`})`
+      : "no standing frame observed",
   );
   const leaked = standLog.filter((x) => x.phase === "standing" && x.hint);
-  const standingFrames = standLog.filter((x) => x.phase === "standing").length;
+  const standingFrames = standing.length;
   check(standingFrames >= 10 && leaked.length === 0, `no hint while standing up (${leaked.length} offending of ${standingFrames} frames in standing)`);
   const free = stand.at(-1);
   check(free.seatId === null, `standing up frees the seat (seat ${free.seatId})`);

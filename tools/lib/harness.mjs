@@ -114,12 +114,19 @@ export function serveDist() {
   });
 }
 
+// 测试用的显卡：默认钉在集显（--force_low_power_gpu）。
+// 原因（2026-11-25 最终审查实测）：开发机是混合显卡（NVIDIA RTX 4070 Laptop + Intel Arc）。Chrome 走独显 + DirectComposition 时，
+// GPU 进程的 DXGI Present 每 1–2 s 阻塞约 490 ms——空白页也一样，与本项目的代码无关——e2e 里依赖墙钟时间窗的检查因此偶发失败；
+// 而且 tools/gate.json 的 changelog 读数当初就是在 Intel Arc 上记的：读数的基准显卡是集显。
+// 只有单显卡的机器上这个开关没有效果。要在独显上对比读数时设环境变量 GATE_GPU=default 关掉它（那时帧哈希和读数可能与基线不同）。
+const GPU_ARGS = process.env.GATE_GPU === "default" ? [] : ["--force_low_power_gpu"];
+
 /** 打开页面并等它启动完成。页面抛错会立刻让这个函数 reject，并带上堆栈。 */
 export async function openPage(url, { width = 1280, height = 720 } = {}) {
   const browser = await chromium.launch({
     channel: "chrome",
     headless: true,
-    args: ["--use-angle=default", "--enable-gpu", "--ignore-gpu-blocklist", "--force-color-profile=srgb"],
+    args: ["--use-angle=default", "--enable-gpu", "--ignore-gpu-blocklist", "--force-color-profile=srgb", ...GPU_ARGS],
   });
   const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
   const errors = [];
