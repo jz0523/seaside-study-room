@@ -169,8 +169,26 @@ export const CLOUD_ATLAS = { cols: 4, rows: 3 } as const;
 export const CLOUD_BASE_Y = 0.02;
 /** 顶缘（鼓包的上弧）的毛边幅度：占平均瓣半径的比例。只是细碎的起伏，轮廓仍然是一串圆弧（第 3 轮评审：原来 0.2 的两层噪声把轮廓撕成"剪纸"）。 */
 export const CLOUD_EDGE_NOISE = 0.12;
-/** 云底线的起伏幅度：占平均瓣半径的比例，必须 ≤ CLOUD_EDGE_NOISE 的三分之一（积云平而软的底；取四分之一留余量）。 */
+/** 云底线上的细碎起伏幅度：占平均瓣半径的比例，必须 ≤ CLOUD_EDGE_NOISE 的三分之一（平而软的底，没有细碎的毛刺；取四分之一留余量）。 */
 export const CLOUD_BOTTOM_WAVE = CLOUD_EDGE_NOISE / 4;
+/**
+ * 云底的宽缓起伏（第 6 轮验收后）：云底不再是尺子线，而是一道缓缓的"湾"：峰峰值 = CLOUD_BASE_SWELL × 云高（目标 15–25 %；实测峰峰值是它的 0.8–1 倍），
+ * 是一只宽缓的"碗"（cloudSwell）：最低点在云宽的 34–66 % 处（随形状变，每朵云不同），往两端单调抬高；半个波长 ≥ 一半云宽，远大于 1/3 云宽（宽缓的起伏，不是细碎的毛边，更没有朝下的尖，
+ * 壁脚也没有朝下的 V）。只往上抬：最低处就是 base，其余地方云底被切得更高。碗心的位置各不相同，所以五六朵云的底不再互相平行。
+ */
+export const CLOUD_BASE_SWELL = 0.24;
+export const CLOUD_SWELL_CENTER = [0.34, 0.66] as const;
+/** 云底最下面这一段（占本列云高的比例）向天空淡出：不透明度从 1 降到 CLOUD_BASE_FADE_TO；再往下是几缕更淡（≤ 0.4）的水平碎絮。 */
+export const CLOUD_BASE_FADE = 0.2;
+export const CLOUD_BASE_FADE_TO = 0.55;
+export const CLOUD_SHRED_ALPHA = 0.44;
+/** 云身里的蓝灰色块（FLAT.cloudShape）：每朵 2–3 块，软边，不碰云的外缘。峰值浓度。 */
+export const CLOUD_SHADE_PEAK = 0.9;
+/** 色块椭圆（放大 SHADE_FIT 倍）离云体外缘的最小距离（格子单位）；图集里蓝灰通道在云体深度 0.02 以内为 0，所以色块的软边不会漏到云外。 */
+export const SHADE_MARGIN = 0.025;
+export const SHADE_FIT = 1.15;
+/** 实际用的外缘距离：窄的云（高耸积云的瓣小）按平均瓣半径缩小，免得放不下。 */
+export const shadeMargin = (rMean: number) => Math.min(SHADE_MARGIN, 0.3 * rMean);
 /** 面积小于云总面积这个比例的连通块一律抹掉（云旁边飘着的小圆点）。 */
 export const CLOUD_ISLAND_MIN = 0.03;
 /**
@@ -200,6 +218,11 @@ export type CloudShape = {
   ground: number;
   /** 云的最高点（max(cy + r)，含凸起）。 */
   top: number;
+  /** 云的左右边界（所有圆的 cx ∓ r 的极值）：云底起伏的波长按它算。 */
+  left: number;
+  right: number;
+  /** 云身里的蓝灰色块（椭圆，格子坐标）：2–3 块，放在瓣的下方和瓣与瓣之间，离云底的淡出带和云顶都有距离。 */
+  shades: { cx: number; cy: number; rx: number; ry: number }[];
 };
 
 /**
@@ -266,13 +289,59 @@ export function cloudShape(shape: number): CloudShape {
   const bumps = rawBumps.map((b) => ({ cx: X(b.cx), cy: Y(b.cy), r: b.r * s }));
   const g = blobs.slice(0, ground);
   const base = Math.max(...g.map((b) => b.cy - b.r));
+  const top = Math.max(...blobs.map((b) => b.cy + b.r), ...bumps.map((b) => b.cy + b.r));
+  // 蓝灰色块：放在相邻两瓣之间（两圆重叠的透镜处）或某一瓣的下方；高低错开，不排成一对。每块必须整个落在云体里（椭圆放大 SHADE_FIT 倍的 16 个边界点都在某个主瓣或填缝矩形里、
+  // 离外缘 ≥ SHADE_MARGIN），下沿在云底起伏的最高点和淡出带之上（base + (CLOUD_BASE_SWELL + 0.05) × 云高），互相不重叠；放不下就缩小（0.85、0.7、0.55 倍）。
+  const rect = { x0: Math.min(...g.map((b) => b.cx)), x1: Math.max(...g.map((b) => b.cx)), y0: base, y1: Math.min(...g.map((b) => b.cy)) };
+  const H = top - base;
+  const rMeanS = blobs.reduce((p, b) => p + b.r, 0) / blobs.length;
+  const margin = shadeMargin(rMeanS);
+  const inBody = (x: number, y: number, m: number) =>
+    blobs.some((b) => Math.hypot(x - b.cx, y - b.cy) < b.r - m) || (x > rect.x0 + m && x < rect.x1 - m && y > base + m && y < rect.y1 - m);
+  const spots: number[] = []; // 候选的横向位置：重叠的两瓣连线的中点、每一瓣的圆心
+  for (let i = 0; i < blobs.length; i++) {
+    spots.push(blobs[i]!.cx);
+    for (let j = i + 1; j < blobs.length; j++) if (Math.hypot(blobs[i]!.cx - blobs[j]!.cx, blobs[i]!.cy - blobs[j]!.cy) < blobs[i]!.r + blobs[j]!.r) spots.push((blobs[i]!.cx + blobs[j]!.cx) / 2);
+  }
+  const nShade = 2 + (shape % 2);
+  const leftS = Math.min(...[...blobs, ...bumps].map((b) => b.cx - b.r));
+  const rightS = Math.max(...[...blobs, ...bumps].map((b) => b.cx + b.r));
+  const shades: CloudShape["shades"] = [];
+  for (let k = 0; k < nShade; k++) {
+    const even = k % 2 === 0;
+    const rx0 = rMeanS * (tower ? 1.4 : 1) * (even ? 1.25 + 0.25 * rnd() : 0.85 + 0.25 * rnd()); // 高耸积云的瓣小、云体窄，色块放大 1.4 倍才读得出来
+    const ry0 = rMeanS * (tower ? 1.4 : 1) * (even ? 0.3 + 0.06 * rnd() : 0.24 + 0.05 * rnd()); // 横向拉长的软斑，读成瓣底的阴影，不是一对圆眼睛
+    const target = leftS + ((k + 0.5) / nShade) * (rightS - leftS);
+    const order = [...spots].sort((p, q) => Math.abs(p - target) - Math.abs(q - target));
+    let placed = false;
+    for (const cx of order) {
+      for (const f of [1, 0.85, 0.7, 0.55]) {
+        for (const frac of even ? [0.38, 0.44, 0.5, 0.56] : [0.6, 0.54, 0.66, 0.48]) {
+          if (placed) break;
+          const e = { cx, cy: base + frac * H, rx: rx0 * f, ry: ry0 * f };
+          if (e.cy - SHADE_FIT * e.ry < base + (CLOUD_BASE_SWELL + 0.05) * H) continue;
+          let ok = true;
+          for (let q = 0; q < 16 && ok; q++) ok = inBody(e.cx + Math.cos((q * Math.PI) / 8) * SHADE_FIT * e.rx, e.cy + Math.sin((q * Math.PI) / 8) * SHADE_FIT * e.ry, margin);
+          if (ok) ok = shades.every((o) => Math.abs(o.cx - e.cx) >= 1.1 * (o.rx + e.rx) || Math.abs(o.cy - e.cy) >= 1.1 * (o.ry + e.ry));
+          if (ok) {
+            shades.push(e);
+            placed = true;
+          }
+        }
+      }
+      if (placed) break;
+    }
+  }
   return {
     blobs,
     bumps,
     base,
-    rect: { x0: Math.min(...g.map((b) => b.cx)), x1: Math.max(...g.map((b) => b.cx)), y0: base, y1: Math.min(...g.map((b) => b.cy)) },
+    left: Math.min(...[...blobs, ...bumps].map((b) => b.cx - b.r)),
+    right: Math.max(...[...blobs, ...bumps].map((b) => b.cx + b.r)),
+    shades,
+    rect,
     ground,
-    top: Math.max(...blobs.map((b) => b.cy + b.r), ...bumps.map((b) => b.cy + b.r)),
+    top,
   };
 }
 
@@ -297,13 +366,26 @@ function vnoise(x: number, y: number): number {
 
 const bytes = (hex: number): [number, number, number] => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
 
-/** 云底线：这一列（x 以云宽为 1）的云底高度：base 上下各 CLOUD_BOTTOM_WAVE × 平均瓣半径，两个倍频的软起伏（波长约云底宽的 1/3 和 1/7）。 */
+/**
+ * 云底的宽缓起伏：一只碗，最低点在云宽（left … right）的 34–66 % 处（由 seed 定）。
+ * 值域 0 … CLOUD_BASE_SWELL × 云高（单位同格子坐标）；0 在最低处（base），所以云底只往上抬，远的那一端正好是上限。
+ */
+export function cloudSwell(sh: CloudShape, x: number, seed: number): number {
+  const u = (x - sh.left) / (sh.right - sh.left);
+  const c = CLOUD_SWELL_CENTER[0] + (CLOUD_SWELL_CENTER[1] - CLOUD_SWELL_CENTER[0]) * ((((seed * 0.6180339) % 1) + 1) % 1);
+  // 一只"碗"：最低点在 c（0），往两端单调抬高（1.5 次幂：碗底不是一段平的），远的那一端正好是 1；两端从瓣的侧壁往里都是下降的，壁脚不会出现朝下的"V"
+  return CLOUD_BASE_SWELL * (sh.top - sh.base) * Math.pow(Math.min(1, Math.abs(u - c) / Math.max(c, 1 - c)), 1.5);
+}
+
+/**
+ * 云底线：这一列（x 以云宽为 1）的云底高度 = base + 宽缓的起伏（cloudSwell）+ 细碎的软起伏（base 上下各 CLOUD_BOTTOM_WAVE × 平均瓣半径，两个倍频，波长约云底宽的 1/3 和 1/7）。
+ */
 export function cloudFloor(sh: CloudShape, x: number, seed: number): number {
   const rMean = sh.blobs.reduce((a, b) => a + b.r, 0) / sh.blobs.length;
   // 噪声的横向尺度跟着最底一排的宽度走（高耸积云的底排很窄，按云宽取频率的话整个底排只看到噪声的一小段）
   const xs = x * (0.7 / (sh.rect.x1 - sh.rect.x0));
   const n = 0.65 * vnoise(xs * 3 + seed, 3.1) + 0.35 * vnoise(xs * 7 + seed * 2, 7.7); // 0..1
-  return sh.base + rMean * CLOUD_BOTTOM_WAVE * (2 * n - 1);
+  return sh.base + cloudSwell(sh, x, seed) + rMean * CLOUD_BOTTOM_WAVE * (2 * n - 1);
 }
 
 const cloudCache = new Map<string, Uint8Array>();
@@ -333,10 +415,12 @@ function blurField(a: Float32Array, w: number, h: number, r: number): void {
 
 /**
  * 画一朵云的 RGBA 像素（行 0 是格子的最下一行，DataTexture 不翻转）。
- * R 通道 = 阴影量 a（0 暖白 … 0.5 冷白 … 1 蓝灰，连续值，不是色调序号；G、B 同 R）；A 通道 = 形状覆盖率。颜色在着色器里按 a 三段混色（uPaint = 0 时 a = 0 的像素正好是 FLAT.cloud）。
+ * R 通道 = 阴影量 a（0 暖白 … 0.5 冷白 … 1 蓝灰，连续值，不是色调序号；B 同 R）；G 通道 = 云身里蓝灰色块的浓度（0 … CLOUD_SHADE_PEAK，着色器里向 FLAT.cloudShape 混）；A 通道 = 形状覆盖率。颜色在着色器里按 a 三段混色（uPaint = 0 时 a = 0 的像素正好是 FLAT.cloud）。
  * 形状（第 3 轮评审后）：
  *   顶缘 = 圆弧的并集（每个瓣和小凸起一个圆），只加细碎的毛边（CLOUD_EDGE_NOISE × 平均瓣半径，周期约 0.45 / 0.18 个瓣半径的两个倍频）；
- *   底缘 = 云底线（cloudFloor，起伏 ≤ 顶缘毛边的三分之一）以下切掉，与圆弧并集做平滑相交（圆角 0.015 个云宽），所以没有朝下的尖角和尾巴；
+ *   底缘 = 云底线（cloudFloor：宽缓的起伏 + 细碎的软起伏）以下切掉，与圆弧并集做平滑相交（圆角 0.015 个云宽），所以没有朝下的尖角和尾巴；
+ *   云底最下面 CLOUD_BASE_FADE（本列云高的 20 %）向天空淡出（不透明度 1 → CLOUD_BASE_FADE_TO），云底线以下再拖几缕更淡的水平碎絮（≤ CLOUD_SHRED_ALPHA，碎絮不进"≥ 0.5 才算云"的掩码）；
+ *   云身里 2–3 块蓝灰色块（cloudShape().shades，椭圆加不规则的边，软边，离外缘有距离）写进 G 通道；
  *   面积 < CLOUD_ISLAND_MIN 的连通块抹掉（云旁边的小圆点）。
  * 阴影量 = 按"云体相对高度 h"定的三段色调（CLOUD_TONE）+ 每个瓣下缘与瓣间凹缝的冷白，再整体模糊（CLOUD_TONE_BLUR），所以色调之间是软渐变；
  * 阴影量在透明处也有值（用最近一列的云顶 / 云底外推），双线性 / mipmap 采样不会在边缘混进异色。
@@ -433,6 +517,7 @@ export function cloudPixels(shape: number, w: number = CLOUD_TEX.w, h: number = 
         if (bot[i]! < 0) bot[i] = j;
         top[i] = j;
       }
+  const present = Array.from(bot, (v) => v >= 0); // 本列有云（外推之前）
   for (let i = 1; i < w; i++)
     if (bot[i]! < 0 && bot[i - 1]! >= 0) {
       bot[i] = bot[i - 1]!;
@@ -486,12 +571,49 @@ export function cloudPixels(shape: number, w: number = CLOUD_TEX.w, h: number = 
     }
   }
   blurField(field, w, h, CLOUD_TONE_BLUR);
+  // 云身里的蓝灰色块（G 通道）：椭圆（边界加不规则的扰动）× 云内部深度的淡入，再模糊出软边
+  const mg = shadeMargin(rMean);
+  const shadeAmt = new Float32Array(w * h);
+  for (let j = 0; j < h; j++) {
+    const y = (j + 0.5) * px;
+    for (let i = 0; i < w; i++) {
+      const dIn = -sdf[j * w + i]!;
+      if (dIn <= 0.8 * mg) continue;
+      const x = (i + 0.5) * px;
+      let v = 0;
+      for (const e of sh.shades) {
+        const q = Math.sqrt(((x - e.cx) / e.rx) ** 2 + ((y - e.cy) / e.ry) ** 2) + 0.28 * (vnoise(x * 14 + seed, y * 14 + 3.3) - 0.5);
+        v = Math.max(v, smooth01(1.0, 0.45, q));
+      }
+      shadeAmt[j * w + i] = v * smooth01(0.8 * mg, 2 * mg, dIn);
+    }
+  }
+  blurField(shadeAmt, w, h, 5);
+  // 最终覆盖率：云体的最下面一段淡出；云底线以下的水平碎絮（只在没有云体的地方，≤ CLOUD_SHRED_ALPHA）
+  const shred = (i: number, j: number): number => {
+    if (!present[i]) return 0;
+    const dy = (botS[i]! - (j + 0.5)) * px; // 在云底线以下多深（格子单位）
+    const y = (j + 0.5) * px;
+    if (dy < -0.004 || y < 0.006) return 0;
+    const depth = 0.034;
+    const row = Math.floor(j / 7);
+    const rh = hash2(row * 7 + 3, Math.round(seed * 10));
+    const seg = smooth01(0.5, 0.62, vnoise(((i + 0.5) * px) * 9 + rh * 30, row * 1.3 + seed));
+    const wob = (vnoise(((i + 0.5) * px) * 6 + rh * 11, row * 0.7) - 0.5) * 2.4;
+    const prof = smooth01(2.3, 0.9, Math.abs((j % 7) - 3 - wob));
+    return CLOUD_SHRED_ALPHA * seg * prof * smooth01(depth, 0, Math.max(0, dy)) * smooth01(-0.004, 0.004, dy);
+  };
   for (let k = 0; k < w * h; k++) {
+    const i = k % w;
+    const j = (k - i) / w;
     const a = Math.round(Math.max(0, Math.min(1, field[k]!)) * 255);
     out[k * 4] = a;
-    out[k * 4 + 1] = a;
+    out[k * 4 + 1] = Math.round(Math.max(0, Math.min(1, shadeAmt[k]! * CLOUD_SHADE_PEAK)) * 255);
     out[k * 4 + 2] = a;
-    out[k * 4 + 3] = Math.round(alpha[k]! * 255);
+    const colH = Math.max(topS[i]! - botS[i]! + 1, 8);
+    const fade = CLOUD_BASE_FADE_TO + (1 - CLOUD_BASE_FADE_TO) * smooth01(0, CLOUD_BASE_FADE, (j + 0.5 - botS[i]!) / colH);
+    const body = alpha[k]! * fade;
+    out[k * 4 + 3] = Math.round(Math.max(body, alpha[k]! < 0.5 ? shred(i, j) : 0) * 255);
   }
   cloudCache.set(key, out);
   return out;
@@ -670,6 +792,7 @@ uniform sampler2D map;
 uniform vec3 uWarm;
 uniform vec3 uCool;
 uniform vec3 uShade;
+uniform vec3 uShape;
 varying vec2 vAtlas;
 varying vec2 vLocal;
 ${PAINT_GLSL}
@@ -684,6 +807,8 @@ void main() {
 	float live = smoothstep(0.0, 0.06, t.r) * uPaint;
 	float a = clamp(t.r + (paintGrain(gl_FragCoord.xy) * ${CLOUD_TONE_DITHER.toFixed(2)} + wash * ${CLOUD_TONE_WASH.toFixed(2)}) * live, 0.0, 1.0);
 	vec3 outgoingLight = mix(mix(uWarm, uCool, min(a * 2.0, 1.0)), uShade, max(a * 2.0 - 1.0, 0.0));
+	// 云身里的蓝灰色块（图集 G 通道的浓度）：t.g = 0 的地方一位不差
+	outgoingLight = mix(outgoingLight, uShape, t.g);
 	float cloudMod = wash * uPaintAmt.x * ${CLOUD_WASH_K.toFixed(1)} + paintGrain(gl_FragCoord.xy) * uPaintAmt.y;
 	outgoingLight *= 1.0 - ${CLOUD_BIAS.toFixed(2)} * uPaint;
 	cloudMod = min(cloudMod, max(0.0, 0.97 / max(max(outgoingLight.r, outgoingLight.g), max(outgoingLight.b, 0.004)) - 1.0));
@@ -1029,6 +1154,7 @@ export function createOutdoor(scene: THREE.Scene): Animated {
       uWarm: { value: new THREE.Color(FLAT.cloud) },
       uCool: { value: new THREE.Color(FLAT.cloudCool) },
       uShade: { value: new THREE.Color(FLAT.cloudShade) },
+      uShape: { value: new THREE.Color(FLAT.cloudShape) },
       ...PAINT_UNIFORMS,
     },
     vertexShader: CLOUD_VERT,

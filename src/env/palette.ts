@@ -80,6 +80,8 @@ export const FLAT = {
   cloudCool: 0xdddcf0,
   /** 云内的蓝灰阴影：参考图 2 的云影实测约 #b8d7fa；第 3 轮评审后提亮到 #cfdcf2（云批次靠它：蓝灰影更浅更柔，不糊成一块）。 */
   cloudShade: 0xcfdcf2,
+  /** 云身里的蓝灰色块（每朵 2–3 块，在瓣的下方和瓣与瓣之间）：参考图 2 的云里那种冷灰蓝（约 #bdd3f4；取 #bacef0，比最浅的天空色拉开一点，免得读成云上的洞），比 cloudShade 再深一档。 */
+  cloudShape: 0xbacef0,
   seaFar: 0x4eb8ec,
   /** 地平线下 0–1.5° 的暗带和远海的深色条带往这个蓝混（参考图 2 地平线下那一条深蓝）。 */
   seaDeep: 0x3fa6e6,
