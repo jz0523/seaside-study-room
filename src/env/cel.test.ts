@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { CEL_AMBIENT, PAINT_GLSL, SHEER_FOLD, PAINT_UNIFORMS, PLASTER_SLOTS, PLASTER_WASH_CUT, WOOD_GRAIN, celFor, celMaterial, injectFragment, injectVertex, setPaint } from "./cel";
+import { CEL_AMBIENT, PAINT_GLSL, PLANK_BOARD, SHEER_FOLD, PAINT_UNIFORMS, PLASTER_SLOTS, PLASTER_WASH_CUT, WOOD_GRAIN, celFor, celMaterial, injectFragment, injectVertex, setPaint } from "./cel";
 import { SLOTS } from "./palette";
 
 const FRAG = "#include <common>\nvoid main() {\n\tvec3 outgoingLight = vec3(0.0);\n\t#include <normal_fragment_begin>\n\t#include <opaque_fragment>\n}";
@@ -110,8 +110,20 @@ describe("cel material", () => {
     expect(celFor("woodHoney").userData.cel.uniforms.uFoldLit).toBeUndefined();
     expect(SHEER_FOLD.hi - SHEER_FOLD.lo).toBeGreaterThanOrEqual(0.12); // 过渡不能硬
   });
-  it("the program cache key was bumped for the injected source (cel-v9)", () => {
-    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v9");
+  it("planks: every board (row x joint segment) gets its own tone toward lit / deep and 2-4 thin grain strokes that fade by screen width; both are off at uPaint = 0; the broad grain bands stay only on non-plank wood (critic round 3)", () => {
+    const out = injectFragment(FRAG);
+    const planks = out.slice(out.indexOf("#ifdef CEL_PLANKS"));
+    expect(planks).toContain("vec2 celBoard = vec2(celRow, floor((vCelWorld.x + celOff) / uPlank.z));");
+    expect(planks).toContain("(celTone > 0.0 ? uLit : uDeep) * diffuseColor.rgb, abs(celTone) * " + PLANK_BOARD.tone.toFixed(2) + " * uPaint");
+    expect(planks).toContain("2.0 + floor(paintHash(celBoard + 9.1) * 3.0)"); // 2-4 条
+    expect(planks).toContain("fwidth(vCelWorld.z)"); // 按屏幕宽度淡出
+    expect(planks).toContain("celStroke * " + PLANK_BOARD.amount.toFixed(2) + " * uPaint");
+    expect(out).toContain("#if defined(CEL_WOOD) && !defined(CEL_PLANKS)"); // 旧的宽木纹只留给非地板木头
+    expect(PLANK_BOARD.tone).toBeGreaterThanOrEqual(0.12);
+    expect(PLANK_BOARD.halfMax).toBeLessThan(0.2);
+  });
+  it("the program cache key was bumped for the injected source (cel-v10)", () => {
+    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v10");
   });
   it("separates the shadow fraction from N·L: shadow edge = smoothstep(0.15, 0.85, key / N·L), terminator = smoothstep(0.02, 0.12, N·L), never a threshold on the product", () => {
     const out = injectFragment(FRAG);

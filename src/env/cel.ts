@@ -63,6 +63,15 @@ export const PLASTER_SLOTS: ReadonlySet<SlotName> = new Set(["wall", "ceiling"])
  */
 export const SHEER_FOLD = { lo: 0.10, hi: 0.55, noise: 0.12, wash: 1.0, broad: 1.0 } as const;
 
+/**
+ * 地板 / 露台板（planks 变体）的"每块板自己的色调 + 细木纹笔触"（第 3 轮评审：地板细 sd 2.8–3.4 / 粗 4.6–6.0，参考图 6.9 / 10–30）：
+ * tone = 每块板（行 × 端缝分段）按哈希向本槽位的 lit 或 deep 色混合 0–tone（占比）；
+ * 木纹 = 沿板长的细笔触，每块板 2–4 条（候选 4 条，按哈希启用 2–4 条），半宽 halfMin–halfMax（板宽的比例），带轻微的横向起伏 wave（板宽的比例）；
+ * amount = 笔触向下一色带混合的最大比例；widthM = 笔触全宽的近似值（m），用来按屏幕上的像素宽度淡出（窄于约 1.5 px 就消失，免得混叠，和板缝的淡出一样）。
+ * 墙裙板条 / 柜台背板的"每块板"需要着色器不知道的信息（板条的起点和间距；现在它们和家具共用 woodHoney / woodPanel 材质），暂只做地板和露台。
+ */
+export const PLANK_BOARD = { tone: 0.35, amount: 0.6, halfMin: 0.06, halfMax: 0.1, wave: 0.035, widthM: 0.04 } as const;
+
 export type CelVariant = "plain" | "wood" | "planks" | "sheer";
 /** 木地板拼缝：板宽、缝宽、端缝间距（m）、缝的加深比例，以及缝从多远开始淡出、到多远消失（m）。 */
 export const PLANKS = { width: 0.18, line: 0.012, joint: 1.6, darken: 0.16, fadeNear: 6, fadeFar: 16 } as const;
@@ -202,7 +211,7 @@ const FRAG_BODY = /* glsl */ `
 	#ifdef CEL_SHEER
 	celMod -= celBroad * 0.16;
 	#endif
-	#if defined(CEL_WOOD) || defined(CEL_PLANKS)
+	#if defined(CEL_WOOD) && !defined(CEL_PLANKS)
 	// 木纹：沿 celQ.x 方向拉长的笔触。变暗的那一半不是标量压暗（那会把 #fbe0b2 拉成灰褐色），而是向本槽位的下一个色带混合：
 	// 受光时混向 shade、在 shade 带时混向 deep，所以纹路越深越橙；deep 带没有下一档，退回温和的标量。变亮的一半仍是标量。强度约为原来的 2/3。
 	float celGrain = (paintNoise(vec2(celQ.x * ${WOOD_GRAIN.along.toFixed(2)}, celQ.y * ${WOOD_GRAIN.across.toFixed(1)})) - 0.5) * uPaintAmt.z * mix(1.0, ${WOOD_GRAIN.litScale.toFixed(2)}, celSun);
@@ -216,8 +225,24 @@ const FRAG_BODY = /* glsl */ `
 	float celOff = fract(sin(celRow * 12.9898) * 43758.5453) * uPlank.z;
 	float celJoint = step(fract((vCelWorld.x + celOff) / uPlank.z) * uPlank.z, uPlank.y);
 	float celNear = 1.0 - smoothstep(uPlankFade.x, uPlankFade.y, distance(cameraPosition, vCelWorld));
-	// 每块板一个略不同的深浅，再加板缝
-	celMod += (fract(sin(celRow * 78.233) * 43758.5453) - 0.5) * 0.06;
+	// 每块板（行 × 端缝分段）自己的色调：向本槽位的 lit 或 deep 色混合 0–tone；再画 2–4 条沿板长的细笔触，最后加板缝
+	vec2 celBoard = vec2(celRow, floor((vCelWorld.x + celOff) / uPlank.z));
+	float celTone = (paintHash(celBoard + 3.7) - 0.5) * 2.0;
+	celCol = mix(celCol, (celTone > 0.0 ? uLit : uDeep) * diffuseColor.rgb, abs(celTone) * ${PLANK_BOARD.tone.toFixed(2)} * uPaint);
+	float celV = fract(vCelWorld.z / uPlank.x);
+	float celNs = 2.0 + floor(paintHash(celBoard + 9.1) * 3.0);
+	float celStroke = 0.0;
+	for (int k = 0; k < 4; k++) {
+		float fk = float(k);
+		vec2 hk = vec2(paintHash(celBoard + fk * 7.13 + 1.9), paintHash(celBoard + fk * 3.31 + 5.2));
+		float cp = 0.12 + 0.76 * hk.x + ${PLANK_BOARD.wave.toFixed(3)} * sin((vCelWorld.x + celOff) * (1.6 + 2.2 * hk.y) + hk.x * 40.0);
+		float hw = ${PLANK_BOARD.halfMin.toFixed(3)} + (${PLANK_BOARD.halfMax.toFixed(3)} - ${PLANK_BOARD.halfMin.toFixed(3)}) * hk.y;
+		celStroke = max(celStroke, step(fk + 0.5, celNs) * (1.0 - smoothstep(0.0, hw, abs(celV - cp))) * (0.55 + 0.45 * hk.y));
+	}
+	// 屏幕上笔触的宽度（像素）小于约 1.5 就淡出（和板缝一样按距离 / 视角消失，免得混叠）
+	celStroke *= smoothstep(0.8, 1.8, ${PLANK_BOARD.widthM.toFixed(3)} / max(fwidth(vCelWorld.z), 1e-5));
+	vec3 celNextP = mix(mix(celCol, uDeep * diffuseColor.rgb, celAmb), uShade * diffuseColor.rgb, celSun);
+	celCol = mix(celCol, celNextP, celStroke * ${PLANK_BOARD.amount.toFixed(2)} * uPaint);
 	celMod -= uPlank.w * max(celSeam, celJoint) * celNear;
 	#endif
 	#ifdef CEL_SHEER
@@ -275,7 +300,7 @@ function build(slot: SlotName, variant: CelVariant, map: THREE.Texture | null): 
     shader.fragmentShader = injectFragment(shader.fragmentShader);
   };
   // 注入的源码对所有水彩材质都一样（defines 已经在 three 自己的缓存键里）；改了注入内容要改这个版本号。
-  m.customProgramCacheKey = () => "cel-v9";
+  m.customProgramCacheKey = () => "cel-v10";
   return m;
 }
 
