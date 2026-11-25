@@ -211,8 +211,11 @@ describe("cel material", () => {
     expect(COUNTER_BOARD.wander).toBeLessThanOrEqual(0.006);
     const out = injectFragment(FRAG);
     const up = out.slice(out.indexOf("#ifdef CEL_BOARD_UP\n\t// 木纹线的横向漂移"), out.indexOf("celMod -= uPlank.w"));
-    expect(up).toContain("float celCy = celQ.y + clamp(");
-    expect(up).toContain("celV += (celCy - celQ.y) / uPlank.x;");
+    expect(up).toContain("float celCy = celZ + celWy;"); // 本地坐标，不是世界 z（帧哈希稳定）
+    expect(up).toContain("float celWy = clamp(");
+    expect(up).not.toContain("celQ.y *"); // 噪声坐标不用世界 z（×300 放大浮点误差，帧哈希会翻）
+    expect(COUNTER_BOARD.bias).toBeGreaterThan(0.3);
+    expect(up).toContain("celV += celWy / uPlank.x;");
     expect(up).toContain("celCy * " + COUNTER_BOARD.fibre.across.toFixed(1));
     expect(up).toContain("celCy * " + COUNTER_BOARD.fibre2.across.toFixed(1));
     expect(up).toContain("celCy * " + WOOD_GRAIN.across.toFixed(1));

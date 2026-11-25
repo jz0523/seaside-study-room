@@ -91,11 +91,12 @@ export const PLANK_BOARD = { tone: 0.315, amount: 0.6, halfMin: 0.06, halfMax: 0
  * 板行与端缝的原点来自 layout.ts 的 BOARDS（世界坐标，台面矩形的 z0），板宽 / 缝宽沿用地板的缝宽与加深比例。
  */
 /**
- * 第 5 轮（台面木纹更淡、不再像拉丝金属）：fibre.amp 1.6 → 1.1、fibre2.amp 0.9 → 0.5；木纹线（细纤维、宽带、笔触）沿板宽方向漂移（wander 峰值 5 mm、典型 ±3 mm，沿板长每米 wanderAlong 个周期）；
- * bias = 纤维 / 宽带噪声的零点（原来的 0.3 偏向变暗，现在 0.4：受光台面的均值抬高约 3 级）；band 0.6 → 1.5：把细纤维减掉后掉下去的"粗"起伏（48 px 块的低频明暗）补回到 7 以上；
- * grain 1.0 → 1.5：台面的纸纹，补回细纤维减掉后掉下去的"细"sd。实测（seated-window 六块受光 48 px 方块）见提交说明。
+ * 第 5 轮（台面木纹更淡、不再像拉丝金属）：fibre.amp 1.6 → 1.1、fibre2.amp 0.9 → 0.5；木纹线（细纤维、宽带、笔触）沿板宽方向漂移（wander 峰值 5 mm、典型 ±3 mm，沿板长每米 wanderAlong 个周期）。
+ * 漂移和纤维 / 宽带的噪声坐标用台面的本地坐标 celZ（后沿起 0–0.2 m）而不是世界 z（9.3+）：坐标大时浮点误差被 ×300 放大，seated-window 的帧哈希每隔几帧差 1 级（3 mm 漂移的第一版就是这样翻的）。
+ * 为了补回细纤维减掉的起伏，同时让受光台面不比以前暗：bias = 纤维 / 宽带噪声的零点 0.3 → 0.45（暗纹少一点）、band 0.6 → 1.5（宽带的低频明暗，"粗"sd）、
+ * farK 0.55 → 0.75（远处少淡出一点）、grain 1.0 → 1.7（台面的纸纹，近处"细"sd；纸纹是均匀的颗粒，不是线）。受光面的亮度受 0.97 线性封顶限制，亮的一半几乎没有余量，所以均值和"粗"sd 是互相牵制的。
  */
-export const COUNTER_BOARD = { boards: 3, joint: 2.5, seam: { line: 0.014, darken: 0.3 }, toneK: 0.8, strokeK: 1.25, farK: 0.55, grain: 1.5, wash: 2.2, band: 1.5, fibre: { along: 3.0, across: 95, amp: 1.1 }, fibre2: { across: 300, amp: 0.5 }, wander: 0.005, wanderAlong: 6, bias: 0.4, strokes: { min: 3, range: 3 }, halfMin: 0.014, halfMax: 0.03, widthM: 0.012 } as const;
+export const COUNTER_BOARD = { boards: 3, joint: 2.5, seam: { line: 0.014, darken: 0.3 }, toneK: 0.8, strokeK: 1.25, farK: 0.75, grain: 1.7, wash: 2.2, band: 1.5, fibre: { along: 3.0, across: 95, amp: 1.1 }, fibre2: { across: 300, amp: 0.5 }, wander: 0.005, wanderAlong: 6, bias: 0.45, strokes: { min: 3, range: 3 }, halfMin: 0.014, halfMax: 0.03, widthM: 0.012 } as const;
 /**
  * 竖向板（"vboards" 柜台背板、"wainscot" 墙裙底板）：每块板按板序号向本槽位的 lit 或 deep 色混合 0–tone，再画 1–3 条竖向细笔触（板上的位置、宽度、轻微起伏由板序号哈希）。
  * 板序号沿墙的水平方向：板缝 = 世界坐标 (u − origin) / pitch − phase 的整数线。
@@ -340,8 +341,9 @@ const FRAG_BODY = /* glsl */ `
 	#ifdef CEL_BOARD_UP
 	// 木纹线的横向漂移：线（细纤维、宽带、笔触）不再是笔直的屏幕水平线——沿板宽的坐标按沿板长方向的慢噪声（每米 wanderAlong = 6 个周期，约 17 cm，相邻线不同相）偏移 ±COUNTER_BOARD.wander（峰值 5 mm，典型 ±3 mm）；
 	// 值噪声多在 0.25–0.75 之间，放大 3 倍再夹到 ±1，典型漂移约 ±0.6 × wander ≈ ±3 mm（0.003 时在这个掠射角下只剩约 1 像素，看不出）。板缝和色调不跟着漂（只有线漂）
-	float celCy = celQ.y + clamp((paintNoise(vec2(celQ.x * ${COUNTER_BOARD.wanderAlong.toFixed(1)} + 2.0, celQ.y * 5.0)) - 0.5) * 3.0, -1.0, 1.0) * ${COUNTER_BOARD.wander.toFixed(4)};
-	celV += (celCy - celQ.y) / uPlank.x;
+	float celWy = clamp((paintNoise(vec2(celQ.x * ${COUNTER_BOARD.wanderAlong.toFixed(1)} + 2.0, celZ * 5.0)) - 0.5) * 3.0, -1.0, 1.0) * ${COUNTER_BOARD.wander.toFixed(4)};
+	float celCy = celZ + celWy; // 本地坐标（台面后沿起 0–0.2 m）：坐标小，噪声格点的浮点误差小
+	celV += celWy / uPlank.x;
 	// 台面：板内再叠一层沿板长拉长的软木纹带（和 wood 变体的宽木纹同一形状，强度 COUNTER_BOARD.band 倍；向下一色带混合，不发灰）：给 48 像素的方块以"粗"起伏
 	// 离眼睛近（每像素 1 mm）的台面纹理强度满，远处（每像素 2.4 mm 以上）降到 farK 倍：近处 48 像素只有 5 cm，要靠更强的纹理才有"细 / 粗"起伏，远处同样的强度会读成刷出来的纹路
 	float celFar = mix(1.0, ${COUNTER_BOARD.farK.toFixed(2)}, smoothstep(0.0011, 0.0025, paintMpp(vCelWorld, celN)));
