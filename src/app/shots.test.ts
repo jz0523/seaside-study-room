@@ -67,3 +67,14 @@ test("each room shot looks at its subject from where it should", () => {
   const long = shotPose("seated-longtable", LAYOUT, wallNav);
   expect(long.pos).toEqual({ x: seat.pos.x, y: seat.seatHeight + DIMS.eyeSeatOffset, z: seat.pos.z });
 });
+
+test("the sea shot stands on the terrace centre line, inside the rail, and looks due south at the water", () => {
+  const t = LAYOUT.rooms.find((r) => r.id === "terrace")!.rect;
+  const p = shotPose("sea", LAYOUT, wallNav);
+  expect(p.pos.x).toBeCloseTo((t.x0 + t.x1) / 2, 9);
+  expect(p.pos.z).toBeCloseTo(t.z1 - 1.0, 9);
+  expect(p.pos.y).toBe(DIMS.eyeStand);
+  expect(p.target.x).toBeCloseTo(p.pos.x, 9); // 正南
+  expect(p.target.z - p.pos.z).toBeCloseTo(30, 9);
+  expect(p.target.y).toBe(0);
+});

@@ -1,7 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, test } from "vitest";
-import { DIMS, LAYOUT, seatById } from "../layout";
-import { SHORELINE_Z } from "../env/backdrop";
+import { DIMS, LAYOUT, SHORE, seatById } from "../layout";
 import { shellSolidAt } from "../env/sun";
 import { buildGraybox, chairGeometries } from "./graybox";
 import { hoverRingAnchor } from "./hover";
@@ -373,7 +372,7 @@ describe("critic round 1: low window chairs and close shoreline", () => {
 
   test("the shoreline is 3 to 6 m beyond the south wall", () => {
     const south = LAYOUT.walls.find((w) => w.id === "lib-s")!.at;
-    expect(SHORELINE_Z - south).toBeGreaterThanOrEqual(3);
-    expect(SHORELINE_Z - south).toBeLessThanOrEqual(6);
+    expect(SHORE.shorelineZ - south).toBeGreaterThanOrEqual(3);
+    expect(SHORE.shorelineZ - south).toBeLessThanOrEqual(6);
   });
 });

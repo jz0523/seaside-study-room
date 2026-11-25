@@ -12,7 +12,7 @@ import { setPaint } from "../env/cel";
 import { type Pick } from "../world/picking";
 import { t, type StringKey } from "../i18n/strings";
 import { type PlaceholderAvatar } from "../avatar/placeholder";
-import { sceneProbes, sphereProbes, type RefPlacement } from "./probes";
+import { sceneProbes, seaProbes, sphereProbes, type RefPlacement } from "./probes";
 import { type Store, type UiState } from "./store";
 import { SHOT_NAMES, isShotName, shotPose } from "./shots";
 
@@ -59,6 +59,8 @@ declare global {
     __refProbes(): Record<string, Point>;
     /** library-overview 机位的场景探针（天花板、南墙窗间墙、中墙）的世界坐标，见 probes.ts 的 sceneProbes。 */
     __sceneProbes(): Record<string, Point>;
+    /** sea 机位的探针（干沙、远海）的世界坐标，见 probes.ts 的 seaProbes。 */
+    __seaProbes(): Record<string, Point>;
     /** 座位（椅面中心）在页面上的坐标（CSS 像素），给端到端测试点击用。 */
     __seatScreen(seatId: string): { x: number; y: number };
     /** 页面坐标处会拾取到什么："seat:<id>" / "floor" / "none"。 */
@@ -120,6 +122,7 @@ const HOOK_NAMES = [
   "__paint",
   "__refProbes",
   "__sceneProbes",
+  "__seaProbes",
   "__seatScreen",
   "__pickAt",
   "__world",
@@ -255,6 +258,7 @@ export function installHooks(ctx: HookContext): () => void {
     return toPoints({ ...ctx.ref.probes, ...sp });
   };
   window.__sceneProbes = () => toPoints(sceneProbes(LAYOUT));
+  window.__seaProbes = () => toPoints(seaProbes(LAYOUT));
   window.__seatScreen = (seatId) => {
     const s = seatById(seatId);
     const v = new THREE.Vector3(s.pos.x, s.seatHeight, s.pos.z).project(camera);

@@ -1,9 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { DIMS, LAYOUT, type Layout, type Opening } from "../layout";
+import { DIMS, LAYOUT, SHORE, type Layout, type Opening } from "../layout";
 import type { Pose, V3 } from "../camera/math";
 import { shellSolidAt, sunDir, sunlit } from "../env/sun";
 import { buildNav } from "../nav/nav";
-import { patchZRange, projectToFrame, rayThroughFrame, refPlacement, sceneProbes, sphereProbes } from "./probes";
+import { SEA_LEVEL, beachHeight, wetEdgeZ, washAt } from "../env/shore";
+import { patchZRange, projectToFrame, rayThroughFrame, refPlacement, sceneProbes, seaProbes, sphereProbes } from "./probes";
 import { shotPose } from "./shots";
 
 const ref = refPlacement(LAYOUT);
@@ -619,5 +620,51 @@ describe("sun on the reference objects above the floor", () => {
     const top = ref.cube.size + 0.001;
     expect(sunlit(LAYOUT, { x: k.x, y: top, z: k.z - h + 0.05 }), "north edge of the top").toBe(false);
     expect(sunlit(LAYOUT, { x: k.x, y: top, z: k.z + h - 0.05 }), "south edge of the top").toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// sea 机位的探针：干沙、远海
+// ---------------------------------------------------------------------------------------------
+
+describe("seaProbes (sea shot)", () => {
+  const sp = seaProbes(LAYOUT);
+  const cam: Pose = shotPose("sea", LAYOUT, buildNav(LAYOUT, { radius: 0.2, wallsOnly: true }));
+
+  test.each(Object.entries(sp))("%s is on screen (inside the central 90 %) and in front of the camera", (name, p) => {
+    const ndc = projectToFrame(cam, p);
+    expect(ndc.depth, `${name} depth`).toBeGreaterThan(0.5);
+    expect(Math.abs(ndc.x), `${name} ndc.x=${ndc.x.toFixed(3)}`).toBeLessThanOrEqual(0.9);
+    expect(Math.abs(ndc.y), `${name} ndc.y=${ndc.y.toFixed(3)}`).toBeLessThanOrEqual(0.9);
+  });
+
+  test("sandDry's sightline is not blocked by the rail or any wall", () => {
+    const v = { x: sp.sandDry.x - cam.pos.x, y: sp.sandDry.y - cam.pos.y, z: sp.sandDry.z - cam.pos.z };
+    const total = Math.hypot(v.x, v.y, v.z);
+    for (let s = 0; s <= total - 0.01; s += 0.01) {
+      const q = { x: cam.pos.x + (v.x / total) * s, y: cam.pos.y + (v.y / total) * s, z: cam.pos.z + (v.z / total) * s };
+      expect(shellSolidAt(LAYOUT, q), `the building is in the way at s=${s.toFixed(2)}`).toBe(false);
+    }
+  });
+
+  test("sandDry is on the sand profile, in the dry band at least 0.3 m clear of the wettest sand ever", () => {
+    expect(sp.sandDry.y).toBeCloseTo(beachHeight(sp.sandDry.z), 9);
+    expect(sp.sandDry.z).toBeCloseTo(SHORE.apronZ + 0.9, 9);
+    let wettest = Infinity;
+    for (let t = 0; t < 400; t += 0.37) wettest = Math.min(wettest, wetEdgeZ(washAt(t)));
+    expect(sp.sandDry.z, "dry probe is north of the wet edge").toBeLessThanOrEqual(wettest - 0.3);
+  });
+
+  test("seaFar is on the still water surface, far out and west of the sun's glint cone", () => {
+    expect(sp.seaFar.y).toBe(SEA_LEVEL);
+    expect(sp.seaFar.z).toBeGreaterThan(SHORE.shorelineZ + 100); // 远离 off ≤ 34 m 的白浪线，已经是远海色
+    const toProbe = { x: sp.seaFar.x - cam.pos.x, z: sp.seaFar.z - cam.pos.z };
+    const l = Math.hypot(toProbe.x, toProbe.z);
+    const sun = Math.hypot(L.x, L.z);
+    expect((toProbe.x / l) * (L.x / sun) + (toProbe.z / l) * (L.z / sun), "outside the glint cone (cos 0.94)").toBeLessThan(0.9);
+  });
+
+  test("a layout without a terrace is rejected", () => {
+    expect(() => seaProbes({ ...LAYOUT, rooms: LAYOUT.rooms.filter((r) => r.id !== "terrace") })).toThrow(/terrace/);
   });
 });

@@ -80,6 +80,11 @@
       "date": "2026-11-24",
       "what": "Task 5 (environment clock, sky dome, clouds): library-overview gets \"deterministic\": true (new shot-level key: two __frameHash readings 400 ms apart must be equal). Also, because the paint hash was replaced (see why), library-overview paletteTol 20→24 and the southPier / midWall luma bands [182,210]→[174,218]; ceiling band [194,222] and meanMin 171 UNCHANGED; ref untouched",
       "why": "deterministic: the environment now animates (clouds drift); screenshots and measurements must be frozen at STILL_T by __shot, so the gate takes the frame hash twice and requires equality. Mutation proof recorded in the task report. Bands: the sin-based paint hash gave straight hard edges on the GPU (large arguments, sky and far walls) and was replaced by a fract-only hash; the wash pattern therefore moved, and southPier now reads rgb(243,207,158) = luma 211.1 (1.1 above the old band max, max channel diff 17.4 from wall.deep) while midWall reads luma 190.6 (diff 6.0) and ceiling 211.9 (diff 4.4). A point probe lands on a random spot of a soft blotch whose coarse luma sd is allowed up to 7.0 (calibration target), so +-14 luma was only 2 sigma and +-22 / 24 is about 3 sigma. The bands stay expected-value bands around the palette value (wall.deep luma 195.9 +-22; tolerance 24 channels), not locks. Two more shots (terrace, seated-window) carry only \"deterministic\": true because no cloud is ever above the horizon inside the library-overview windows (sky band about 3 degrees, lowest cloud base at 6.8 degrees), so that shot alone cannot see cloud drift. Draw calls 13→18 (sky dome + 4 visible cloud planes), triangles 4998→5966"
+    },
+    {
+      "date": "2026-11-24",
+      "what": "Task 6 (beach, sea, shared water level): new shot \"sea\" (probeSource __seaProbes): probes sandDry [213,241] and seaFar [148,182] matched against flat.sandDry / flat.seaFar with paletteTol 14; frame limits pctOver253Max 0.2, pctUnder40Max 0.5, pctChannelOver253Max 0.2; deterministic true. Also Part A before it (PAINT wash 0.7→0.42, sky wash x1.6 instead of x2.0, cloud wash x0.3 instead of x0.4): no band or tolerance in this file was touched by it",
+      "why": "the flat backdrop planes were replaced by the beach / sea shaders, so the new look needs its own colour-selection check. Luma bands are the plan's starting values (FLAT value luma ± 14 for the sand 227.0, ± 17 for the sea 165.2) and did not have to move. Readings when added (GPU Intel Arc, paint layer on, frozen at STILL_T): sandDry luma 229.6 rgb(249,229,184) (max channel diff from flat.sandDry 2.8, sd 1.5), seaFar luma 169.2 rgb(80,188,242) (diff 5.6, sd 2.6), 0.00 % of pixels with luma ≥ 253, 0.00 % below 40, 0.00 % with a channel ≥ 253. paletteTol is 14 instead of the plan's 22: the worst reading is 5.6, so 14 is about 2.5x the worst reading and still a 'right colour' check, not a lock. The first run of this shot FAILED the two frame checks (0.23 % luma ≥ 253, 0.42 % with a channel ≥ 253, limit 0.2 %): the paper grain was added to white foam and the cream glint unclamped and pushed them past 253; fixed in the sea shader (the grain is capped at 0.97 linear like the cel materials), not by touching those limits"
     }
   ],
   "maxProbeSd": 10,
@@ -184,6 +189,31 @@
     },
     "seated-window": {
       "url": "/",
+      "deterministic": true
+    },
+    "sea": {
+      "url": "/",
+      "probeSource": "__seaProbes",
+      "probes": {
+        "sandDry": [
+          213,
+          241
+        ],
+        "seaFar": [
+          148,
+          182
+        ]
+      },
+      "palette": {
+        "sandDry": "flat.sandDry",
+        "seaFar": "flat.seaFar"
+      },
+      "paletteTol": 14,
+      "frame": {
+        "pctOver253Max": 0.2,
+        "pctUnder40Max": 0.5,
+        "pctChannelOver253Max": 0.2
+      },
       "deterministic": true
     }
   }

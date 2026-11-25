@@ -1,7 +1,8 @@
-import { DIMS } from "../layout";
+import { DIMS, SHORE } from "../layout";
 import type { Layout, Opening, Wall } from "../layout";
 import type { Pose, V3 } from "../camera/math";
 import { SUN, sunDir } from "../env/sun";
+import { SEA_LEVEL, beachHeight } from "../env/shore";
 
 export type RefPlacement = {
   sphere: { center: V3; radius: number };
@@ -157,6 +158,28 @@ export function sceneProbes(layout: Layout): SceneProbes {
     ceiling: { x: (lib!.rect.x0 + lib!.rect.x1) / 2, y: lib!.ceiling! - SCENE_PROBE_SKIN, z: (lib!.rect.z0 + lib!.rect.z1) / 2 },
     southPier: { x: (w2.to + w3.from) / 2, y: SCENE_WALL_Y, z: south!.at - half - SCENE_PROBE_SKIN },
     midWall: { x: mid!.at - half - SCENE_PROBE_SKIN, y: SCENE_WALL_Y, z: (segFrom + door!.from) / 2 },
+  };
+}
+
+export type SeaProbes = { sandDry: V3; seaFar: V3 };
+
+const SAND_DRY_PAST_APRON = 0.9; // sandDry 在平沙地南缘以南多远（m）；湿沙带最靠岸也在 apronZ + 1.2 以南（shore.test.ts），留 0.3 m 余量
+const SEA_FAR_WEST = 25; // seaFar 在露台中线以西多远（m）：避开阳光反光的扇形
+const SEA_FAR_Z = 150; // seaFar 的 z（m）：已经是远海色，白浪线在 off ≤ 34 m 内、反光在这条扇形之外
+
+/**
+ * sea 机位（站在露台中间朝正南）的两个探针，由 SHORE 和 beachHeight 推出：
+ *   sandDry —— 干沙带里（平沙地南缘以南 0.9 m），湿沙永远到不了这里；
+ *   seaFar  —— 远海（z = 150，露台中线以西 25 m），离阳光反光和白浪线都远，读到的是远海色。
+ */
+export function seaProbes(layout: Layout): SeaProbes {
+  const terrace = layout.rooms.find((r) => r.id === "terrace");
+  if (!terrace) throw new Error('seaProbes: the layout has no "terrace" room');
+  const x = (terrace.rect.x0 + terrace.rect.x1) / 2;
+  const z = SHORE.apronZ + SAND_DRY_PAST_APRON;
+  return {
+    sandDry: { x, y: beachHeight(z), z },
+    seaFar: { x: x - SEA_FAR_WEST, y: SEA_LEVEL, z: SEA_FAR_Z },
   };
 }
 

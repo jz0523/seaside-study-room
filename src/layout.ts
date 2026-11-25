@@ -50,6 +50,22 @@ export const DIMS = {
   ceilingSlab: 0.2,
 } as const;
 
+/** 室外地形（只有 z 方向的剖面）：建筑周围一圈平的沙地，往南是匀坡，坡到 floorMin 为止。 */
+export const SHORE = {
+  /** 平沙地的高度（略低于室内地面）。 */
+  apronY: -0.03,
+  /** 从这里往南开始下坡。南墙在 z = 10。 */
+  apronZ: 10.6,
+  /** 每米下降多少。 */
+  slope: 0.045,
+  /** 静水时水线所在的 z（沙与海的分界），离南墙 4 m。 */
+  shorelineZ: 14,
+  /** 海床最深处。 */
+  floorMin: -3,
+  /** 沙滩和海在 x 方向的中心（建筑 x 范围的中点）。 */
+  centerX: 11.5,
+} as const;
+
 export const forward = (yaw: number): Vec2 => ({ x: Math.sin(yaw), z: Math.cos(yaw) });
 
 const SEA = 0; // 面朝 +z

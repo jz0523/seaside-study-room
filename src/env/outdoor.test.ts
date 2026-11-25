@@ -2,6 +2,8 @@ import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { STILL_T } from "./clock";
 import { FLAT } from "./palette";
+import { SHORE } from "../layout";
+import { SEA_LEVEL, beachHeight, washAt } from "./shore";
 import {
   CLOUD_ASPECT,
   CLOUD_BASE_Y,
@@ -9,6 +11,8 @@ import {
   CLOUD_SEED,
   CLOUD_SHAPES,
   CLOUD_TEX,
+  SAND_FRAG,
+  SEA_FRAG,
   SKY_FRAG,
   cloudAt,
   cloudLayout,
@@ -16,6 +20,7 @@ import {
   cloudShape,
   createOutdoor,
   injectCloudFragment,
+  sandGeometry,
 } from "./outdoor";
 
 describe("clouds", () => {
@@ -191,5 +196,82 @@ describe("createOutdoor", () => {
     sky.onBeforeRender({} as never, scene, cam, sky.geometry, sky.material as THREE.Material, {} as never);
     expect(sky.position.toArray()).toEqual([3, 4, 5]);
     expect(sky.matrixWorld.elements[12]).toBe(3);
+  });
+});
+
+describe("sand and sea", () => {
+  const find = (scene: THREE.Scene, name: string) => scene.children.find((o) => o.name === name) as THREE.Mesh;
+
+  it("the sand mesh vertices sit exactly on beachHeight, and its strip covers the building and the sea out to z = 430", () => {
+    const pos = sandGeometry().getAttribute("position");
+    let zMin = Infinity;
+    let zMax = -Infinity;
+    for (let i = 0; i < pos.count; i++) {
+      expect(pos.getY(i), `vertex ${i}`).toBeCloseTo(beachHeight(pos.getZ(i)), 6);
+      zMin = Math.min(zMin, pos.getZ(i));
+      zMax = Math.max(zMax, pos.getZ(i));
+    }
+    expect(zMin).toBeLessThan(0);
+    expect(zMax).toBe(430);
+    // 折点：平沙地南缘和坡到海床最深处各有一排顶点，两段之间剖面是直线，网格不会削掉坡面
+    const zs = new Set(Array.from({ length: pos.count }, (_, i) => pos.getZ(i)));
+    const has = (z: number) => [...zs].some((v) => Math.abs(v - z) < 1e-4); // Float32
+    expect(has(SHORE.apronZ)).toBe(true);
+    expect(has(SHORE.apronZ + (SHORE.apronY - SHORE.floorMin) / SHORE.slope)).toBe(true);
+  });
+  it("the sand faces up (every triangle's normal has y > 0)", () => {
+    const g = sandGeometry();
+    const p = g.getAttribute("position");
+    const idx = g.getIndex()!;
+    for (let i = 0; i < idx.count; i += 3) {
+      const a = new THREE.Vector3().fromBufferAttribute(p, idx.getX(i));
+      const b = new THREE.Vector3().fromBufferAttribute(p, idx.getX(i + 1));
+      const c = new THREE.Vector3().fromBufferAttribute(p, idx.getX(i + 2));
+      expect(b.sub(a).cross(c.sub(a)).y).toBeGreaterThan(0);
+    }
+  });
+  it("sea and sand share ONE level and ONE time uniform object, written once per update; the sea plane rides the level", () => {
+    const scene = new THREE.Scene();
+    const outdoor = createOutdoor(scene);
+    const sea = find(scene, "sea");
+    const sand = find(scene, "sand");
+    const su = (sea.material as THREE.ShaderMaterial).uniforms;
+    const nu = (sand.material as THREE.ShaderMaterial).uniforms;
+    expect(nu.uLevel).toBe(su.uLevel); // 同一个对象，不是两份拷贝
+    outdoor.update(5);
+    expect(su.uLevel!.value).toBeCloseTo(SEA_LEVEL + washAt(5), 12);
+    expect(nu.uLevel!.value).toBeCloseTo(SEA_LEVEL + washAt(5), 12);
+    expect(su.uTime!.value).toBe(5);
+    expect(sea.position.y).toBeCloseTo(SEA_LEVEL + washAt(5), 12);
+    outdoor.update(STILL_T);
+    expect(nu.uLevel!.value).toBeCloseTo(SEA_LEVEL + washAt(STILL_T), 12);
+  });
+  it("the sea starts at the apron, ends at z = 430 and is centred on the building", () => {
+    const scene = new THREE.Scene();
+    createOutdoor(scene);
+    const sea = find(scene, "sea");
+    sea.geometry.computeBoundingBox();
+    const bb = sea.geometry.boundingBox!;
+    expect(sea.position.z + bb.min.z).toBeCloseTo(SHORE.apronZ, 4);
+    expect(sea.position.z + bb.max.z).toBeCloseTo(430, 4);
+    expect(sea.position.x).toBe(SHORE.centerX);
+  });
+  it("both shaders use the shared shoreline, end in the colour-space conversion, gate paint by uPaint and have no sin() hash", () => {
+    for (const src of [SAND_FRAG, SEA_FRAG]) {
+      expect(src).toContain("float shoreFloor(vec2 xz)");
+      expect(src).toContain("float paintWash(vec2 q)");
+      expect(src).toContain("#include <colorspace_fragment>");
+      expect(src).not.toMatch(/sin\s*\(dot/);
+    }
+    expect(SAND_FRAG).toContain("step(shoreFloor(vWorld.xz), uLevel + SHORE_WET_MARGIN)");
+    expect(SEA_FRAG).toContain("float depth = uLevel - shoreFloor(vWorld.xz);");
+    expect(SEA_FRAG).toContain("if (depth < 0.0) discard;");
+  });
+  it("the sky below the horizon is the far-sea colour (no gap showing the background colour between the sea's far edge and the horizon)", () => {
+    expect(SKY_FRAG).toContain("dir.y < 0.0 ? uSea");
+    const scene = new THREE.Scene();
+    createOutdoor(scene);
+    const m = (find(scene, "sky") as THREE.Mesh).material as THREE.ShaderMaterial;
+    expect((m.uniforms.uSea!.value as THREE.Color).getHex()).toBe(new THREE.Color(FLAT.seaFar).getHex());
   });
 });

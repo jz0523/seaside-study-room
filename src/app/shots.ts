@@ -13,6 +13,7 @@ export const SHOT_NAMES = [
   "reading-corner",
   "lounge-window",
   "terrace",
+  "sea",
   "wall",
   "third-person",
 ] as const;
@@ -56,6 +57,11 @@ export function shotPose(name: ShotName, layout: Layout, wallNav: Nav): Pose {
     case "terrace": {
       const r = room("terrace");
       return { pos: { x: r.x0 + 0.6, y: 1.5, z: r.z0 + 1.0 }, target: { x: r.x1 - 1.5, y: 0.6, z: r.z1 + 2.0 } };
+    }
+    case "sea": {
+      // 站在露台中间朝正南看海：干沙、水线、白沫、近岸浅青、远处天蓝都在画面里
+      const r = room("terrace");
+      return { pos: { x: (r.x0 + r.x1) / 2, y: DIMS.eyeStand, z: r.z1 - 1.0 }, target: { x: (r.x0 + r.x1) / 2, y: 0, z: r.z1 - 1.0 + 30 } };
     }
     case "wall": {
       const s = layout.spots.find((p) => p.id === "wall")!;
