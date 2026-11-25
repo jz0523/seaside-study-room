@@ -8,7 +8,7 @@ const luma = (hex: number) => {
 };
 const entries = Object.entries(SLOTS) as Array<[SlotName, Cel]>;
 /** 冷色或中性槽位：不要求 R ≥ B。 */
-const COOL: ReadonlySet<SlotName> = new Set(["fabricSage", "leaf", "petalBlue", "bookBlue", "refGrey", "placeholder", "placeholderAvatar"]);
+const COOL: ReadonlySet<SlotName> = new Set(["fabricSage", "leaf", "petalBlue", "petalLilac", "bookBlue", "refGrey", "placeholder", "placeholderAvatar"]);
 
 describe("sheer slots", () => {
   it("fabricSheer is the brightest cloth: its shade band is lighter than the cream curtain and its deep band is at least luma 205", () => {

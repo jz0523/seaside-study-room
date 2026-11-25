@@ -257,7 +257,8 @@ describe("cloud shapes", () => {
       expect(dim).toBeLessThan(0.3);
       // 不是一条带：暗的两种色调在云的上半部（云高的上 40 %）里也有，但比下半部少；而且每一列暗色的最高点不是常数
       const H = sh.top - sh.base;
-      const darkAt = (i: number, j: number) => px[(j * w + i) * 4 + 2] !== (FLAT.cloud & 255);
+      // 按红通道认色调（暖白 / 冷白 / 蓝灰的红通道互不相同；蓝通道不行：cloudShade 改成 #cfdcf2 后蓝通道与 cloud 的 #f2 相同）
+      const darkAt = (i: number, j: number) => px[(j * w + i) * 4] !== ((FLAT.cloud >> 16) & 255);
       let upDark = 0;
       let up = 0;
       let lowDark = 0;
@@ -281,7 +282,7 @@ describe("cloud shapes", () => {
       let shadeAll = 0;
       for (let i = 0; i < w; i++)
         for (let j = 0; j < h; j++)
-          if (a(i, j) && px[(j * w + i) * 4 + 2] === (FLAT.cloudShade & 255)) {
+          if (a(i, j) && px[(j * w + i) * 4] === ((FLAT.cloudShade >> 16) & 255)) {
             shadeAll++;
             if (((j + 0.5) / w - sh.base) / H > 0.25) shadeAbove++;
           }

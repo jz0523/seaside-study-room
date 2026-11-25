@@ -39,6 +39,8 @@ export const SLOTS = {
   vineStem: cel(0xb8a860, 0x9a8a4a, 0x7c6e3a),
   petalBlue: cel(0xc8dcf6, 0x9dbde8, 0x7fa2d6),
   petalWhite: cel(0xfaf8ec, 0xe8e4d0, 0xd0d0b8),
+  /** 藤上的紫藤花串（参考图 1 窗上的淡紫色花）：冷色，给下一批的花用。 */
+  petalLilac: cel(0xe6dcf8, 0xcdbff0, 0xb4a4e0),
   ceramic: cel(0xfaf6ec, 0xe6dccb, 0xcdbfa8),
   terracotta: cel(0xdf9a72, 0xc47f5a, 0xa96a4a),
   brass: cel(0xf4cf6a, 0xd0a044, 0xa87a2c),
@@ -72,8 +74,8 @@ export const FLAT = {
   cloud: 0xfaf7f2,
   /** 云内的冷白：暖白（cloud）和蓝灰（cloudShade）之间的过渡色。 */
   cloudCool: 0xdddcf0,
-  /** 云内的蓝灰阴影：参考图 2 的云影实测约 #b8d7fa（取平均偏亮一点，免得低云的阴影和地平线的雾蓝糊在一起）。 */
-  cloudShade: 0xc2d8f8,
+  /** 云内的蓝灰阴影：参考图 2 的云影实测约 #b8d7fa；第 3 轮评审后提亮到 #cfdcf2（云批次靠它：蓝灰影更浅更柔，不糊成一块）。 */
+  cloudShade: 0xcfdcf2,
   seaFar: 0x4eb8ec,
   seaMid: 0x63cae7,
   seaNear: 0xa6d6e4,
