@@ -349,13 +349,37 @@ describe("acceptance round 6: window glow, wall light, floor soft shadow, sheer 
   it("wall light: the sun direction is flipped per axis toward the surface, the ray goes to a same-room window row and reads the shadow map there; gated by uPaint, five fixed taps, no screen derivatives", () => {
     expect(out).toContain("vec2 celWallLight(");
     expect(out).toContain("uniform mat4 directionalShadowMatrix[NUM_DIR_LIGHT_SHADOWS];");
-    expect(out).toMatch(/celWL\.x \* celWC \* 0\.85 \* \(1\.0 - smoothstep\(1\.50, 6\.00, celWL\.y\)\) \* uPaint\);/);
+    expect(out).toMatch(/celWL\.x \* celWC \* 0\.85 \* \(1\.0 - smoothstep\(1\.50, 6\.00, celWL\.y\)\) \* uPaint, 0\.0, 1\.0\)\);/);
     expect(out.match(/s \+= textureLod\(sm, vec3\(celSnap\(coord\.xy \+ vogelDiskSample\(\d, 5, 0\.0\) \* r, size\), coord\.z\), 0\.0\);/g)).toHaveLength(WALL_LIGHT.taps);
     // 取样点吸附到阴影像素中心（最近邻）：取样坐标的末位抖动不再改变硬件双线性的 8 位权重（帧哈希确定性）
     expect(out).toContain("vec2 celSnap(vec2 uv, vec2 size) { return distance(cameraPosition, vCelWorld) > 1.5 ? (floor(uv * size) + 0.5) / size : uv; }");
     expect(SNAP_NEAR).toBe(1.5);
     expect(WALL_LIGHT.k).toBeLessThanOrEqual(1);
     expect(out.slice(out.indexOf("vec2 celWallLight("), out.indexOf("#define CEL_FSOFT_SHADOW"))).not.toMatch(/\b(dFdx|dFdy|fwidth)\s*\(/);
+  });
+  it("wall light edges (round 6 re-review): the spot's rim falls off with the same soft kernel as the shadow (no 1 px bright line where the walked ray lands on the opening's edge), the mix factor is clamped so the light can never push past the slot's lit colour, and the ceiling strip along the wall junction gets no spot", () => {
+    const fn = out.slice(out.indexOf("vec2 celWallLight("), out.indexOf("#define CEL_FSOFT_SHADOW"));
+    // 洞口矩形不再是硬 step：落点在矩形里的深度 m，光斑按 smoothstep(rk, 2rk, m) 淡出，rk = 取样核的世界半径
+    expect(fn).not.toMatch(/abs\(along - A\.x\) < A\.z/);
+    expect(fn).toContain("float m = min(A.z - abs(along - A.x), A.w - abs(hit.y - A.y));");
+    expect(fn).toContain("float cover = smoothstep(rk, 2.0 * rk, mBest);");
+    expect(fn).toContain("return vec2(cover * s / 5.0, tBest);");
+    expect(fn).toMatch(/float rk = \(2\.00 \+ 1\.20 \* tBest\) \* 0\.0064 \* 1\.40;/);
+    // 核半径与取样半径是同一个式子（radius0 + radiusPerM × 路径长 个阴影像素），阴影像素约 6.4 mm，落点平面相对光线的倾斜系数 1.4（南墙 / 东墙与阳光夹角约 40°）
+    expect(WALL_LIGHT.texel).toBeGreaterThanOrEqual(0.006);
+    expect(WALL_LIGHT.texel).toBeLessThanOrEqual(0.0068);
+    expect(WALL_LIGHT.tilt).toBeGreaterThanOrEqual(1.2);
+    expect((WALL_LIGHT.radius0 + WALL_LIGHT.radiusPerM * WALL_LIGHT.far) * WALL_LIGHT.texel * WALL_LIGHT.tilt).toBeLessThan(0.1); // 最远处的软边也不到 10 cm
+    // 夹在 [0, 1]：墙上的光只把颜色混向本槽位的 lit，不会更亮（k ≤ 1 再加这一道夹）
+    expect(out).toMatch(/celCol = mix\(celCol, uLit \* diffuseColor\.rgb, clamp\(step\(0\.0, celWL\.y\) \* celWL\.x/);
+    expect(WALL_LIGHT.k).toBeLessThanOrEqual(1);
+    // 天花板与墙交界的细条（含斜切，法线约 (−0.5, −0.9, 0)）：墙面内皮往里 cornerLo..cornerHi 不画光斑，只对朝下的面
+    expect(out).toContain("float celCorner = 1.0;");
+    expect(out).toContain("if (celN.y < -0.3) {");
+    expect(out).toContain("float celWC = celCorner * smoothstep(");
+    expect(WALL_LIGHT.cornerLo).toBeGreaterThanOrEqual(0.03);
+    expect(WALL_LIGHT.cornerHi).toBeLessThanOrEqual(0.3);
+    expect(WALL_LIGHT.cornerHi).toBeGreaterThan(WALL_LIGHT.cornerLo);
   });
   it("floor soft shadow: planks and counter (and only they) define CEL_FSOFT; per-fragment taps stay at or under 16 (three's own getShadow 5 + small + wide); fixed disk (no per-pixel rotation); the hole pattern, fringe spots and warm edge are all gated by uPaint", () => {
     for (const m of [celMaterial("floor", "planks"), celMaterial("deck", "planks"), celMaterial("woodCounter", "counter")]) expect(m.defines, m.name).toHaveProperty("CEL_FSOFT");

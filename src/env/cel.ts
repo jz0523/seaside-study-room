@@ -97,7 +97,7 @@ export const WINDOW_GLOW = { k: 0.5, near: 0.6, far: 3.0, probe: 0.3, margin: 0.
  */
 /** 阴影取样点吸附到阴影像素中心的最小相机距离（m）：更近的片元用双线性（见 celSnap）。 */
 export const SNAP_NEAR = 1.5;
-export const WALL_LIGHT = { k: 0.85, near: 1.5, far: 6.0, cosLo: 0.15, cosHi: 0.4, radius0: 2, radiusPerM: 1.2, taps: 5 } as const;
+export const WALL_LIGHT = { cornerLo: 0.05, cornerHi: 0.25, k: 0.85, near: 1.5, far: 6.0, cosLo: 0.15, cosHi: 0.4, radius0: 2, radiusPerM: 1.2, taps: 5, texel: 0.0064, tilt: 1.4 } as const;
 /**
  * 纱的明暗（第 6 轮验收：窗帘上半幅的明暗 8–15 级，参考图 20–25）：
  * panelK = 靠窗间墙一侧向褶色混合的最大比例，按 smoothstep(0, panelSpan, d) 随离洞口的距离增长（每幅布从洞口边到窗间墙中线只有约 0.36 m，所以 panelSpan 取 0.45）；
@@ -443,6 +443,7 @@ vec2 celWallLight(sampler2DShadow sm, vec2 size, float bias, vec3 p, vec3 n, vec
 	vec3 Lm = L * vec3(n.x < -0.3 ? -1.0 : 1.0, n.y < -0.3 ? -1.0 : 1.0, n.z < -0.3 ? -1.0 : 1.0);
 	int mask = celRoomMask(p + n * ${WINDOW_GLOW.probe.toFixed(2)});
 	float tBest = 1000.0;
+	float mBest = 0.0;
 	vec3 hitBest = p;
 	for (int i = 0; i < CEL_ROW_N; i++) {
 		vec4 A = CEL_ROWA[i];
@@ -455,9 +456,11 @@ vec2 celWallLight(sampler2DShadow sm, vec2 size, float bias, vec3 p, vec3 n, vec
 		float t = -off / ld;
 		vec3 hit = p + Lm * t;
 		float along = zAxis ? hit.z : hit.x;
-		if (abs(along - A.x) < A.z && abs(hit.y - A.y) < A.w && t < tBest) {
+		float m = min(A.z - abs(along - A.x), A.w - abs(hit.y - A.y)); // 落点在洞口矩形里多深（负 = 在外面）
+		if (m > 0.0 && t < tBest) {
 			tBest = t;
 			hitBest = hit;
+			mBest = m;
 		}
 	}
 	if (tBest > 999.0) return vec2(0.0, -1.0);
@@ -470,9 +473,13 @@ vec2 celWallLight(sampler2DShadow sm, vec2 size, float bias, vec3 p, vec3 n, vec
 	#endif
 	if (!(coord.x >= 0.0 && coord.x <= 1.0 && coord.y >= 0.0 && coord.y <= 1.0 && coord.z <= 1.0)) return vec2(1.0, tBest);
 	vec2 r = (${WALL_LIGHT.radius0.toFixed(2)} + ${WALL_LIGHT.radiusPerM.toFixed(2)} * tBest) / size;
+	// 光斑的边与阴影用同一个软核：落点离洞口边不到一个核半径（世界尺寸 = 半径 × 阴影像素 × 倾斜系数）时，取样点会读到洞口边上墙面自己的深度（深度不连续，偏移内外各一半亮），
+	// 在边上画出一条 1 px 的亮线；所以光斑按 smoothstep(rk, 2rk, 落点离边的深度) 淡出（边内一个核半径之内为 0），软边和阴影的一样宽
+	float rk = (${WALL_LIGHT.radius0.toFixed(2)} + ${WALL_LIGHT.radiusPerM.toFixed(2)} * tBest) * ${WALL_LIGHT.texel.toFixed(4)} * ${WALL_LIGHT.tilt.toFixed(2)};
+	float cover = smoothstep(rk, 2.0 * rk, mBest);
 	float s = 0.0;
 ${Array.from({ length: WALL_LIGHT.taps }, (_, i) => `	s += textureLod(sm, vec3(celSnap(coord.xy + vogelDiskSample(${i}, ${WALL_LIGHT.taps}, 0.0) * r, size), coord.z), 0.0);`).join("\n")}
-	return vec2(s / ${WALL_LIGHT.taps}.0, tBest);
+	return vec2(cover * s / ${WALL_LIGHT.taps}.0, tBest);
 }
 #endif
 #if defined(CEL_FSOFT) && NUM_DIR_LIGHT_SHADOWS > 0 && defined(USE_SHADOWMAP) && defined(SHADOWMAP_TYPE_PCF)
@@ -561,8 +568,21 @@ const FRAG_BODY = /* glsl */ `
 		vec3 celLw = normalize((vec4(directionalLights[0].direction, 0.0) * viewMatrix).xyz);
 		vec2 celWL = celWallLight(directionalShadowMap[0], directionalLightShadows[0].shadowMapSize, directionalLightShadows[0].shadowBias, vCelWorld, celN, celLw);
 		vec3 celLm = celLw * vec3(celN.x < -0.3 ? -1.0 : 1.0, celN.y < -0.3 ? -1.0 : 1.0, celN.z < -0.3 ? -1.0 : 1.0);
-		float celWC = smoothstep(${WALL_LIGHT.cosLo.toFixed(2)}, ${WALL_LIGHT.cosHi.toFixed(2)}, dot(celN, celLm));
-		celCol = mix(celCol, uLit * diffuseColor.rgb, step(0.0, celWL.y) * celWL.x * celWC * ${WALL_LIGHT.k.toFixed(2)} * (1.0 - smoothstep(${WALL_LIGHT.near.toFixed(2)}, ${WALL_LIGHT.far.toFixed(2)}, celWL.y)) * uPaint);
+		// 天花板与墙交界处的一圈（墙面内皮往里不到 cornerLo..cornerHi）不画光斑：从下往上看，交界线上只露出天花板的一道 1 px 细条（被横梁的边遮成一截一截），
+		// 交界上有一圈斜切（法线约 (−0.5, −0.9, 0)），再往里是平的天花板；这些细条都落在天花板光斑区域里（关掉墙上的光斑，短划就消失；单独加法线贴近坐标轴的限制没有用，所以是按离墙的距离淡出），亮着的天花板细条夹在暗的墙面和棕色的梁之间，读成一行白色短划；墙角本来也是最暗的地方（环境遮蔽），光斑在那里淡出
+		float celCorner = 1.0;
+		if (celN.y < -0.3) {
+			int celMk = celRoomMask(vCelWorld + celN * ${WINDOW_GLOW.probe.toFixed(2)});
+			float celCd = 1000.0;
+			for (int r = 0; r < CEL_NR; r++) {
+				if ((celMk & (1 << r)) == 0) continue;
+				vec4 R = CEL_ROOM[r];
+				celCd = min(celCd, min(min(vCelWorld.x - R.x, R.z - vCelWorld.x), min(vCelWorld.z - R.y, R.w - vCelWorld.z)) - ${(0.1).toFixed(2)});
+			}
+			celCorner = smoothstep(${WALL_LIGHT.cornerLo.toFixed(2)}, ${WALL_LIGHT.cornerHi.toFixed(2)}, celCd);
+		}
+		float celWC = celCorner * smoothstep(${WALL_LIGHT.cosLo.toFixed(2)}, ${WALL_LIGHT.cosHi.toFixed(2)}, dot(celN, celLm));
+		celCol = mix(celCol, uLit * diffuseColor.rgb, clamp(step(0.0, celWL.y) * celWL.x * celWC * ${WALL_LIGHT.k.toFixed(2)} * (1.0 - smoothstep(${WALL_LIGHT.near.toFixed(2)}, ${WALL_LIGHT.far.toFixed(2)}, celWL.y)) * uPaint, 0.0, 1.0)); // 夹在 [0, 1]：墙上的光只会把颜色混向本槽位的 lit，永远不会比它更亮
 	}
 	#endif
 	#endif
