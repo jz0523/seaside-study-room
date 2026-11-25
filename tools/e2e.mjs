@@ -2,6 +2,7 @@
 // 用真实的键盘和鼠标走一遍整个玩法循环：走路 → 拖拽转镜头 → 悬停 → 点座位入座 → 切视角 → 起身 → 点地面走 → 点墙。
 // 钩子只用来读状态和找屏幕坐标（__world / __project / __pickAt / __pickPoint / __seatScreen / __uiText）；所有动作都是真实输入。
 // 脚本不写死任何布局：出生点、座位、站位点都从 __world() 读，座位在运行时挑第一个从当前视角点得到的。任何一条不过，退出码为 1。
+// 窗边座位（group "win"，M2a 起是真模型）另有专门的一步：必须有一把点得中、坐得下，正常页和降级页（?assets=fail）各跑一遍。
 import fs from "node:fs";
 import path from "node:path";
 import { ROOT, openPage, serveDist, withPage } from "./lib/harness.mjs";
@@ -319,14 +320,65 @@ async function stepSit(c) {
   const s = await c.state();
   check(s.phase === "seated" && s.seatId === seat.id, `seated at ${seat.id} after ${samples.at(-1).t} ms (phase ${s.phase}, seat ${s.seatId})`);
   check(await c.standBtn.isVisible(), "the stand button is visible");
-  // 入座后真实相机：朝向座位、眼睛在座面之上 eyeSeatOffset、自己的小人隐藏（等镜头过渡 0.7 s 走完）。
-  await c.page.waitForTimeout(500);
+  await checkSeatedView(c, seat);
+}
+
+// 入座后真实相机：朝向座位、眼睛在座面之上 eyeSeatOffset、自己的小人隐藏。
+// 镜头过渡约 0.7 s：按状态等它到位（每帧看一次，最多 5 s），不按毫秒等；到不了位时不在这里报错，由下面三条断言带着实际读数报。
+async function checkSeatedView(c, seat) {
+  const wantEye = seat.seatHeight + c.world.eyeSeatOffset;
+  await c.page
+    .waitForFunction(
+      ({ yaw, eye }) => {
+        const s = window.__state();
+        const d = Math.atan2(Math.sin(s.camYaw - yaw), Math.cos(s.camYaw - yaw));
+        return Math.abs(d) < 0.05 && Math.abs(s.cam.y - eye) <= 0.03 && s.avatarVisible === false;
+      },
+      { yaw: seat.yaw, eye: wantEye },
+      { polling: "raf", timeout: 5000 },
+    )
+    .catch(() => {});
   const q = await c.state();
   const dy = Math.abs(adiff(q.camYaw, seat.yaw));
   check(dy < 0.05, `seated: the camera faces the seat's direction (camYaw ${f2(q.camYaw)} vs seat yaw ${f2(seat.yaw)}, off by ${f2(dy)} rad)`);
-  const wantEye = seat.seatHeight + c.world.eyeSeatOffset;
   check(Math.abs(q.cam.y - wantEye) <= 0.03, `seated: the camera is at eye height ${f2(q.cam.y)} m (expected ${f2(wantEye)} ±0.03)`);
   check(q.avatarVisible === false, `seated in first person: the own avatar is hidden (avatarVisible ${q.avatarVisible})`);
+}
+
+// 窗边座位（group "win"）：必须有一把从当前位置点得中（转镜头找）、悬停出 pointer 光标和入座提示、点了能坐下，入座后朝向和眼高正确。
+// 正常页上它们是真模型（家具批次网格），降级页上是灰盒椅子；两边跑的是同一段。座位 id 和坐标都不写死：按 group 从 __world() 取。
+// 为什么要单独一步：前面的 Hover / Click to sit 挑的是"第一个点得中的 study 座位"——如果窗边椅一把都点不中（例如批次网格没进拾取目标），
+// 它会悄悄绕到长桌座位，整个脚本照样全绿（最终审查的变异 N）。
+async function stepWindowSeat(c, what) {
+  const wins = c.world.seats.filter((x) => x.group === "win");
+  check(wins.length > 0, `the layout has window seats (group "win"): ${wins.length}`);
+  if (!wins.length) return;
+  const s0 = await c.state();
+  if (s0.phase !== "free") throw new Abort(`the window seat step needs a free player (phase ${s0.phase}, seat ${s0.seatId})`);
+  const pick = async () => {
+    for (const s of wins) {
+      const q = await c.seatScreen(s.id);
+      if (!(await c.reachable(q.x, q.y))) continue;
+      if ((await c.pickAt(q.x, q.y)) === `seat:${s.id}`) return s;
+    }
+    return null;
+  };
+  const seat = await c.withRotation(pick, `none of the ${wins.length} window seats (${what}) is clickable, even after turning the camera a full circle`);
+  const q = await c.seatScreen(seat.id);
+  console.log(`  info window seat: ${seat.id} (${what}) at screen ${Math.round(q.x)}, ${Math.round(q.y)}`);
+  const expected = await c.uiText("hintSit");
+  await c.page.mouse.move(q.x, q.y, { steps: 4 });
+  await c.frames(HOVER_FRAMES);
+  const cur = await c.cursor();
+  const hint = await c.hintText();
+  check(cur === "pointer", `hovering the window seat ${seat.id} gives a pointer cursor within ${HOVER_FRAMES} frames (cursor = ${cur})`);
+  check(hint === expected, `hovering the window seat ${seat.id} shows ${JSON.stringify(expected)}; hint = ${JSON.stringify(hint)}`);
+  const t0 = Date.now();
+  await c.page.mouse.click(q.x, q.y);
+  await c.sampleUntil((x) => x.phase === "seated", { t0 });
+  const s = await c.state();
+  check(s.phase === "seated" && s.seatId === seat.id, `the window seat ${seat.id} (${what}) is clickable and sit-able (phase ${s.phase}, seat ${s.seatId})`);
+  await checkSeatedView(c, seat);
 }
 
 async function stepSeated(c) {
@@ -507,6 +559,7 @@ try {
       await runStep(c, "HUD", stepHud);
       await runStep(c, "Click to walk", stepClickToWalk);
       await runStep(c, "Wall click", stepWallClick);
+      await runStep(c, "Window seat (real model)", (c) => stepWindowSeat(c, "real model"));
     });
     // WebGL 上下文丢失再恢复：阴影贴图是一次性烘出来的，恢复后必须重画。放在最后，用参考场景的背阴地板探针
     //（参考场景的灯光读数与 gate 同源），单独开一个页面，不影响其它检查。
@@ -554,23 +607,7 @@ try {
         check(others.length === 0, `no other errors (${others.join(" | ")})`);
         const world = await p.page.evaluate(() => window.__world());
         const c = makeContext(p.page, world);
-        await runStep(c, "Fallback: window seat", async (c) => {
-          const pick = async () => {
-            for (const s of c.world.seats.filter((x) => x.group === "win")) {
-              const q = await c.seatScreen(s.id);
-              if (!(await c.reachable(q.x, q.y))) continue;
-              if ((await c.pickAt(q.x, q.y)) === `seat:${s.id}`) return s;
-            }
-            return null;
-          };
-          const seat = await c.withRotation(pick, "no window seat is clickable on the fallback page");
-          const q = await c.seatScreen(seat.id);
-          const t0 = Date.now();
-          await c.page.mouse.click(q.x, q.y);
-          await c.sampleUntil((x) => x.phase === "seated", { t0 });
-          const s = await c.state();
-          check(s.phase === "seated" && s.seatId === seat.id, `the graybox chair at ${seat.id} is clickable and sit-able (phase ${s.phase}, seat ${s.seatId})`);
-        });
+        await runStep(c, "Fallback: window seat", (c) => stepWindowSeat(c, "graybox chair on the fallback page"));
         check(p.errors.filter((m) => m.startsWith("[console.warning]")).length === 1, "still exactly one warning after playing on the fallback page");
       } finally {
         await p.browser.close();
