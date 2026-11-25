@@ -798,7 +798,7 @@ describe("sand and sea", () => {
     // 湿沙到干沙是 0.5 m 宽的柔和过渡（smoothstep），不是 step 的硬线
     expect(SAND_FRAG).toContain("1.0 - smoothstep(SHORE_WET_MARGIN, SHORE_WET_MARGIN + SHORE_WET_SOFT, shoreFloor(vWorld.xz) - uLevel)");
     expect(SAND_FRAG).not.toMatch(/step\(shoreFloor/);
-    expect(SEA_FRAG).toContain("float depth = uLevel - shoreFloor(vWorld.xz);");
+    expect(SEA_FRAG).toContain("float depth = uLevel - shoreFloorF(vWorld.xz, dxPx);"); // 沿岸的两个倍频按 x 足迹淡出（正着看和 shoreFloor 一位不差）
     // 水线外侧多留一个像素，和湿沙做抗锯齿混合（不再是硬 discard 的 1 像素台阶）
     expect(SEA_FRAG).toContain("if (depth < -fwD) discard;");
     expect(SEA_FRAG).toContain("smoothstep(-fwD * 0.5, fwD * 0.5, depth)");
@@ -843,9 +843,38 @@ describe("sand and sea", () => {
     expect(SEA_FRAG).toContain("float segDark = smoothstep(0.50, 0.64, segN);");
     expect(SEA_FRAG).toContain("float dark = smoothstep(-0.5, 0.9, behind) * (1.0 - smoothstep(2.0, 4.5, behind))");
     // 深色一笔画在白线之前（白线盖在它上面）
-    expect(SEA_FRAG.indexOf("uStroke, dark")).toBeLessThan(SEA_FRAG.indexOf("uFoam, crest"));
+    expect(SEA_FRAG.indexOf("uStroke, dark")).toBeLessThan(SEA_FRAG.indexOf("crest * 0.9"));
     // 深色一笔在海一侧（dpx 为负的一侧）
     expect(SEA_FRAG).toContain("float behind = -dpx - wPx * 0.5;");
+  });
+  it("grazing angles: every along-shore noise in the sea shader (qx, world x) is faded to its mean by the pixel footprint along the shore, so lines and foam do not crumble into 1–2 px dots", () => {
+    const code = SEA_FRAG.replace(/\/\/.*$/gm, "");
+    expect(code).toContain("float seaFade(float rate) { return 1.0 - smoothstep(0.25, 0.75, rate); }");
+    expect(code).toContain("float qxPx = qy * dxPx + abs(vWorld.x - ");
+    let checked = 0;
+    for (const line of code.split("\n")) {
+      if (!line.includes("shoreNoise(") || !/(qx \*|vWorld\.x \*|xz \* vec2)/.test(line)) continue;
+      if (line.includes("return shoreBeach(xz.y) + (shoreNoise(")) continue; // SHORE_GLSL 里和沙共用的 shoreFloor（海用的是 shoreFloorF）
+      const noises = line.match(/shoreNoise\(/g)!.length;
+      const fades = line.match(/seaFade\(/g)?.length ?? 0;
+      expect(fades, `every along-shore shoreNoise on this line is paired with a seaFade: ${line.trim()}`).toBe(noises);
+      checked++;
+    }
+    expect(checked, "n, stroke, stroke2, und, segN, fine, foamNS, foamNF and the floor").toBeGreaterThanOrEqual(9);
+    // 海床（判水线）同样：沿岸两个倍频按 x 足迹淡出
+    expect(code).toContain("float shoreFloorF(vec2 xz, float dxp)");
+    expect(code).toContain("float depth = uLevel - shoreFloorF(vWorld.xz, dxPx);");
+    // 反光点：每格在屏幕上不到几个像素时整体淡出
+    expect(code).toContain("* seaFade(2.5 * qxPx);");
+    // 噪声被平均掉之后（沿岸看）浪段的明暗取平均（0.46），不是 0 也不是 1
+    expect(code).toContain("float segN = mix(0.46, shoreNoise(");
+  });
+  it("grazing angles: a wave line narrower than 1.5 px is tinted toward the half-transparent average (foamSoft) and fades to nothing under 1 px, instead of being thresholded", () => {
+    expect(SEA_FRAG).toContain("col = mix(col, mix(uFoamSoft, uFoam, smoothstep(0.8, 1.5, wPx)), crest * 0.9);");
+    expect(SEA_FRAG).toContain("clamp(wPx * 0.5 + 0.5 - abs(dpx), 0.0, 1.0) * smoothstep(0.0, 1.0, wPx)");
+    // 横跨线的足迹用 z 方向的像素足迹（dzPx：横向足迹和沿视线足迹各自在 z 上的分量），沿线的足迹是 dxPx
+    expect(SEA_FRAG).toContain("float dzPx = (pxLat * abs(sv.x) + pxAlong * abs(sv.z)) / shd;");
+    expect(SEA_FRAG).toContain("float dxPx = (pxLat * abs(sv.z) + pxAlong * abs(sv.x)) / shd;");
   });
   it("the sea mixes toward the green-turquoise colour 3–15 m from the shore, from palette uniforms", () => {
     expect(SEA_FRAG).toContain("uGreen, 0.50 * smoothstep(2.0, 4.0, off) * (1.0 - smoothstep(12.0, 18.0, off))");
