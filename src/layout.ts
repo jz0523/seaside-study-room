@@ -220,6 +220,8 @@ export const TRIM = {
    * 探针的 5 像素圆盘会被梁挡住；梁落在 5.4 / 7.4，视线在 5.4 处比梁底低 0.12 m，7.4 离探针 0.33 m（≥ 0.25），在探针之后。
    */
   beam: { width: 0.14, height: 0.18, xs: { library: [1.4, 3.4, 5.4, 7.4, 9.4, 11.4], lounge: [16, 18, 20, 22] } as Record<string, number[]> },
+  /** 露台栏杆（finish "rail" 的墙）：扶手顶面两条长边的倒角宽（45°）；每根立柱（含两端实心段）上的小帽：高、半进深（沿墙厚，居中）、沿墙向两侧各比立柱宽出多少。 */
+  railTop: { chamfer: 0.015, capHeight: 0.035, capHalfDepth: 0.075, capMargin: 0.04 },
   /** 软木板：宽、高、底边离地、露出；外框宽与露出。 */
   cork: { width: 2.4, height: 1.2, y0: 0.9, proud: 0.03, frameWidth: 0.05, frameProud: 0.04 },
 } as const;

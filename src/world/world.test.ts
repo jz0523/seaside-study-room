@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, test } from "vitest";
-import { DIMS, LAYOUT, SHORE, seatById } from "../layout";
+import { DIMS, LAYOUT, SHORE, TRIM, seatById } from "../layout";
 import { shellSolidAt } from "../env/sun";
 import { buildGraybox, chairGeometries } from "./graybox";
 import { hoverRingAnchor } from "./hover";
@@ -252,9 +252,8 @@ describe("wallSurface (exterior faces only)", () => {
     }
   });
 
-  test("ray parity equals the box model (the surface is closed and encloses the same solid)", () => {
-    const dir = new THREE.Vector3(0.5377, 0.6113, 0.5806).normalize();
-    const crossings = (o: THREE.Vector3, ts: ReturnType<typeof tris>) => {
+  const dir = new THREE.Vector3(0.5377, 0.6113, 0.5806).normalize();
+  const crossings = (o: THREE.Vector3, ts: ReturnType<typeof tris>) => {
       let n = 0;
       const e1 = new THREE.Vector3();
       const e2 = new THREE.Vector3();
@@ -276,7 +275,8 @@ describe("wallSurface (exterior faces only)", () => {
         if (e2.dot(qv) / det > 0) n++;
       }
       return n;
-    };
+  };
+  test("ray parity equals the box model (the surface is closed and encloses the same solid)", () => {
     const rnd = mulberry(777);
     let checked = 0;
     for (const w of LAYOUT.walls) {
@@ -296,10 +296,85 @@ describe("wallSurface (exterior faces only)", () => {
     expect(checked).toBeGreaterThan(LAYOUT.walls.length * 2000);
   });
 
+  // 白漆木栏杆（railTop）：实体 = 盒子并集减去扶手两条长边的 45° 倒角楔，再加上立柱帽
+  describe("rail walls with the chamfered handrail and post caps (railTop)", () => {
+    const R = TRIM.railTop;
+    const half = DIMS.wallThickness / 2;
+    const railWalls = LAYOUT.walls.filter((w) => w.finish === "rail");
+    // 局部坐标 (u 沿墙, y, n 垂直墙面) 里的实体判定
+    const local = (w: (typeof railWalls)[number], p: number[]): [number, number, number] => (w.axis === "x" ? [p[0]!, p[1]!, p[2]! - w.at] : [p[2]!, p[1]!, p[0]! - w.at]);
+    const capsOf = (w: (typeof railWalls)[number]) => {
+      const bounds = [w.from, ...w.openings.flatMap((o) => [o.from, o.to]), w.to];
+      const out: Array<[number, number]> = [];
+      for (let i = 0; i < bounds.length; i += 2) if (bounds[i + 1]! - bounds[i]! > 1e-6) out.push([Math.max(w.from, bounds[i]! - R.capMargin), Math.min(w.to, bounds[i + 1]! + R.capMargin)]);
+      return out;
+    };
+    const solidRail = (w: (typeof railWalls)[number], p: number[]) => {
+      const [u, y, n] = local(w, p);
+      const inBoxes = wallBoxes(w).some((b) => inBox(b, p));
+      if (inBoxes && Math.abs(n) + y > half - R.chamfer + w.height) return false; // 倒角楔
+      if (inBoxes) return true;
+      return y > w.height && y < w.height + R.capHeight && Math.abs(n) < R.capHalfDepth && capsOf(w).some(([a, b]) => u > a && u < b);
+    };
+    test("there are rail walls, and every one gets one cap per post (the posts between and beside the openings)", () => {
+      expect(railWalls.map((w) => w.id)).toEqual(["rail-s", "rail-e"]);
+      for (const w of railWalls) expect(capsOf(w)).toHaveLength(w.openings.length + 1);
+    });
+    test("every triangle separates solid from air with the normal pointing into the air", () => {
+      for (const w of railWalls)
+        for (const t of tris(wallSurface(w, { railTop: true }))) {
+          const n = new THREE.Vector3().subVectors(t.b, t.a).cross(new THREE.Vector3().subVectors(t.c, t.a)).normalize();
+          expect(n.dot(t.stored), `${w.id} winding vs stored normal`).toBeGreaterThan(0.999);
+          const c = new THREE.Vector3().add(t.a).add(t.b).add(t.c).divideScalar(3);
+          expect(solidRail(w, c.clone().addScaledVector(n, 0.002).toArray()), `${w.id} air side at ${c.toArray()}`).toBe(false);
+          expect(solidRail(w, c.clone().addScaledVector(n, -0.002).toArray()), `${w.id} solid side at ${c.toArray()}`).toBe(true);
+        }
+    });
+    test("ray parity equals the chamfered solid (closed surface, no internal faces)", () => {
+      const rnd = mulberry(4242);
+      let checked = 0;
+      for (const w of railWalls) {
+        const ts = tris(wallSurface(w, { railTop: true }));
+        const lo = w.axis === "x" ? [w.from - 0.3, -0.3, w.at - 0.4] : [w.at - 0.4, -0.3, w.from - 0.3];
+        const hi = w.axis === "x" ? [w.to + 0.3, w.height + 0.3, w.at + 0.4] : [w.at + 0.4, w.height + 0.3, w.to + 0.3];
+        for (let i = 0; i < 6000; i++) {
+          const p = lo.map((l, k) => l + rnd() * (hi[k]! - l));
+          // 离任何面 1 mm 以内的点不判（浮点）：用一圈 ±1 mm 的探点要求结论一致
+          const probes = [[0.001, 0, 0], [-0.001, 0, 0], [0, 0.001, 0], [0, -0.001, 0], [0, 0, 0.001], [0, 0, -0.001]].map((d) => solidRail(w, p.map((v, k) => v + d[k]!)));
+          if (probes.some((q) => q !== solidRail(w, p))) continue;
+          expect(crossings(new THREE.Vector3(...(p as [number, number, number])), ts) % 2 === 1, `${w.id} point ${p.join(", ")}`).toBe(solidRail(w, p));
+          checked++;
+        }
+      }
+      expect(checked).toBeGreaterThan(8000);
+    });
+    test("the handrail's top is narrower than the wall by the chamfer on each side, and the caps rise capHeight above it", () => {
+      const geo = wallSurface(railWalls[0]!, { railTop: true });
+      const pos = geo.getAttribute("position");
+      let maxY = -1;
+      let flatTopMaxHalf = 0;
+      for (let i = 0; i < pos.count; i++) {
+        maxY = Math.max(maxY, pos.getY(i));
+        if (Math.abs(pos.getY(i) - railWalls[0]!.height) < 1e-6) flatTopMaxHalf = Math.max(flatTopMaxHalf, Math.abs(pos.getZ(i) - railWalls[0]!.at));
+      }
+      expect(maxY).toBeCloseTo(railWalls[0]!.height + R.capHeight, 6);
+      expect(flatTopMaxHalf).toBeCloseTo(half - R.chamfer, 6);
+    });
+    test("every vertical face of a cap is at least 2 cm tall (it casts: the shadow pass renders back faces)", () => {
+      expect(R.capHeight).toBeGreaterThanOrEqual(0.02);
+      expect(R.chamfer).toBeGreaterThanOrEqual(0.015);
+    });
+  });
+
   test("the wall mesh has fewer triangles than the old merged boxes (468)", () => {
-    const count = buildShell(LAYOUT).walls.reduce((a, m) => a + (m.geometry.index ? m.geometry.index.count : m.geometry.getAttribute("position").count) / 3, 0);
+    // 面算法本身的三角面数（栏杆的倒角和立柱帽是渲染时另加的装饰，单独核对）
+    const triCount = (g: THREE.BufferGeometry) => (g.index ? g.index.count : g.getAttribute("position").count) / 3;
+    const count = LAYOUT.walls.reduce((a, w) => a + triCount(wallSurface(w)), 0);
     console.log("wall mesh triangles:", count);
     expect(count).toBeLessThan(468);
+    const trimmed = LAYOUT.walls.filter((w) => w.finish === "rail").reduce((a, w) => a + triCount(wallSurface(w, { railTop: true })) - triCount(wallSurface(w)), 0);
+    console.log("rail chamfer + caps extra triangles:", trimmed);
+    expect(trimmed).toBeLessThan(200);
   });
 });
 

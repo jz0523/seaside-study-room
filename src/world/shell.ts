@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { DIMS, type Layout, type Wall } from "../layout";
+import { DIMS, TRIM, type Layout, type Wall } from "../layout";
 import { celMaterial } from "../env/cel";
 
 export type Box = { min: [number, number, number]; max: [number, number, number] };
@@ -49,8 +49,10 @@ export function wallBoxes(wall: Wall): Box[] {
  * 会在 4–10 mm 的条带里给自己投影，出现虚线接缝（见 env/lights.ts 的美术规则）。
  * 所有面的法线都从实体指向空气（拾取只射前向面）。包围的实体与 wallBoxes 的并集完全相同（测试逐点核对）。
  * 只有 position 与 normal 两个属性（水彩材质不用 uv）。
+ * opts.railTop（只给白漆木栏杆用）：扶手顶面的两条长边倒 TRIM.railTop.chamfer 的 45° 角（含两端面的顶角），每根立柱（两个开口之间和两端的实心段）正上方加一个小帽（盒子，只含外表面，帽子底下的顶面按帽子的范围断开，没有内部面）。
+ * 加了倒角和帽之后实体不再等于 wallBoxes 的盒子并集，所以只在渲染时开；解析模型（碰撞、日照）仍用盒子，差别在 1.5 cm 以内。
  */
-export function wallSurface(wall: Wall): THREE.BufferGeometry {
+export function wallSurface(wall: Wall, opts: { railTop?: boolean } = {}): THREE.BufferGeometry {
   const half = DIMS.wallThickness / 2;
   const pos: number[] = [];
   const nor: number[] = [];
@@ -110,7 +112,9 @@ export function wallSurface(wall: Wall): THREE.BufferGeometry {
       else rects.push({ u0, u1, y0: ya, y1: yb });
     }
   }
-  for (const r of rects) side(r.u0, r.u1, r.y0, r.y1);
+  const rt = opts.railTop ? TRIM.railTop : null;
+  const ch = rt ? rt.chamfer : 0;
+  for (const r of rects) side(r.u0, r.u1, r.y0, rt && Math.abs(r.y1 - wall.height) < 1e-6 ? r.y1 - ch : r.y1);
   for (const o of ops) {
     if (o.sill > 1e-6) flat(o.from, o.to, o.sill, true); // 窗台顶面
     if (o.head < wall.height - 1e-6) flat(o.from, o.to, o.head, false); // 楣底面
@@ -118,9 +122,51 @@ export function wallSurface(wall: Wall): THREE.BufferGeometry {
     cap(o.to, o.sill, o.head, -1);
   }
   for (const [u0, u1] of ground) flat(u0, u1, 0, false);
-  flat(wall.from, wall.to, wall.height, true);
-  cap(wall.from, 0, wall.height, -1);
-  cap(wall.to, 0, wall.height, 1);
+  if (!rt) {
+    flat(wall.from, wall.to, wall.height, true);
+    cap(wall.from, 0, wall.height, -1);
+    cap(wall.to, 0, wall.height, 1);
+  } else {
+    const h = wall.height;
+    const hn = half - ch;
+    const inv = Math.SQRT1_2;
+    // 两条长边的 45° 斜面
+    quad(w(wall.from, h - ch, -half), w(wall.to, h - ch, -half), w(wall.to, h, -hn), w(wall.from, h, -hn), dir(0, inv, -inv));
+    quad(w(wall.from, h - ch, half), w(wall.to, h - ch, half), w(wall.to, h, hn), w(wall.from, h, hn), dir(0, inv, inv));
+    // 两端面：矩形（到 h − ch）加顶角收窄的梯形
+    for (const [u, sign] of [[wall.from, -1], [wall.to, 1]] as const) {
+      cap(u, 0, h - ch, sign);
+      quad(w(u, h - ch, -half), w(u, h - ch, half), w(u, h, hn), w(u, h, -hn), dir(sign, 0, 0));
+    }
+    // 立柱帽：每个"开口之间 / 墙端到第一个开口"的实心段上方
+    const bounds = [wall.from, ...ops.flatMap((o) => [o.from, o.to]), wall.to];
+    const caps: Array<[number, number]> = [];
+    for (let i = 0; i < bounds.length; i += 2) {
+      const a = bounds[i]!;
+      const b = bounds[i + 1]!;
+      if (b - a < 1e-6) continue;
+      caps.push([Math.max(wall.from, a - rt.capMargin), Math.min(wall.to, b + rt.capMargin)]);
+    }
+    const dn = rt.capHalfDepth;
+    const top = (u0: number, u1: number, n0: number, n1: number, y: number) => {
+      if (u1 - u0 < 1e-6 || n1 - n0 < 1e-6) return;
+      quad(w(u0, y, n0), w(u1, y, n0), w(u1, y, n1), w(u0, y, n1), dir(0, 1, 0));
+    };
+    let cursor = wall.from;
+    for (const [c0, c1] of caps) {
+      top(cursor, c0, -hn, hn, h);
+      top(c0, c1, -hn, -dn, h); // 帽子两侧露出的扶手顶面
+      top(c0, c1, dn, hn, h);
+      const yc = h + rt.capHeight;
+      top(c0, c1, -dn, dn, yc);
+      quad(w(c0, h, -dn), w(c1, h, -dn), w(c1, yc, -dn), w(c0, yc, -dn), dir(0, 0, -1));
+      quad(w(c0, h, dn), w(c1, h, dn), w(c1, yc, dn), w(c0, yc, dn), dir(0, 0, 1));
+      quad(w(c0, h, -dn), w(c0, h, dn), w(c0, yc, dn), w(c0, yc, -dn), dir(-1, 0, 0));
+      quad(w(c1, h, -dn), w(c1, h, dn), w(c1, yc, dn), w(c1, yc, -dn), dir(1, 0, 0));
+      cursor = c1;
+    }
+    top(cursor, wall.to, -hn, hn, h);
+  }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
@@ -148,7 +194,7 @@ export function buildShell(layout: Layout, opts: { planks?: boolean } = {}): She
   const walls = (["plaster", "rail"] as const).flatMap((finish) => {
     const list = layout.walls.filter((w) => (w.finish ?? "plaster") === finish);
     if (list.length === 0) return [];
-    const geo = mergeGeometries(list.map(wallSurface));
+    const geo = mergeGeometries(list.map((w) => wallSurface(w, { railTop: finish === "rail" })));
     if (!geo) throw new Error(`shell: mergeGeometries failed for ${finish} walls (incompatible attributes)`);
     const mesh = new THREE.Mesh(geo, celMaterial(FINISH_SLOT[finish]));
     mesh.name = `walls-${finish}`;

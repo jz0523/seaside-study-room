@@ -26,7 +26,7 @@ export const SLOTS = {
   woodDark: cel(0xc98a4e, 0x9c5a24, 0x7a4216),
   /** 窗边长台的背板：朝北，露出来的是 deep 带（参考图 2 在那里读到约 #b06521）。 */
   woodPanel: cel(0xd9a063, 0xbd7a3c, 0xa35e26),
-  woodWhite: cel(0xf8f1e2, 0xd9c8a6, 0xbfa988),
+  woodWhite: cel(0xf8f1e2, 0xe6dfd6, 0xd3ccc9),
   /** 窗帘和坐垫。 */
   fabricCream: cel(0xfaf0dc, 0xf4cf9c, 0xe4b47e),
   /** 白纱窗帘：背光透进来的柔光，是房间里最亮最软的东西（参考图 #fce2bd / #f3e8d9，亮度 229–233）。着色见 env/cel.ts 的 "sheer" 变体：背面来的光也算光。 */

@@ -46,6 +46,19 @@ describe("acceptance round 6: whites stay white in back-light, the rail is white
     expect(SLOTS.petalBlue.deep).toBe(0x8fb0e0);
     expect(SLOTS.ceramic.shade).toBe(0xf2ebdc);
   });
+  it("the white-painted rail separates from the sand by hue, not by darkness: shade and deep are near-neutral (R−B <= 20, sand dry is 63), light (luma >= 200), and the deep band is slightly cool", () => {
+    const sand = rgb(FLAT.sandDry);
+    expect(sand.r - sand.b).toBeGreaterThanOrEqual(60);
+    for (const band of ["shade", "deep"] as const) {
+      const c = rgb(SLOTS.woodWhite[band]);
+      expect(c.r - c.b, band).toBeLessThanOrEqual(20);
+      expect(luma(SLOTS.woodWhite[band]), band).toBeGreaterThanOrEqual(200);
+    }
+    expect(SLOTS.woodWhite.shade).toBe(0xe6dfd6);
+    expect(SLOTS.woodWhite.deep).toBe(0xd3ccc9);
+    const d = rgb(SLOTS.woodWhite.deep);
+    expect(d.b - d.g).toBeGreaterThan(-6); // 阴影偏冷：蓝与绿几乎一样高，不再是偏黄的米色
+  });
 });
 
 describe("palette contract", () => {
