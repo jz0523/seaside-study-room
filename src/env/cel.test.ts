@@ -1,8 +1,8 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { CEL_AMBIENT, COUNTER_BOARD, SEAM_AA, PAINT_GLSL, PLANK_BOARD, SHEER_FOLD, SHEER_SOFT, VBOARD, VBOARD_BACK, PAINT_UNIFORMS, PLASTER_SLOTS, PLASTER_WASH_CUT, WOOD_GRAIN, celFor, celMaterial, injectFragment, injectVertex, setPaint } from "./cel";
-import { BOARDS } from "../layout";
-import { SLOTS } from "./palette";
+import { SNAP_NEAR, FLOOR_SOFT, SHEER_PANEL, WALL_LIGHT, WINDOW_GLOW, glowTable, CEL_AMBIENT, COUNTER_BOARD, SEAM_AA, PAINT_GLSL, PLANK_BOARD, SHEER_FOLD, SHEER_SOFT, VBOARD, VBOARD_BACK, PAINT_UNIFORMS, PLASTER_SLOTS, PLASTER_WASH_CUT, WOOD_GRAIN, celFor, celMaterial, injectFragment, injectVertex, setPaint } from "./cel";
+import { BOARDS, LAYOUT } from "../layout";
+import { PENUMBRA, SLOTS } from "./palette";
 
 const FRAG = "#include <common>\n#include <shadowmap_pars_fragment>\nvoid main() {\n\tvec3 outgoingLight = vec3(0.0);\n\t#include <normal_fragment_begin>\n\t#include <opaque_fragment>\n}";
 const VERT = "#include <common>\nvoid main() {\n\t#include <begin_vertex>\n\t#include <project_vertex>\n}";
@@ -124,8 +124,8 @@ describe("cel material", () => {
     expect(PLANK_BOARD.tone).toBeGreaterThanOrEqual(0.12);
     expect(PLANK_BOARD.halfMax).toBeLessThan(0.2);
   });
-  it("the program cache key was bumped for the injected source (cel-v17)", () => {
-    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v17");
+  it("the program cache key was bumped for the injected source (cel-v19)", () => {
+    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v19");
   });
   it("separates the shadow fraction from N·L: shadow edge = smoothstep(0.15, 0.85, key / N·L), terminator = smoothstep(0.02, 0.12, N·L), never a threshold on the product", () => {
     const out = injectFragment(FRAG);
@@ -306,5 +306,101 @@ describe("cel material", () => {
     expect(PAINT_GLSL).toContain("float paintWashM(vec2 q, float mpp)");
     expect(PAINT_GLSL).toContain("float paintMpp(vec3 world, vec3 n)");
     expect(PAINT_GLSL).not.toMatch(/\b(dFdx|dFdy|fwidth)\s*\(/);
+  });
+});
+
+describe("acceptance round 6: window glow, wall light, floor soft shadow, sheer panel", () => {
+  const out = injectFragment(FRAG);
+  const lumaOf = (hex: number) => 0.2126 * ((hex >> 16) & 255) + 0.7152 * ((hex >> 8) & 255) + 0.0722 * (hex & 255);
+
+  it("window glow: only plaster slots (wall, ceiling) and the sheer cloth define CEL_GLOW; the mix is 35-50 % toward lit within 0.6 m and gone beyond 3 m, gated by uPaint", () => {
+    expect(celMaterial("wall").defines).toHaveProperty("CEL_GLOW");
+    expect(celMaterial("ceiling").defines).toHaveProperty("CEL_GLOW");
+    expect(celMaterial("fabricSheer", "sheer").defines).toHaveProperty("CEL_GLOW");
+    for (const slot of ["floor", "woodHoney", "brass", "leaf", "ceramic"] as const) expect(celFor(slot).defines ?? {}, slot).not.toHaveProperty("CEL_GLOW");
+    expect(WINDOW_GLOW.k).toBeGreaterThanOrEqual(0.35);
+    expect(WINDOW_GLOW.k).toBeLessThanOrEqual(0.5);
+    expect(WINDOW_GLOW.near).toBeLessThanOrEqual(0.6);
+    expect(WINDOW_GLOW.far).toBeLessThanOrEqual(3.0);
+    expect(out).toContain("float celGlowDist(vec3 p, vec3 n, float slack)");
+    expect(out).toMatch(/celCol = mix\(celCol, uLit \* diffuseColor\.rgb, 0\.50 \* \(1\.0 - smoothstep\(0\.60, 3\.00, celGlowDist\(vCelWorld, celN, 0\.0\)\)\) \* uPaint\);/);
+  });
+  it("the opening table is compiled from LAYOUT as GLSL constants (not uniforms, not a vertex attribute): 7 windows, 3 rows (one per wall with windows), no doors, rooms from the layout; every window belongs to at least one room", () => {
+    const t = glowTable();
+    const windows = LAYOUT.walls.filter((w) => (w.finish ?? "plaster") === "plaster").flatMap((w) => w.openings.filter((o) => o.kind === "window"));
+    expect(t.wins).toHaveLength(windows.length);
+    expect(t.wins).toHaveLength(7);
+    expect(t.rows).toHaveLength(3);
+    expect(t.rooms).toHaveLength(LAYOUT.rooms.length);
+    for (const w of [...t.wins, ...t.rows]) expect(w.mask).toBeGreaterThan(0);
+    // 自习室南窗只属于自习室（南侧是室外）
+    const lib = LAYOUT.rooms.findIndex((r) => r.id === "library");
+    const libS = t.wins.filter((w) => !w.zAxis && Math.abs(w.at - 10) < 1e-9);
+    expect(libS).toHaveLength(4);
+    for (const w of libS) expect(w.mask).toBe(1 << lib);
+    // 一排窗的外包覆盖其中每扇窗
+    const row = t.rows.find((r) => !r.zAxis && Math.abs(r.at - 10) < 1e-9)!;
+    for (const w of libS) expect(Math.abs(w.along - row.along) + w.hu).toBeLessThanOrEqual(row.hu + 1e-9);
+    expect(out).toContain("const vec4 CEL_ROWA[CEL_ROW_N]");
+    expect(out).not.toMatch(/uniform [^;]*CEL_(ROW|WIN|ROOM)/);
+  });
+  it("wall light: the sun direction is flipped per axis toward the surface, the ray goes to a same-room window row and reads the shadow map there; gated by uPaint, five fixed taps, no screen derivatives", () => {
+    expect(out).toContain("vec2 celWallLight(");
+    expect(out).toContain("uniform mat4 directionalShadowMatrix[NUM_DIR_LIGHT_SHADOWS];");
+    expect(out).toMatch(/celWL\.x \* celWC \* 0\.85 \* \(1\.0 - smoothstep\(1\.50, 6\.00, celWL\.y\)\) \* uPaint\);/);
+    expect(out.match(/s \+= textureLod\(sm, vec3\(celSnap\(coord\.xy \+ vogelDiskSample\(\d, 5, 0\.0\) \* r, size\), coord\.z\), 0\.0\);/g)).toHaveLength(WALL_LIGHT.taps);
+    // 取样点吸附到阴影像素中心（最近邻）：取样坐标的末位抖动不再改变硬件双线性的 8 位权重（帧哈希确定性）
+    expect(out).toContain("vec2 celSnap(vec2 uv, vec2 size) { return distance(cameraPosition, vCelWorld) > 1.5 ? (floor(uv * size) + 0.5) / size : uv; }");
+    expect(SNAP_NEAR).toBe(1.5);
+    expect(WALL_LIGHT.k).toBeLessThanOrEqual(1);
+    expect(out.slice(out.indexOf("vec2 celWallLight("), out.indexOf("#define CEL_FSOFT_SHADOW"))).not.toMatch(/\b(dFdx|dFdy|fwidth)\s*\(/);
+  });
+  it("floor soft shadow: planks and counter (and only they) define CEL_FSOFT; per-fragment taps stay at or under 16 (three's own getShadow 5 + small + wide); fixed disk (no per-pixel rotation); the hole pattern, fringe spots and warm edge are all gated by uPaint", () => {
+    for (const m of [celMaterial("floor", "planks"), celMaterial("deck", "planks"), celMaterial("woodCounter", "counter")]) expect(m.defines, m.name).toHaveProperty("CEL_FSOFT");
+    for (const m of [celMaterial("floor"), celMaterial("woodHoney", "wood"), celMaterial("woodPanel", "vboards"), celMaterial("fabricSheer", "sheer")]) expect(m.defines ?? {}, m.name).not.toHaveProperty("CEL_FSOFT");
+    expect(5 + FLOOR_SOFT.small.taps + FLOOR_SOFT.wide.taps).toBeLessThanOrEqual(16);
+    expect(out).toContain("vec2 celFloorShadow(");
+    const start = out.indexOf("vec2 celFloorShadow(");
+    const fn = out.slice(start, out.indexOf("}", out.indexOf("return vec2(s /", start)));
+    expect(fn).toContain("float phi = 0.0;");
+    expect(fn.match(/textureLod\(/g)).toHaveLength(FLOOR_SOFT.small.taps + FLOOR_SOFT.wide.taps);
+    expect(fn.match(/celSnap\(/g)).toHaveLength(FLOOR_SOFT.small.taps + FLOOR_SOFT.wide.taps);
+    expect(out).toMatch(/celShadow = mix\(celShadow, 1\.0, smoothstep\([^;]*celHole \* uPaint\);/);
+    expect(out).toMatch(/celShadow = min\(celShadow, 1\.0 - celSpot \* celFringe \* 0\.90 \* uPaint\);/);
+    expect(out).toMatch(/celCol = mix\(celCol, uEdge \* diffuseColor\.rgb, 4\.0 \* celSs \* \(1\.0 - celSs\) \* 0\.90 \* smoothstep\(0\.02, 0\.12, celNL\) \* uPaint\);/);
+    // 圆盘半径：小核约 2 cm、宽核约 15 cm（阴影像素 6.4 mm）
+    expect(FLOOR_SOFT.small.radius * 0.0064).toBeGreaterThanOrEqual(0.015);
+    expect(FLOOR_SOFT.small.radius * 0.0064).toBeLessThanOrEqual(0.03);
+    expect(FLOOR_SOFT.wide.radius * 0.0064).toBeGreaterThanOrEqual(0.13);
+    expect(FLOOR_SOFT.wide.radius * 0.0064).toBeLessThanOrEqual(0.17);
+  });
+  it("warm penumbra: each planks / counter slot carries its PENUMBRA colour in uEdge; floor reads about #eeb070, every channel at most 250, more saturated than the lit / shade midpoint and orange", () => {
+    expect(celMaterial("floor", "planks").userData.cel.uniforms.uEdge.value.getHex(THREE.SRGBColorSpace)).toBe(PENUMBRA.floor);
+    expect(celMaterial("woodCounter", "counter").userData.cel.uniforms.uEdge.value.getHex(THREE.SRGBColorSpace)).toBe(PENUMBRA.woodCounter);
+    const ch = (h: number) => [(h >> 16) & 255, (h >> 8) & 255, h & 255] as const;
+    const target = ch(0xeeb070);
+    for (let i = 0; i < 3; i++) expect(Math.abs(ch(PENUMBRA.floor)[i]! - target[i]!)).toBeLessThanOrEqual(12);
+    for (const [slot, e] of Object.entries(PENUMBRA) as Array<[keyof typeof PENUMBRA, number]>) {
+      const [r, g, b] = ch(e);
+      expect(Math.max(r, g, b), slot).toBeLessThanOrEqual(250);
+      const sat = (x: readonly number[]) => (Math.max(...x) - Math.min(...x)) / Math.max(...x);
+      const mid = ch(SLOTS[slot].lit).map((v, i) => (v + ch(SLOTS[slot].shade)[i]!) / 2);
+      expect(sat([r, g, b]), slot + " saturation").toBeGreaterThan(sat(mid));
+      expect(r, slot + " orange").toBeGreaterThan(g);
+      expect(g, slot + " orange").toBeGreaterThan(b);
+      expect(lumaOf(e), slot + " below lit").toBeLessThan(lumaOf(SLOTS[slot].lit) + 1);
+      expect(lumaOf(e), slot + " above shade").toBeGreaterThan(lumaOf(SLOTS[slot].shade));
+    }
+  });
+  it("sheer panel: left-right gradient (lift toward lit at the window side, fold colour toward the pier) and a deeper shadow, from the per-window distance; all gated by uPaint; the gradient is at least 20 luma between the lit band and the pier side", () => {
+    expect(out).toMatch(/float celPd = smoothstep\(0\.0, 0\.45, celSheerDist\(vCelWorld, celNw, 0\.30\)\);/);
+    expect(out).toContain("celCol = mix(celCol, uLit * diffuseColor.rgb, (1.0 - celPd) * 1.00 * uPaint);");
+    expect(out).toContain("celCol = mix(celCol, celFoldCol, celPd * 0.50 * uPaint);");
+    expect(out).toContain("celCol = mix(celCol, celFoldCol, (1.0 - celSun) * 0.30 * uPaint);");
+    const lin = (hex: number) => new THREE.Color().setHex(hex, THREE.SRGBColorSpace);
+    const l = (c: THREE.Color) => lumaOf(c.getHex(THREE.SRGBColorSpace));
+    const lit = lin(SLOTS.fabricSheer.lit);
+    const pier = lin(SLOTS.fabricSheer.shade).lerp(lin(SLOTS.fabricSheerFold.shade), SHEER_PANEL.panelK);
+    expect(l(lit) - l(pier)).toBeGreaterThanOrEqual(20);
   });
 });

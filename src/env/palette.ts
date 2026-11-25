@@ -99,3 +99,33 @@ export const FLAT = {
   outline: 0x5c300c,
   hoverRing: 0xfafafa,
 } as const;
+
+/**
+ * 暖色半影（第 6 轮验收）：地板 / 露台板 / 台面上，阴影边缘从受光色到背光色的过渡不走两色的算术中点，而是经过一个更饱和、偏橙的暖色（参考图里光斑的边是暖橙的）。
+ * 由槽位的 lit / shade 推出（槽位自己的颜色一改它就跟着走）：取两色的中点，饱和度 ×1.1、明度 ×1.035，色相向橙色（30°）靠 20 %；地板读到约 #eeb070。所有通道 ≤ 250。
+ * 只有 env/cel.ts 的 planks / counter 变体读它（着色见那里的 CEL_FSOFT）。
+ */
+export const PENUMBRA_SLOTS = ["floor", "deck", "woodCounter"] as const satisfies readonly SlotName[];
+export type PenumbraSlot = (typeof PENUMBRA_SLOTS)[number];
+function penumbraOf(c: Cel): number {
+  const ch = (h: number, s: number) => (h >> s) & 255;
+  const mid = [16, 8, 0].map((s) => (ch(c.lit, s) + ch(c.shade, s)) / 2);
+  const mx = Math.max(...mid);
+  const mn = Math.min(...mid);
+  const [r, g, b] = mid as [number, number, number];
+  let hue = mx === mn ? 0 : mx === r ? ((g - b) / (mx - mn) + 6) % 6 : mx === g ? (b - r) / (mx - mn) + 2 : (r - g) / (mx - mn) + 4;
+  hue *= 60;
+  hue += (30 - hue) * 0.2;
+  const s = Math.min(1, (mx === 0 ? 0 : (mx - mn) / mx) * 1.1);
+  const v = Math.min(250 / 255, (mx / 255) * 1.035);
+  const f = (n: number) => {
+    const k = (n + hue / 60) % 6;
+    return Math.round(255 * (v - v * s * Math.max(0, Math.min(k, 4 - k, 1))));
+  };
+  return (f(5) << 16) | (f(3) << 8) | f(1);
+}
+export const PENUMBRA: Readonly<Record<PenumbraSlot, number>> = {
+  floor: penumbraOf(SLOTS.floor),
+  deck: penumbraOf(SLOTS.deck),
+  woodCounter: penumbraOf(SLOTS.woodCounter),
+};

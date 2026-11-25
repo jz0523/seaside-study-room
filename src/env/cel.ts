@@ -1,6 +1,6 @@
 import * as THREE from "three";
-import { BOARDS } from "../layout";
-import { SHEER_SLOTS, SLOTS, WOOD_SLOTS, type SlotName } from "./palette";
+import { BOARDS, LAYOUT } from "../layout";
+import { PENUMBRA, PENUMBRA_SLOTS, SHEER_SLOTS, SLOTS, WOOD_SLOTS, type PenumbraSlot, type SlotName } from "./palette";
 
 /**
  * 水彩绘本材质：颜色全部来自调色板，光只负责选带；在选出的颜色上再叠一层"水彩"。
@@ -74,6 +74,49 @@ export const SHEER_FOLD = { lo: 0.28, hi: 0.62, noise: 0.12, wash: 0.6, broad: 0
  * broad 0.82 → 0.3：混向褶色的最大比例降到约 1/3，暗斑比周围最多暗约 10 级（实测 24 px 块与周围的差 ≤ 15；fabricSheer shade 与 fabricSheerFold shade 的亮度差约 33 级 × 0.3，cel.test.ts 核对 ≤ 15）；
  * stretch = 暗斑的竖向拉伸比（x 频率 / y 频率）：从约 2.3:1 改成 3:1，读成褶的影子而不是污渍。亮斑（glow）不动。
  */
+
+/**
+ * 窗光（第 6 轮验收：墙、柱、天花板是一个均匀的平色，"一张干净的游戏场景而不是那幅画"）：
+ * 灰泥槽位（wall / ceiling）向本槽位的 lit 色混合 k × (1 − smoothstep(near, far, d))，d = 片元到本房间最近的窗（kind "window"，含落地玻璃）的距离：
+ * 每面墙上的窗合成一个矩形（一排窗的外包，窗间柱算在里面；不含门：门不是玻璃），d 是点到这个矩形的三维距离；window 洞口的两个侧壁、窗间柱、窗边的墙、天花板靠窗的一带都在 near 以内，满 k 混合；离洞口 far 以外不变。
+ * 平滑函数、不是噪声。洞口表在编译期由 LAYOUT 生成并写成 GLSL 常量（不是 uniform：理由同板参数，见 FRAG_PARS 的注释——常量让帧哈希稳定；也不是逐顶点属性：墙面是整面的大三角形，距离不是线性的，插值会错）。
+ * 房间归属：片元沿法线退 probe 米得到房间一侧的点，落在哪个房间的矩形里（外扩 margin）就属于哪个房间（洞口的侧壁两个房间都算）；洞口也记它两侧各是哪个房间，只有同房间的洞口才算——隔墙那一侧的窗不会把光漏过墙。
+ * 属于水彩层（× uPaint）：ref 场景关掉水彩时颜色仍精确等于调色板。
+ * sheer（窗帘）也读这个距离：每幅布靠窗一侧不变、靠窗间墙一侧向褶色（fabricSheerFold）混合，见 SHEER_PANEL。
+ */
+export const WINDOW_GLOW = { k: 0.5, near: 0.6, far: 3.0, probe: 0.3, margin: 0.15 } as const;
+/**
+ * 墙与天花板上的叶影光斑（"窗光"的第二层，同样只属于灰泥槽位、水彩层）：太阳照不到的墙面（朝东的东墙、朝下的天花板）上，按"假想的反照光"画窗光——
+ * 把太阳方向 L 的每个分量按本面法线翻到朝向本面（朝 −x 的面用 (−Lx, Ly, Lz)，朝下的天花板用 (Lx, −Ly, Lz)：地板被照亮后向上反的光），
+ * 从片元沿它走到同房间某个窗洞所在的平面，落在洞口矩形内才算"有光从这扇窗进来"；在落点上读同一张阴影贴图（叶影、窗梃影都在里面），
+ * 亮的地方向 lit 色混合 k × cos × (1 − smoothstep(near, far, 路径长))：离窗近的亮、远的暗，叶影形成真的光斑，窗梃的影成为窗格形的光。
+ * 阴影读 5 点，半径随路径长变宽（radius0 + radiusPerM × t 个阴影像素）：远处的光斑边缘更软。与 FLOOR_SOFT 一样不随机旋转。
+ * 路径上有没有墙 / 梁挡住不管（只在洞口所在的平面采样），所以只有离窗不远的面才有光斑，其余面仍只有 WINDOW_GLOW 的平滑窗光。
+ */
+/** 阴影取样点吸附到阴影像素中心的最小相机距离（m）：更近的片元用双线性（见 celSnap）。 */
+export const SNAP_NEAR = 1.5;
+export const WALL_LIGHT = { k: 0.85, near: 1.5, far: 6.0, cosLo: 0.15, cosHi: 0.4, radius0: 2, radiusPerM: 1.2, taps: 5 } as const;
+/**
+ * 纱的明暗（第 6 轮验收：窗帘上半幅的明暗 8–15 级，参考图 20–25）：
+ * panelK = 靠窗间墙一侧向褶色混合的最大比例，按 smoothstep(0, panelSpan, d) 随离洞口的距离增长（每幅布从洞口边到窗间墙中线只有约 0.36 m，所以 panelSpan 取 0.45）；
+ * panelSlack = 布离墙面的距离（布挂在墙前 0.27 m，量距离时扣掉）；
+ * lift = 靠窗一侧向 lit 色提亮的最大比例（随离洞口的距离按 1 − smoothstep(0, panelSpan, d) 退去）：左右渐变的亮端，也把整块布的均值托回 ≥ 222；
+ * shadowK = 阴影里（叶影、窗梃影、没被太阳照到的布）向褶色混合的比例：叶影与受光条的对比从约 10 级抬到约 25 级，这是真实的阴影，不是噪声。
+ */
+export const SHEER_PANEL = { panelK: 0.5, panelSpan: 0.45, panelSlack: 0.3, shadowK: 0.3, lift: 1.0 } as const;
+
+/**
+ * 地板 / 露台板 / 台面（planks、counter 变体）的软阴影（第 6 轮验收：叶影是 0.2–0.4 m 的实心墨块、边是硬的，参考图里是带暖边的碎光斑）：
+ * 小核 = small.taps 点、半径 small.radius 个阴影像素（约 6.4 mm 一个）的 Vogel 圆盘，把原来约 1.3 cm 的边缘斜坡拉到约 2.5 cm，宽到足以承载一条暖色带；
+ * 宽核 = wide.taps 点、半径 wide.radius 个阴影像素（约 15 cm）：宽平均说"周围大多是亮的"时，这个片元所在的阴影是个小特征（一片叶子），可以被透光图案打开；说"四周全是影"的（墙、柱、家具的影）保持实心；
+ * 透光图案 = 约 5–12 cm 的软斑（paintNoise 每米 holeFreq 个周期），按屏幕上的像素宽度淡出（周期小于 holeFadeLo 像素就没有）；holeCover = 图案打开的面积比例的目标（阈值 holeLo..holeHi 之间过渡）；
+ * smallLo..smallHi = 宽平均到"小特征"权重的 smoothstep；
+ * ramp = 阴影比例到明暗的 smoothstep 区间（普通材质是 0.15–0.85；这里软核的斜坡本身就是想要的半影宽度，不再压窄）；
+ * edge = 暖色半影（palette.ts 的 PENUMBRA）混合的最大比例，按 4·s·(1−s) 的钟形落在受光到背光的过渡上（s = 阴影比例过 smoothstep 之后）。
+ * 取样总数 ≤ 16：three 自己的 getShadow 5 点（改不了）+ 小核 6 点 + 宽核 5 点。
+ * 全部属于水彩层（暖边和透光图案 × uPaint；小核本身只在 planks / counter 变体里，参考场景不用这两个变体）。
+ */
+export const FLOOR_SOFT = { small: { taps: 6, radius: 3.2 }, wide: { taps: 5, radius: 23 }, smallLo: 0.3, smallHi: 0.72, holeFreq: 11, holeLo: 0.46, holeHi: 0.6, holeFadeLo: 5, edge: 0.9, ramp: [0.04, 0.96], fringeLo: 0.5, fringeHi: 0.7, spotFreq: 14, spotLo: 0.55, spotHi: 0.66, spotK: 0.9 } as const;
 
 /**
  * 地板 / 露台板（planks 变体）的"每块板自己的色调 + 细木纹笔触"（第 3 轮评审：地板细 sd 2.8–3.4 / 粗 4.6–6.0，参考图 6.9 / 10–30）：
@@ -199,6 +242,75 @@ export function injectVertex(src: string): string {
   out = replaceOnce(out, "#include <project_vertex>", "#include <project_vertex>\nvCelWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;\n#ifdef CEL_VB_ATTR\nvCelBoard = aBoard;\n#endif");
   return out;
 }
+/** 窗光的洞口表（GLSL 常量）：LAYOUT 里灰泥墙上全部 kind "window" 的洞口，见 WINDOW_GLOW。wins = 逐窗（纱用），rows = 每面墙的一排窗合成一个矩形（灰泥和墙上光斑用：窗间柱算在里面，等距线沿墙是直的，天花板上不会在每个窗间柱处冒出一串圆弧）。 */
+type GlowRect = { along: number; cy: number; hu: number; hy: number; zAxis: boolean; at: number; mask: number };
+export function glowTable(): { wins: GlowRect[]; rows: GlowRect[]; rooms: Array<[number, number, number, number]> } {
+  const half = 0.1; // DIMS.wallThickness / 2：只用来把探点推出墙面，不进渲染
+  const rooms = LAYOUT.rooms.map((r) => [r.rect.x0, r.rect.z0, r.rect.x1, r.rect.z1] as [number, number, number, number]);
+  const m = WINDOW_GLOW.margin;
+  const roomMask = (x: number, z: number) => rooms.reduce((a, r, i) => (x > r[0] - m && x < r[2] + m && z > r[1] - m && z < r[3] + m ? a | (1 << i) : a), 0);
+  const maskOf = (w: (typeof LAYOUT.walls)[number], c: number) => {
+    let mask = 0;
+    for (const sd of [-1, 1]) {
+      const off = w.at + sd * (half + WINDOW_GLOW.probe);
+      mask |= w.axis === "x" ? roomMask(c, off) : roomMask(off, c);
+    }
+    return mask;
+  };
+  const wins: GlowRect[] = [];
+  const rows: GlowRect[] = [];
+  for (const w of LAYOUT.walls) {
+    if ((w.finish ?? "plaster") !== "plaster") continue;
+    const ws = w.openings.filter((o) => o.kind === "window");
+    if (ws.length === 0) continue;
+    for (const o of ws) wins.push({ along: (o.from + o.to) / 2, cy: (o.sill + o.head) / 2, hu: (o.to - o.from) / 2, hy: (o.head - o.sill) / 2, zAxis: w.axis === "z", at: w.at, mask: maskOf(w, (o.from + o.to) / 2) });
+    const from = Math.min(...ws.map((o) => o.from));
+    const to = Math.max(...ws.map((o) => o.to));
+    const sill = Math.min(...ws.map((o) => o.sill));
+    const head = Math.max(...ws.map((o) => o.head));
+    const c = (from + to) / 2;
+    rows.push({ along: c, cy: (sill + head) / 2, hu: (to - from) / 2, hy: (head - sill) / 2, zAxis: w.axis === "z", at: w.at, mask: maskOf(w, c) });
+  }
+  return { wins, rows, rooms };
+}
+
+function glowGlsl(): string {
+  const { wins, rows, rooms } = glowTable();
+  const f = (n: number) => n.toFixed(4);
+  const nr = rooms.length;
+  const table = (pre: string, list: GlowRect[]) => `
+const int ${pre}_N = ${list.length};
+const vec4 ${pre}A[${pre}_N] = vec4[${pre}_N](${list.map((w) => `vec4(${f(w.along)}, ${f(w.cy)}, ${f(w.hu)}, ${f(w.hy)})`).join(", ")});
+const vec3 ${pre}B[${pre}_N] = vec3[${pre}_N](${list.map((w) => `vec3(${w.zAxis ? "1.0" : "0.0"}, ${f(w.at)}, ${w.mask}.0)`).join(", ")});`;
+  // 片元 p（世界坐标，法线 n）到本房间最近的窗洞矩形的距离；slack = 允许离窗平面多远不算距离（窗帘挂在墙前）
+  const distFn = (name: string, pre: string) => `
+float ${name}(vec3 p, vec3 n, float slack) {
+	int mask = celRoomMask(p + n * ${WINDOW_GLOW.probe.toFixed(2)});
+	float d = 1000.0;
+	for (int i = 0; i < ${pre}_N; i++) {
+		vec4 A = ${pre}A[i];
+		vec3 B = ${pre}B[i];
+		if ((int(B.z) & mask) == 0) continue;
+		float along = B.x < 0.5 ? p.x : p.z;
+		float off = (B.x < 0.5 ? p.z : p.x) - B.y;
+		vec3 e = max(abs(vec3(along - A.x, p.y - A.y, off)) - vec3(A.z, A.w, slack), 0.0);
+		d = min(d, length(e));
+	}
+	return d;
+}`;
+  return `
+const int CEL_NR = ${nr};
+const vec4 CEL_ROOM[CEL_NR] = vec4[CEL_NR](${rooms.map((r) => `vec4(${r.map(f).join(", ")})`).join(", ")});${table("CEL_WIN", wins)}${table("CEL_ROW", rows)}
+// 点 q 属于哪些房间（位掩码；房间矩形外扩 margin）
+int celRoomMask(vec3 q) {
+	int mask = 0;
+	for (int r = 0; r < CEL_NR; r++) {
+		vec4 R = CEL_ROOM[r];
+		if (q.x > R.x - ${WINDOW_GLOW.margin.toFixed(2)} && q.x < R.z + ${WINDOW_GLOW.margin.toFixed(2)} && q.z > R.y - ${WINDOW_GLOW.margin.toFixed(2)} && q.z < R.w + ${WINDOW_GLOW.margin.toFixed(2)}) mask |= (1 << r);
+	}
+	return mask;
+}${distFn("celGlowDist", "CEL_ROW")}${distFn("celSheerDist", "CEL_WIN")}`;
+}
 
 const FRAG_PARS =
   /* glsl */ `
@@ -230,6 +342,15 @@ uniform vec2 uPlankFade;
 varying vec4 vCelBoard;
 #endif
 uniform float uWashK;
+// 暖色半影的颜色同样编成常量（走 uniform 时 third-person 的帧哈希每隔几帧有 4–5 个像素差 1 级，编成常量后 0 次）
+#ifdef CEL_EDGE_C
+const vec3 uEdge = CEL_EDGE_C;
+#else
+uniform vec3 uEdge;
+#endif
+#ifdef CEL_GLOW
+${glowGlsl()}
+#endif
 #ifdef CEL_SHEER
 uniform vec3 uFoldLit;
 uniform vec3 uFoldShade;
@@ -268,6 +389,71 @@ ${Array.from({ length: SHEER_SOFT.taps }, (_, i) => `	s += textureLod(sm, vec3(c
 	return s / ${SHEER_SOFT.taps}.0;
 }
 #endif
+// 取样点吸附到阴影像素的中心：硬件 PCF 在像素中心上的双线性权重恰好是 (1, 0, 0, 0)，等于最近邻，
+// 取样坐标的末位抖动（插值的浮点误差）不再会改变 8 位定点的双线性权重——否则每个取样点在阴影边缘上都有机会差 1/256，帧哈希每隔几帧有 3–5 个像素差 1 级。
+// 阴影像素 6.4 mm：1.5 m 以外一个阴影像素不到 1 个屏幕像素，台阶看不出来（取了 5–6 个点平均，边缘仍是平滑斜坡）；1.5 m 以内（坐在窗边看台面）一个阴影像素有 5 个屏幕像素宽，吸附会露出台阶，所以近处照旧用双线性（那里的像素不是确定性问题的来源，见 SNAP_NEAR）。
+vec2 celSnap(vec2 uv, vec2 size) { return distance(cameraPosition, vCelWorld) > ${SNAP_NEAR.toFixed(1)} ? (floor(uv * size) + 0.5) / size : uv; }
+#if defined(CEL_GLOW) && !defined(CEL_SHEER) && NUM_DIR_LIGHT_SHADOWS > 0 && defined(USE_SHADOWMAP) && defined(SHADOWMAP_TYPE_PCF)
+#define CEL_WALL_LIGHT
+uniform mat4 directionalShadowMatrix[NUM_DIR_LIGHT_SHADOWS];
+// 墙 / 天花板上的叶影光斑，见 WALL_LIGHT：返回 (光 0..1, 路径长 t)；t < 0 表示没有洞口能把光送到这里
+vec2 celWallLight(sampler2DShadow sm, vec2 size, float bias, vec3 p, vec3 n, vec3 L) {
+	vec3 Lm = L * vec3(n.x < -0.3 ? -1.0 : 1.0, n.y < -0.3 ? -1.0 : 1.0, n.z < -0.3 ? -1.0 : 1.0);
+	int mask = celRoomMask(p + n * ${WINDOW_GLOW.probe.toFixed(2)});
+	float tBest = 1000.0;
+	vec3 hitBest = p;
+	for (int i = 0; i < CEL_ROW_N; i++) {
+		vec4 A = CEL_ROWA[i];
+		vec3 B = CEL_ROWB[i];
+		if ((int(B.z) & mask) == 0) continue;
+		bool zAxis = B.x > 0.5;
+		float off = (zAxis ? p.x : p.z) - B.y;
+		float ld = zAxis ? Lm.x : Lm.z;
+		if (off * ld >= 0.0) continue;
+		float t = -off / ld;
+		vec3 hit = p + Lm * t;
+		float along = zAxis ? hit.z : hit.x;
+		if (abs(along - A.x) < A.z && abs(hit.y - A.y) < A.w && t < tBest) {
+			tBest = t;
+			hitBest = hit;
+		}
+	}
+	if (tBest > 999.0) return vec2(0.0, -1.0);
+	vec4 coord = directionalShadowMatrix[0] * vec4(hitBest, 1.0);
+	coord.xyz /= coord.w;
+	#ifdef USE_REVERSED_DEPTH_BUFFER
+	coord.z -= bias;
+	#else
+	coord.z += bias;
+	#endif
+	if (!(coord.x >= 0.0 && coord.x <= 1.0 && coord.y >= 0.0 && coord.y <= 1.0 && coord.z <= 1.0)) return vec2(1.0, tBest);
+	vec2 r = (${WALL_LIGHT.radius0.toFixed(2)} + ${WALL_LIGHT.radiusPerM.toFixed(2)} * tBest) / size;
+	float s = 0.0;
+${Array.from({ length: WALL_LIGHT.taps }, (_, i) => `	s += textureLod(sm, vec3(celSnap(coord.xy + vogelDiskSample(${i}, ${WALL_LIGHT.taps}, 0.0) * r, size), coord.z), 0.0);`).join("\n")}
+	return vec2(s / ${WALL_LIGHT.taps}.0, tBest);
+}
+#endif
+#if defined(CEL_FSOFT) && NUM_DIR_LIGHT_SHADOWS > 0 && defined(USE_SHADOWMAP) && defined(SHADOWMAP_TYPE_PCF)
+#define CEL_FSOFT_SHADOW
+// 地板 / 台面：返回 (小核阴影比例, 宽核阴影比例)；见 FLOOR_SOFT。圆盘不随机旋转（只有 5–6 个点，逐像素随机旋转会在每条阴影边上撒一圈椒盐点；固定的点阵最多是几级台阶，硬件 PCF 的 2×2 双线性已经把台阶抹平）。
+vec2 celFloorShadow(sampler2DShadow sm, vec2 size, float bias, vec4 coord) {
+	coord.xyz /= coord.w;
+	#ifdef USE_REVERSED_DEPTH_BUFFER
+	coord.z -= bias;
+	#else
+	coord.z += bias;
+	#endif
+	if (!(coord.x >= 0.0 && coord.x <= 1.0 && coord.y >= 0.0 && coord.y <= 1.0 && coord.z <= 1.0)) return vec2(1.0);
+	vec2 r1 = ${FLOOR_SOFT.small.radius.toFixed(2)} / size;
+	vec2 r2 = ${FLOOR_SOFT.wide.radius.toFixed(2)} / size;
+	float phi = 0.0;
+	float s = 0.0;
+	float w = 0.0;
+${Array.from({ length: FLOOR_SOFT.small.taps }, (_, i) => `	s += textureLod(sm, vec3(celSnap(coord.xy + vogelDiskSample(${i}, ${FLOOR_SOFT.small.taps}, phi) * r1, size), coord.z), 0.0);`).join("\n")}
+${Array.from({ length: FLOOR_SOFT.wide.taps }, (_, i) => `	w += textureLod(sm, vec3(celSnap(coord.xy + vogelDiskSample(${i}, ${FLOOR_SOFT.wide.taps}, phi + 1.7) * r2, size), coord.z), 0.0);`).join("\n")}
+	return vec2(s / ${FLOOR_SOFT.small.taps}.0, w / ${FLOOR_SOFT.wide.taps}.0);
+}
+#endif
 `;
 
 // 纱：背光透进来的光也算光。法线朝向背离太阳时翻到朝向太阳，Lambert 的 N·L 就成了 |N·L|；阴影贴图照常生效，叶影和窗棂影会落在布上。
@@ -294,13 +480,54 @@ const FRAG_BODY = /* glsl */ `
 	if (receiveShadow) celShadow = celSoftShadow(directionalShadowMap[0], directionalLightShadows[0].shadowMapSize, directionalLightShadows[0].shadowBias, vDirectionalShadowCoord[0], ${SHEER_SOFT.radius.toFixed(1)});
 	celShadow += (paintNoise(vCelWorld.xy * vec2(2.3, 3.1) + 41.0) - 0.5) * ${SHEER_SOFT.wobble.toFixed(2)} * uPaint;
 	#endif
-	float celSun = smoothstep(0.15, 0.85, celShadow) * smoothstep(0.02, 0.12, celNL);
-	#else
+		#ifdef CEL_FSOFT_SHADOW
+		// 地板 / 台面：小核软阴影 + 宽核判断"这是不是一个小的影子特征（叶子）"，是的话让一层 5–12 cm 的透光斑点把它打碎；大影子（宽核说四周全是影）保持实心
+		float celWide = 1.0;
+		if (receiveShadow) {
+			vec2 celFS = celFloorShadow(directionalShadowMap[0], directionalLightShadows[0].shadowMapSize, directionalLightShadows[0].shadowBias, vDirectionalShadowCoord[0]);
+			celShadow = celFS.x;
+			celWide = celFS.y;
+		}
+		float celHoleFade = smoothstep(${FLOOR_SOFT.holeFadeLo.toFixed(1)}, ${(FLOOR_SOFT.holeFadeLo * 2).toFixed(1)}, ${(1 / FLOOR_SOFT.holeFreq).toFixed(4)} / max(paintMpp(vCelWorld, vec3(0.0, 1.0, 0.0)), 1e-5));
+		float celHole = smoothstep(${FLOOR_SOFT.holeLo.toFixed(2)}, ${FLOOR_SOFT.holeHi.toFixed(2)}, paintNoise(vCelWorld.xz * ${FLOOR_SOFT.holeFreq.toFixed(1)} + 5.3)) * celHoleFade;
+		celShadow = mix(celShadow, 1.0, smoothstep(${FLOOR_SOFT.smallLo.toFixed(2)}, ${FLOOR_SOFT.smallHi.toFixed(2)}, celWide) * celHole * uPaint);
+		#endif
+		#ifdef CEL_FSOFT_SHADOW
+		// 边缘外的碎斑：宽核说"周围一部分是影"（20–45 % 的影）的受光处，撒一些小影斑（5–10 cm），让叶影读成"一簇"而不是一个孤立的块
+		float celFringe = smoothstep(${FLOOR_SOFT.fringeLo.toFixed(2)}, ${FLOOR_SOFT.fringeHi.toFixed(2)}, celWide) * (1.0 - smoothstep(0.92, 1.0, celWide));
+		float celSpot = smoothstep(${FLOOR_SOFT.spotLo.toFixed(2)}, ${FLOOR_SOFT.spotHi.toFixed(2)}, paintNoise(vCelWorld.xz * ${FLOOR_SOFT.spotFreq.toFixed(1)} + 17.0)) * celHoleFade;
+		celShadow = min(celShadow, 1.0 - celSpot * celFringe * ${FLOOR_SOFT.spotK.toFixed(2)} * uPaint);
+		float celSun = smoothstep(${FLOOR_SOFT.ramp[0].toFixed(2)}, ${FLOOR_SOFT.ramp[1].toFixed(2)}, celShadow) * smoothstep(0.02, 0.12, celNL);
+		#else
+		float celSun = smoothstep(0.15, 0.85, celShadow) * smoothstep(0.02, 0.12, celNL);
+		#endif
+		#else
 	float celSun = smoothstep(uCelAt - uCelSoft, uCelAt + uCelSoft, celKey);
 	#endif
 	vec3 celN = normalize((vec4(normal, 0.0) * viewMatrix).xyz);
 	float celAmb = step(0.0, dot(celN, uCelAmbient));
 	vec3 celCol = mix(mix(uDeep, uShade, celAmb), uLit, celSun) * diffuseColor.rgb;
+	#if defined(CEL_GLOW) && !defined(CEL_SHEER)
+	// 窗光：灰泥向 lit 混合，离最近的窗越近越多（WINDOW_GLOW）；水彩层的一部分
+	celCol = mix(celCol, uLit * diffuseColor.rgb, ${WINDOW_GLOW.k.toFixed(2)} * (1.0 - smoothstep(${WINDOW_GLOW.near.toFixed(2)}, ${WINDOW_GLOW.far.toFixed(2)}, celGlowDist(vCelWorld, celN, 0.0))) * uPaint);
+	#ifdef CEL_WALL_LIGHT
+	// 叶影光斑（WALL_LIGHT）：照不到太阳的墙面上，窗光里叠一层真的叶影 / 窗梃影
+	#if NUM_DIR_LIGHTS > 0
+	if (receiveShadow) {
+		vec3 celLw = normalize((vec4(directionalLights[0].direction, 0.0) * viewMatrix).xyz);
+		vec2 celWL = celWallLight(directionalShadowMap[0], directionalLightShadows[0].shadowMapSize, directionalLightShadows[0].shadowBias, vCelWorld, celN, celLw);
+		vec3 celLm = celLw * vec3(celN.x < -0.3 ? -1.0 : 1.0, celN.y < -0.3 ? -1.0 : 1.0, celN.z < -0.3 ? -1.0 : 1.0);
+		float celWC = smoothstep(${WALL_LIGHT.cosLo.toFixed(2)}, ${WALL_LIGHT.cosHi.toFixed(2)}, dot(celN, celLm));
+		celCol = mix(celCol, uLit * diffuseColor.rgb, step(0.0, celWL.y) * celWL.x * celWC * ${WALL_LIGHT.k.toFixed(2)} * (1.0 - smoothstep(${WALL_LIGHT.near.toFixed(2)}, ${WALL_LIGHT.far.toFixed(2)}, celWL.y)) * uPaint);
+	}
+	#endif
+	#endif
+	#endif
+	#ifdef CEL_FSOFT_SHADOW
+	// 暖色半影：受光到背光的过渡走 uEdge（PENUMBRA），按 4s(1−s) 的钟形落在阴影边缘上
+	float celSs = smoothstep(${FLOOR_SOFT.ramp[0].toFixed(2)}, ${FLOOR_SOFT.ramp[1].toFixed(2)}, celShadow);
+	celCol = mix(celCol, uEdge * diffuseColor.rgb, 4.0 * celSs * (1.0 - celSs) * ${FLOOR_SOFT.edge.toFixed(2)} * smoothstep(0.02, 0.12, celNL) * uPaint);
+	#endif
 	// 把世界坐标投到这个面所在的平面上：朝上 / 朝下的面用 xz，朝东西的面用 zy，朝南北的面用 xy
 	vec3 celA = abs(celN);
 	vec2 celQ = celA.y > 0.5 ? vCelWorld.xz : (celA.x > 0.5 ? vCelWorld.zy : vCelWorld.xy);
@@ -322,6 +549,12 @@ const FRAG_BODY = /* glsl */ `
 	// 软亮斑：整块布上同样 0.3 m 量级、边缘很软的亮处（向本槽位的 lit 色混合），和暗斑一起让整块布都有"光和影"，而不是只有窗洞前那一条被照亮；均值基本不变
 	float celGlow = smoothstep(0.50, 0.76, paintNoise(vCelWorld.xy * vec2(4.1, 1.9) + 17.0) * 0.6 + paintNoise(vCelWorld.xy * vec2(8.3, 3.7) + 29.0) * 0.4) * ${SHEER_FOLD.glow.toFixed(2)} * uPaint;
 	celCol = mix(celCol, uLit * diffuseColor.rgb, celGlow);
+		// 窗光在纱上：每幅布靠窗一侧不变、靠窗间墙一侧向褶色混合（左右渐变）；阴影里（叶影、窗梃影、没被照到的布）再向褶色混合，把叶影与受光条的对比抬高（SHEER_PANEL）
+			float celPd = smoothstep(0.0, ${SHEER_PANEL.panelSpan.toFixed(2)}, celSheerDist(vCelWorld, celNw, ${SHEER_PANEL.panelSlack.toFixed(2)}));
+		celCol = mix(celCol, uLit * diffuseColor.rgb, (1.0 - celPd) * ${SHEER_PANEL.lift.toFixed(2)} * uPaint);
+		celCol = mix(celCol, celFoldCol, celPd * ${SHEER_PANEL.panelK.toFixed(2)} * uPaint);
+		celCol = mix(celCol, celFoldCol, (1.0 - celSun) * ${SHEER_PANEL.shadowK.toFixed(2)} * uPaint);
+		// 褶影最后混：靠窗一侧的提亮和靠柱一侧的变暗只是底色，褶的明暗盖在它上面（第 3 轮以来的褶形不变）
 	celCol = mix(celCol, celFoldCol, max(celFold, celBroad));
 	#endif
 	float celMod = paintWashM(celQ, paintMpp(vCelWorld, celN)) * uPaintAmt.x * uWashK;
@@ -473,6 +706,7 @@ type CelUniforms = {
   uBoardO: { value: THREE.Vector2 };
   uBoardK: { value: THREE.Vector3 };
   uVB: { value: THREE.Vector4 };
+  uEdge: { value: THREE.Color };
   uFoldLit?: { value: THREE.Color };
   uFoldShade?: { value: THREE.Color };
   uFoldDeep?: { value: THREE.Color };
@@ -492,6 +726,7 @@ function build(slot: SlotName, variant: CelVariant, map: THREE.Texture | null): 
     uBoardO: { value: new THREE.Vector2(0, 0) },
     uBoardK: { value: new THREE.Vector3(1, 1, 1) },
     uVB: { value: new THREE.Vector4(1, BOARDS.counterPanel.x0, BOARDS.counterPanel.pitch, 0) },
+    uEdge: { value: new THREE.Color((PENUMBRA_SLOTS as readonly SlotName[]).includes(slot) ? PENUMBRA[slot as PenumbraSlot] : c.lit) },
   };
   if (variant === "counter") {
     uniforms.uWashK.value = COUNTER_BOARD.wash;
@@ -508,21 +743,23 @@ function build(slot: SlotName, variant: CelVariant, map: THREE.Texture | null): 
   }
   m.userData.cel = { slot, variant, uniforms };
   if (variant === "wood") m.defines = { CEL_WOOD: "" };
-  if (variant === "planks") m.defines = { CEL_PLANKS: "" };
+  const edgeC = (u: CelUniforms) => `vec3(${u.uEdge.value.r.toFixed(6)}, ${u.uEdge.value.g.toFixed(6)}, ${u.uEdge.value.b.toFixed(6)})`;
+  if (variant === "planks") m.defines = { CEL_PLANKS: "", CEL_FSOFT: "", CEL_EDGE_C: edgeC(uniforms) };
   const g = (n: number) => n.toFixed(6);
   const vec = (v: THREE.Vector2 | THREE.Vector3 | THREE.Vector4) => `vec${v.toArray().length}(${v.toArray().map(g).join(", ")})`;
   if (variant === "counter")
-    m.defines = { CEL_PLANKS: "", CEL_BOARD_UP: "", CEL_PLANK_V: vec(uniforms.uPlank.value), CEL_BOARD_O: vec(uniforms.uBoardO.value), CEL_BOARD_K: vec(uniforms.uBoardK.value) };
+    m.defines = { CEL_PLANKS: "", CEL_FSOFT: "", CEL_EDGE_C: edgeC(uniforms), CEL_BOARD_UP: "", CEL_PLANK_V: vec(uniforms.uPlank.value), CEL_BOARD_O: vec(uniforms.uBoardO.value), CEL_BOARD_K: vec(uniforms.uBoardK.value) };
   if (variant === "vboards") m.defines = { CEL_WOOD: "", CEL_VBOARDS: "", CEL_VB_V: vec(uniforms.uVB.value) };
   if (variant === "wainscot") m.defines = { CEL_WOOD: "", CEL_VBOARDS: "", CEL_VB_ATTR: "" };
-  if (variant === "sheer") m.defines = { CEL_SHEER: "" };
+  if (variant === "sheer") m.defines = { CEL_SHEER: "", CEL_GLOW: "" };
+  if (variant === "plain" && PLASTER_SLOTS.has(slot)) m.defines = { CEL_GLOW: "" };
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms, SHARED);
     shader.vertexShader = injectVertex(shader.vertexShader);
     shader.fragmentShader = injectFragment(shader.fragmentShader);
   };
   // 注入的源码对所有水彩材质都一样（defines 已经在 three 自己的缓存键里）；改了注入内容要改这个版本号。
-  m.customProgramCacheKey = () => "cel-v17";
+  m.customProgramCacheKey = () => "cel-v19";
   return m;
 }
 
