@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { DIMS, TRIM, type Layout, type Opening, type Wall } from "../layout";
-import { celFor } from "../env/cel";
+import { celDeferredFor } from "../env/cel";
+import { deferToTier } from "../env/renderOrder";
 import type { SlotName } from "../env/palette";
 
 /**
@@ -295,11 +296,13 @@ export function buildArchitecture(layout: Layout): THREE.Group {
   for (const g of groups.values()) {
     const merged = mergeGeometries(g.geos);
     if (!merged) throw new Error(`architecture: mergeGeometries failed for ${g.slot}`);
-    const mesh = new THREE.Mesh(merged, celFor(g.slot));
+    const mesh = new THREE.Mesh(merged, celDeferredFor(g.slot));
     mesh.name = `arch-${g.slot}${g.cast ? "" : "-nocast"}`;
     mesh.castShadow = g.cast;
     mesh.receiveShadow = true;
     group.add(mesh);
   }
+  // 墙裙、窗框下沿这些大半被家具和窗帘挡住：推迟到家具之后画（env/renderOrder.ts；材质因此是推迟档的那一份）
+  deferToTier("trim", group.children as THREE.Mesh[]);
   return group;
 }

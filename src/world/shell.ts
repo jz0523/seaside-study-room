@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { DIMS, TRIM, type Layout, type Wall } from "../layout";
-import { celMaterial } from "../env/cel";
+import { celDeferredMaterial } from "../env/cel";
+import { deferToTier } from "../env/renderOrder";
 
 export type Box = { min: [number, number, number]; max: [number, number, number] };
 
@@ -196,7 +197,7 @@ export function buildShell(layout: Layout, opts: { planks?: boolean } = {}): She
     if (list.length === 0) return [];
     const geo = mergeGeometries(list.map((w) => wallSurface(w, { railTop: finish === "rail" })));
     if (!geo) throw new Error(`shell: mergeGeometries failed for ${finish} walls (incompatible attributes)`);
-    const mesh = new THREE.Mesh(geo, celMaterial(FINISH_SLOT[finish]));
+    const mesh = new THREE.Mesh(geo, celDeferredMaterial(FINISH_SLOT[finish]));
     mesh.name = `walls-${finish}`;
     // 室内场景：墙和天花板必须投影，阳光才只能从门窗进来，窗格光斑才会出现。
     mesh.castShadow = true;
@@ -217,7 +218,7 @@ export function buildShell(layout: Layout, opts: { planks?: boolean } = {}): She
   );
   const ceilingGeo = mergeGeometries(slabs);
   if (!ceilingGeo) throw new Error("shell: mergeGeometries failed for ceilings (incompatible attributes)");
-  const ceilings = new THREE.Mesh(ceilingGeo, celMaterial("ceiling"));
+  const ceilings = new THREE.Mesh(ceilingGeo, celDeferredMaterial("ceiling"));
   ceilings.name = "ceilings";
   ceilings.castShadow = true;
   ceilings.receiveShadow = true;
@@ -228,12 +229,15 @@ export function buildShell(layout: Layout, opts: { planks?: boolean } = {}): She
     const geo = new THREE.PlaneGeometry(w, d).rotateX(-Math.PI / 2).translate(r.rect.x0 + w / 2, 0, r.rect.z0 + d / 2);
     const normal = geo.getAttribute("normal");
     for (let i = 0; i < normal.count; i++) if (normal.getY(i) < 0.9) throw new Error(`floor ${r.id}: normal ${i} is not +y`);
-    const mesh = new THREE.Mesh(geo, celMaterial(r.id === "terrace" ? "deck" : "floor", planks ? "planks" : "plain"));
+    const mesh = new THREE.Mesh(geo, celDeferredMaterial(r.id === "terrace" ? "deck" : "floor", planks ? "planks" : "plain"));
     mesh.name = `floor-${r.id}`;
     mesh.receiveShadow = true;
     return mesh;
   });
 
+  // 外壳是屏幕上最大、着色最贵的面（地板 16 个阴影取样点），而且大半被家具、窗帘、墙裙挡住：推迟到它们之后画（env/renderOrder.ts）。
+  // 原来的先后是墙、天花板、地板；deferToTier 把它反过来，先地板后墙。材质必须是 celDeferredMaterial（depthFunc = LESS）。
+  deferToTier("shell", [...walls, ceilings, ...floors]);
   group.add(...walls, ceilings, ...floors);
   return { group, floors, walls, ceilings };
 }

@@ -863,12 +863,42 @@ export function celDecalMaterial(slot: SlotName): THREE.MeshLambertMaterial {
   return m;
 }
 
+const deferredCache = new Map<string, THREE.MeshLambertMaterial>();
+
+/**
+ * "推迟档"用的材质（建筑细部、藤、外壳；见 env/renderOrder.ts 的 deferToTier）：着色与 celMaterial(slot, variant) 完全相同（同一个着色器程序、同名），
+ * 只是 depthFunc = LESS——这些网格在家具之后画，深度相等时必须输给已经画上去的东西，画面才和原来逐像素相同。
+ * 单独缓存的一份实例：共享缓存里的那一份别的网格还在用（家具批次的 woodHoney、排排站的地面），那些网格仍然要 LEQUAL。
+ *
+ * 它是共享材质的"孪生"：先确保共享的那一份已经创建，再创建自己。content 档（家具批次等）内部的先后是 three 的默认顺序，也就是材质创建的先后；
+ * 藤和建筑细部原来顺带创建了 leaf / woodHoney / woodDark / brass 这些共享材质，家具批次后来复用。改用孪生之后仍然在同一时刻创建共享的那一份，
+ * 家具批次各材质的先后才和原来一样（不这样做，例如 woodPanel 会排到 woodDark 前面：实测 library-overview / seated-longtable / third-person 三张截图共翻 18 个像素）。
+ */
+export function celDeferredMaterial(slot: SlotName, variant: CelVariant = "plain"): THREE.MeshLambertMaterial {
+  const key = `${slot}|${variant}`;
+  let m = deferredCache.get(key);
+  if (!m) {
+    celMaterial(slot, variant); // 先创建共享的那一份（见上）
+    m = build(slot, variant, null);
+    m.depthFunc = THREE.LessDepth;
+    deferredCache.set(key, m);
+  }
+  return m;
+}
+
 /** 有自己变体的木头槽位（第 4 轮：台面是 3 块长板；背板和墙裙底板是竖向板）。 */
 const SLOT_VARIANT: Partial<Record<SlotName, CelVariant>> = { woodCounter: "counter", woodPanel: "vboards", woodWainscot: "wainscot" };
 
 /** 槽位的默认材质：木头槽位用木纹变体，其余用 plain。家具批次和建筑细部都用它。 */
+const defaultVariant = (slot: SlotName): CelVariant => SLOT_VARIANT[slot] ?? (WOOD_SLOTS.has(slot) ? "wood" : SHEER_SLOTS.has(slot) ? "sheer" : "plain");
+
 export function celFor(slot: SlotName): THREE.MeshLambertMaterial {
-  return celMaterial(slot, SLOT_VARIANT[slot] ?? (WOOD_SLOTS.has(slot) ? "wood" : SHEER_SLOTS.has(slot) ? "sheer" : "plain"));
+  return celMaterial(slot, defaultVariant(slot));
+}
+
+/** celFor 的推迟档版本（celDeferredMaterial）：建筑细部和藤架的梁用它。 */
+export function celDeferredFor(slot: SlotName): THREE.MeshLambertMaterial {
+  return celDeferredMaterial(slot, defaultVariant(slot));
 }
 
 /** 带贴图的材质（不缓存）：贴图值乘在选出的颜色上。只给灯光参考方块的棋盘格用。 */

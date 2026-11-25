@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { STILL_T } from "./clock";
+import { RENDER_ORDER } from "./renderOrder";
 import { FLAT } from "./palette";
 import { LAYOUT, SHORE } from "../layout";
 import { shotPose } from "../app/shots";
@@ -696,17 +697,18 @@ describe("createOutdoor", () => {
     expect(sky).toHaveLength(1);
     expect(clouds).toHaveLength(1);
     const skyMesh = sky[0] as THREE.Mesh;
-    expect(skyMesh.renderOrder).toBe(-1);
+    expect(skyMesh.renderOrder).toBe(RENDER_ORDER.sky); // 不透明队列的最后（深度在远平面上；见 renderOrder.test.ts）
     expect(skyMesh.frustumCulled).toBe(false);
     expect((skyMesh.material as THREE.ShaderMaterial).depthWrite).toBe(false);
     expect((skyMesh.material as THREE.ShaderMaterial).side).toBe(THREE.BackSide);
     const cm = clouds[0]!.material as THREE.ShaderMaterial;
     expect(clouds[0]!.frustumCulled).toBe(false);
-    // 抗锯齿混合：透明、不写深度；天空球是不透明队列里最先画的，云排在透明队列最前（renderOrder −1），其余透明物都在它之后
+    // 抗锯齿混合：透明、不写深度；不透明队列（天空球是其中最后一个）画完之后，云排在透明队列最前，其余透明物都在它之后
     expect(cm.transparent).toBe(true);
     expect(cm.depthWrite).toBe(false);
     expect(cm.depthTest).toBe(true);
-    expect(clouds[0]!.renderOrder).toBe(-1);
+    expect(clouds[0]!.renderOrder).toBe(RENDER_ORDER.clouds);
+    expect(RENDER_ORDER.clouds).toBeLessThan(0);
     expect((skyMesh.material as THREE.ShaderMaterial).transparent).toBe(false);
     expect(clouds[0]!.geometry.getAttribute("position").count).toBe(CLOUD_FIELD.count * 4);
     // 整个场景里云只有一个网格、一个材质

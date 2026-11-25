@@ -5,6 +5,7 @@ import { STILL_T, type Animated } from "./clock";
 import { LAYOUT, SHORE } from "../layout";
 import { SCALLOP, SEA_FAR, SEA_LEVEL, SHORE_GLSL, beachHeight, washAt } from "./shore";
 import { sunDir } from "./sun";
+import { RENDER_ORDER, deferToTier } from "./renderOrder";
 
 /**
  * 窗外的天：渐变天空球 + 几朵漂移的积云。颜色全部来自 FLAT；水彩层关掉（uPaint = 0）时屏幕上读到的正好是色板值，
@@ -706,11 +707,18 @@ const CLOUD_BIAS = 0.04;
 const CLOUD_TONE_DITHER = 0.2;
 const CLOUD_TONE_WASH = 0.3;
 
-const SKY_VERT = /* glsl */ `
+/**
+ * 天空球在不透明队列的最后画（RENDER_ORDER.sky）：被建筑、家具、海和沙盖住的天空不再着色。
+ * 深度压到远平面（z = w，透视除法后正好是 1）：LEQUAL 下只在深度缓冲还是清屏值的取样点通过，也就是"前面什么都没画"的地方——
+ * 和原来"最先画、不写深度、后画的一律盖住它"留下的是同一批取样点。不压的话球面在 500 m 处，会盖住 500 m 以外的远海（实测海天线上差 11–58 个像素）。
+ * 只改 z：x、y、w 不变，所以光栅化覆盖的取样点和 vDir 的透视插值都不变。
+ */
+export const SKY_VERT = /* glsl */ `
 varying vec3 vDir;
 void main() {
 	vDir = position;
 	gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+	gl_Position.z = gl_Position.w;
 }
 `;
 
@@ -768,7 +776,7 @@ void main() {
 /**
  * 云：一个合并的网格，顶点着色器里按共享时间漂移（x = 锚点 x 在云场里绕回），片元着色器从图集取阴影量和覆盖率，按阴影量在三个色板色（uWarm / uCool / uShade）之间混色。
  * 边缘做真正的抗锯齿混合：图集 alpha 本身就是覆盖率（软边约 2 像素，mipmap 过滤后是面积覆盖率，不用屏幕导数），输出 alpha = 覆盖率
- * （材质 transparent、depthWrite = false；云在天空球之后、其余一切之前画——天空球是不透明的先画，云排在透明队列最前，
+ * （材质 transparent、depthWrite = false；云排在透明队列最前，不透明队列——天空球是其中最后一个、不写深度——在它之前已经画完，
  * 窗框、窗帘、藤叶等近处的东西靠深度测试挡住云，远海在地平线以下，和云不在屏幕同一处）。
  * 水彩层加纸纹和一点晕染（晕染坐标是格子内的 uv，每朵云各自一份）。uPaint = 0 时阴影量为 0 的像素输出正好是色板值 FLAT.cloud。
  */
@@ -1080,6 +1088,7 @@ function sandMesh(water: WaterUniforms): THREE.Mesh {
   const mat = new THREE.ShaderMaterial({
     name: "sand",
     fog: false,
+    depthFunc: THREE.LessDepth, // 推迟档（renderOrder.ts 的 deferToTier）：在所有东西之后画，深度相等时输给已经画上去的
     uniforms: { uDry: { value: new THREE.Color(FLAT.sandDry) }, uWet: { value: new THREE.Color(FLAT.sandWet) }, uLevel: water.uLevel, ...PAINT_UNIFORMS },
     vertexShader: WORLD_VERT,
     fragmentShader: SAND_FRAG,
@@ -1096,6 +1105,7 @@ function seaMesh(water: WaterUniforms): THREE.Mesh {
   const mat = new THREE.ShaderMaterial({
     name: "sea",
     fog: false,
+    depthFunc: THREE.LessDepth, // 推迟档，同沙
     uniforms: {
       uFar: { value: new THREE.Color(FLAT.seaFar) },
       uDeep: { value: new THREE.Color(FLAT.seaDeep) },
@@ -1142,7 +1152,7 @@ export function createOutdoor(scene: THREE.Scene): Animated {
     }),
   );
   sky.name = "sky";
-  sky.renderOrder = -1;
+  sky.renderOrder = RENDER_ORDER.sky; // 不透明队列的最后（深度在远平面上，见 SKY_VERT）；不写深度，后面透明队列里的云照常画在它上面
   sky.frustumCulled = false;
   // 球心跟着相机：永远在无穷远，没有视差
   sky.onBeforeRender = (_r, _s, camera) => {
@@ -1172,13 +1182,15 @@ export function createOutdoor(scene: THREE.Scene): Animated {
   });
   const clouds = new THREE.Mesh(cloudGeometry(cloudLayout(CLOUD_SEED)), cloudMat);
   clouds.name = "clouds";
-  clouds.renderOrder = -1; // 透明队列里最先画（天空球在不透明队列里更早）
+  clouds.renderOrder = RENDER_ORDER.clouds; // 透明队列里最先画（不透明队列，包括天空球，在它之前已经画完）
   clouds.frustumCulled = false; // 位置在着色器里算，包围球不可信
   scene.add(clouds);
 
   const water = createWaterUniforms();
   const sand = sandMesh(water);
   const sea = seaMesh(water);
+  // 原来沙、海（按这个先后）画在建筑和家具之前。现在推迟到它们之后：被墙和家具挡住的海和沙不再着色；档内反过来，先海后沙（水下的沙也不再着色）。
+  deferToTier("ground", [sand, sea]);
   scene.add(sand, sea);
 
   return {

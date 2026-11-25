@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { type Seat, type Vec2 } from "../layout";
 import { FLAT } from "../env/palette";
+import { RENDER_ORDER } from "../env/renderOrder";
 import { FIXTURES } from "./fixtures";
 
 /** 悬停在可入座的座位上时显示的地面圆环。 */
@@ -11,7 +12,7 @@ export function createHoverRing(): THREE.Mesh {
   );
   ring.name = "hover-ring";
   ring.position.y = 0.02;
-  ring.renderOrder = 10;
+  ring.renderOrder = RENDER_ORDER.hoverRing;
   ring.visible = false;
   return ring;
 }

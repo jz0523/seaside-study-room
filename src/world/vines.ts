@@ -2,7 +2,8 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { DIMS, LAYOUT, VINES, type Layout, type Opening, type Rect } from "../layout";
 import type { V3 } from "../camera/math";
-import { VINE_MASK, celFor, celMaterial, setVineVolumeSource } from "../env/cel";
+import { VINE_MASK, celDeferredFor, celDeferredMaterial, setVineVolumeSource } from "../env/cel";
+import { deferToTier } from "../env/renderOrder";
 import { mulberry32 } from "../env/outdoor";
 import type { SlotName } from "../env/palette";
 import type { Aabb } from "../env/lights";
@@ -499,7 +500,7 @@ export function buildVines(layout: Layout): THREE.Group {
     if (!geos.length) continue;
     const merged = mergeGeometries(geos);
     if (!merged) throw new Error(`vines: mergeGeometries failed for ${slot}`);
-    const mesh = new THREE.Mesh(merged, celMaterial(slot));
+    const mesh = new THREE.Mesh(merged, celDeferredMaterial(slot));
     mesh.name = `vine-leaves.${slot}`;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
@@ -509,18 +510,20 @@ export function buildVines(layout: Layout): THREE.Group {
 
   const stemMerged = mergeGeometries(vineStems(layout).map(stemGeo));
   if (!stemMerged) throw new Error("vines: mergeGeometries failed for stems");
-  const stems = new THREE.Mesh(stemMerged, celMaterial("vineStem"));
+  const stems = new THREE.Mesh(stemMerged, celDeferredMaterial("vineStem"));
   stems.name = "vine-stems";
   stems.castShadow = false;
   stems.receiveShadow = true;
 
   const beamMerged = mergeGeometries(trellisBoxes(layout).map(boxGeo));
   if (!beamMerged) throw new Error("vines: mergeGeometries failed for beams");
-  const beams = new THREE.Mesh(beamMerged, celFor("woodHoney"));
+  const beams = new THREE.Mesh(beamMerged, celDeferredFor("woodHoney"));
   beams.name = "vine-beams";
   beams.castShadow = false;
   beams.receiveShadow = true;
 
   group.add(stems, beams);
+  // 藤在窗外，从室内看大半被窗框、窗帘、台面上的东西挡住：推迟到家具和建筑细部之后画（env/renderOrder.ts；材质因此是推迟档的那一份）
+  deferToTier("vines", group.children as THREE.Mesh[]);
   return group;
 }
