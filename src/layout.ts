@@ -114,18 +114,19 @@ export const VINES = {
    * 每扇窗垂下的藤条：fringeStrands 条短流苏（成簇，最低点 ≥ fringeMinY）、sideStrands 条长藤（挂在窗洞两侧、垂到 strandMinY）、
    * diagStrands 条斜藤（沿窗楣 / 窗框角斜着走 diagLen（m）而不是垂直）。合计 strands 条。
    */
-  fringeStrands: 4,
+  fringeStrands: 5,
   sideStrands: 2,
-  diagStrands: 3,
+  diagStrands: 2,
   strands: 9,
   clumpSpread: 0.22,
   fringeMinY: 2.1,
   /** 短流苏下端攒的一簇叶子数（离茎 ±0.14 m）。 */
-  tuft: 13,
+  tuft: 8,
   /** 长藤下端的一小簇叶子数；簇内叶子的缩放范围、横向散开的半宽（m）。 */
   tuftSide: 3,
-  tuftScale: [1.0, 1.5],
-  tuftSpread: 0.18,
+  tuftScale: [0.75, 1.3],
+  tuftSpread: 0.24,
+  tuftRise: 0.12,
   /** 短流苏的路径长度（m，从横条下沿起算）；叶子一碰到 strandMinY 就停，所以这个数只是上限。 */
   fringeLen: [0.95, 1.2],
   /** 藤条上的叶子：相对 leaf 的缩放范围、叶间距（沿藤条的弧长，m）、绕藤条方向的随机旋转（±度）。 */

@@ -280,7 +280,7 @@ function generate(layout: Layout): Generated {
       end = { p, d };
     }
     for (let k = 0; k < tuft; k++) {
-      const p = { x: end.p.x + (rnd() * 2 - 1) * VINES.tuftSpread, y: end.p.y + (rnd() * 2 - 1) * 0.06, z: end.p.z + (rnd() * 2 - 1) * 0.05 };
+      const p = { x: end.p.x + (rnd() * 2 - 1) * VINES.tuftSpread, y: end.p.y + rnd() * VINES.tuftRise, z: end.p.z + (rnd() * 2 - 1) * 0.05 };
       const leaf = strandLeaf(p, norm({ x: (rnd() * 2 - 1) * 0.5, y: -1, z: (rnd() - 0.3) * 0.3 }), VINES.tuftScale);
       if (fits(leaf)) leaves.push(leaf);
     }
