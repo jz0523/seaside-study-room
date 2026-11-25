@@ -282,8 +282,8 @@ def _curtain(side):
     形状（从下往上量，t = 0 下摆，1 = 杆）：t > 0.55 几乎全宽直直垂下；0.55 → 0.30 内缘收向系带；系带在 t = 0.30；
     系带以下向下摆散开到约 0.34 宽，下摆是起伏的扇形边。
     褶：每列按"褶相位 Φ"在 Y 方向起伏（脊朝一侧、谷朝另一侧），褶宽不等（杆到系带 6 道，系带以下 4 道，在系带处渐变），
-    Φ 里叠了随高度和位置变化的缓波，使褶线不是直尺。谷（cos 小于一个随高度起伏的阈值的面）用 fabricSheerFold 槽位，脊用 fabricSheer：
-    颜色就是褶。两面（前、后层）用同一套分配。再沿 Y 方向加厚到 2.5 cm（圆角边）。"""
+    Φ 里叠了随高度和位置变化的缓波，使褶线不是直尺。整块布只用 fabricSheer 一个材质槽、全部平滑着色（75° 内的棱不拆法线）：
+    褶的明暗不再靠逐面换色，而是运行时的纱着色器按世界空间法线算"布面侧倾"得到（见 src/env/cel.ts 的 CEL_SHEER）。再沿 Y 方向加厚到 2.5 cm（圆角边）。"""
     H = 2.32
     B = 0.6558                    # 包围盒总宽（含圆角）；布局里 CURTAIN.innerHalf = 0.328（略大于 B / 2，所以窗洞里的深度恒 ≤ 0.30）
     rim = 0.006
@@ -336,10 +336,6 @@ def _curtain(side):
         phi = (1 - s_) * phase_of(u, B_LOW) + s_ * phase_of(u, B_UP)
         return phi + 0.06 * math.sin(2 * math.pi * (2.7 * t + 1.3 * u)) + 0.04 * math.sin(2 * math.pi * (5.1 * t - 2.0 * u + 0.3))
 
-    def is_valley(u, t):
-        thr = -0.15 + 0.12 * math.sin(2 * math.pi * (3.3 * t + 2.1 * u + 0.2))
-        return math.cos(2 * math.pi * PHI(u, t)) < thr
-
     def lift(u, t):
         """下摆的扇形：拱朝下、尖角朝上，t < 0.06 内渐隐；u = 0 在尖角（抬高）上，拱心处正好是 0。"""
         if t >= 0.065:
@@ -356,7 +352,6 @@ def _curtain(side):
 
     bm = bmesh.new()
     F, Bk = {}, {}
-    valley = []
     for j, t in enumerate(ts):
         for i in range(cols):
             u = i / (cols - 1)
@@ -365,12 +360,8 @@ def _curtain(side):
             Bk[i, j] = bm.verts.new(p - Vector((0, th / 2, 0)))
     for j in range(rows - 1):
         for i in range(cols - 1):
-            uc, tc = (i + 0.5) / (cols - 1), (ts[j] + ts[j + 1]) / 2
-            v = is_valley(uc, tc)
-            f1 = bm.faces.new((F[i, j], F[i + 1, j], F[i + 1, j + 1], F[i, j + 1]))
-            f2 = bm.faces.new((Bk[i, j], Bk[i, j + 1], Bk[i + 1, j + 1], Bk[i + 1, j]))
-            if v:
-                valley.extend((f1, f2))
+            bm.faces.new((F[i, j], F[i + 1, j], F[i + 1, j + 1], F[i, j + 1]))
+            bm.faces.new((Bk[i, j], Bk[i, j + 1], Bk[i + 1, j + 1], Bk[i + 1, j]))
     # 圆角边：沿周边加一圈中间顶点，向面内平面的外侧推出 rim
     peri = [(i, 0) for i in range(cols)] + [(cols - 1, j) for j in range(1, rows)] + [(i, rows - 1) for i in range(cols - 2, -1, -1)] + [(0, j) for j in range(rows - 2, 0, -1)]
     mids = []
@@ -393,11 +384,7 @@ def _curtain(side):
         bm.faces.new((mids[k], mids[(k + 1) % n], Bk[i1, j1], Bk[i0, j0]))
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     bm.faces.index_update()
-    valley_idx = [f.index for f in valley]
-    cloth = kit.mesh_object("cloth", bm, "fabricSheer", smooth=75.0)
-    cloth.data.materials.append(kit.pal("fabricSheerFold"))  # 第二个材质槽（序号 1）：谷底的面
-    for i in valley_idx:  # 注意：_finish 里 materials.clear() 会把所有面的材质序号复位，所以要在加完槽之后再设
-        cloth.data.polygons[i].material_index = 1
+    cloth = kit.mesh_object("cloth", bm, "fabricSheer", smooth=75.0)  # 单一材质槽 + 平滑法线（kit.smooth_by_angle）
     # 系带：一条沿弧线下垂 6 cm 的布带，横束在布上（椭圆截面：Y 方向 5.6 cm、Z 方向 5 cm），颜色是更深一档的纱，不描边
     tie_z = rim + tie_t * (H - 2 * rim)
     x_in = side * (W / 2 - w_tie) - side * 0.012

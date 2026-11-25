@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { CEL_AMBIENT, PAINT_GLSL, PAINT_UNIFORMS, PLASTER_SLOTS, PLASTER_WASH_CUT, WOOD_GRAIN, celFor, celMaterial, injectFragment, injectVertex, setPaint } from "./cel";
+import { CEL_AMBIENT, PAINT_GLSL, SHEER_FOLD, PAINT_UNIFORMS, PLASTER_SLOTS, PLASTER_WASH_CUT, WOOD_GRAIN, celFor, celMaterial, injectFragment, injectVertex, setPaint } from "./cel";
 import { SLOTS } from "./palette";
 
 const FRAG = "#include <common>\nvoid main() {\n\tvec3 outgoingLight = vec3(0.0);\n\t#include <normal_fragment_begin>\n\t#include <opaque_fragment>\n}";
@@ -94,8 +94,24 @@ describe("cel material", () => {
     expect(celFor("fabricCream").defines ?? {}).not.toHaveProperty("CEL_SHEER");
     expect(celFor("woodHoney").defines).not.toHaveProperty("CEL_SHEER");
   });
-  it("the program cache key was bumped for the injected source (cel-v8)", () => {
-    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v8");
+  it("the sheer fold comes from the cloth's slope (world-space normal), mixes toward the fabricSheerFold bands, and is off at uPaint = 0; other variants have no fold uniforms (critic round 3)", () => {
+    const out = injectFragment(FRAG);
+    expect(out).toContain("#ifdef CEL_SHEER");
+    expect(out).toContain("celNw.x * celSide / max(length(celNw.xz), 0.05)");
+    expect(out).toContain(`smoothstep(${SHEER_FOLD.lo.toFixed(2)}, ${SHEER_FOLD.hi.toFixed(2)}, celFlank +`);
+    expect(out).toMatch(/celFold = smoothstep\([^;]*\) \* uPaint;/);
+    expect(out).toContain("celCol = mix(celCol, celFoldCol, max(celFold, celBroad));");
+    const f = celFor("fabricSheer").userData.cel.uniforms;
+    expect(f.uFoldLit.value.getHex(THREE.SRGBColorSpace)).toBe(SLOTS.fabricSheerFold.lit);
+    expect(f.uFoldShade.value.getHex(THREE.SRGBColorSpace)).toBe(SLOTS.fabricSheerFold.shade);
+    expect(f.uFoldDeep.value.getHex(THREE.SRGBColorSpace)).toBe(SLOTS.fabricSheerFold.deep);
+    expect(f.uWashK.value).toBeCloseTo(SHEER_FOLD.wash, 6); // 纱槽位的晕染更强
+    expect(celFor("fabricCream").userData.cel.uniforms.uFoldLit).toBeUndefined();
+    expect(celFor("woodHoney").userData.cel.uniforms.uFoldLit).toBeUndefined();
+    expect(SHEER_FOLD.hi - SHEER_FOLD.lo).toBeGreaterThanOrEqual(0.12); // 过渡不能硬
+  });
+  it("the program cache key was bumped for the injected source (cel-v9)", () => {
+    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v9");
   });
   it("separates the shadow fraction from N·L: shadow edge = smoothstep(0.15, 0.85, key / N·L), terminator = smoothstep(0.02, 0.12, N·L), never a threshold on the product", () => {
     const out = injectFragment(FRAG);

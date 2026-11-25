@@ -3,7 +3,9 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { describe, expect, it, vi } from "vitest";
 import { DIMS, LAYOUT, TRIM } from "../layout";
+import { SHEER_FOLD } from "../env/cel";
 import { isSlotName } from "../env/palette";
+import { sunDir } from "../env/sun";
 import { ASSET_SPECS, type AssetId } from "./assetSpecs";
 import { footprints, libraryFromScene, loadFurniture } from "./assets";
 import { furniturePlacements } from "./placements";
@@ -277,13 +279,13 @@ describe("asset gate: public/assets/models/furniture.glb", () => {
   });
 
   const CURTAIN_IDS = ["curtain_l", "curtain_r"] as const;
-  it("the curtains: a cloth in two sheer slots, a _noline fabricSheerFold tie, a brass hook, 0.656 wide, 2.32 tall, mirrored l / r", () => {
+  it("the curtains: a cloth in ONE sheer slot, a _noline fabricSheerFold tie, a brass hook, 0.656 wide, 2.32 tall, mirrored l / r", () => {
     const bx = (id: string) => assetsOf(json).find((a) => a.id === id)!;
     for (const id of CURTAIN_IDS) {
       const c = bx(id);
       const cloth = c.parts.find((q) => q.name === `${id}_cloth`)!;
       const slots = json.meshes.find((m) => m.name === cloth.meshName)!.primitives.map((p) => json.materials![p.material!]!.name);
-      expect(new Set(slots)).toEqual(new Set(["pal.fabricSheer", "pal.fabricSheerFold"]));
+      expect(slots).toEqual(["pal.fabricSheer"]); // 单一材质槽：褶的明暗由纱着色器按法线算，不再逐面换色（第 3 轮评审）
       const tie = c.parts.find((q) => q.name.startsWith(`${id}_tie`))!;
       expect(tie.name.includes("_noline")).toBe(true);
       expect(slotOf(json, tie.name)).toBe("fabricSheerFold");
@@ -516,39 +518,67 @@ describe("runtime loader (libraryFromScene on the real GLB, parsed by GLTFLoader
     expect([...lib.values()].flat().filter((p) => !p.cast).length).toBe(expectNoCastParts);
   });
 
-  it("the curtain cloth: fabricSheerFold (valley) faces are 25-50 % of the cloth area, in both curtains; the tie is not outlined at runtime but the cloth slot never is", async () => {
+  it("the curtain cloth: ONE sheer slot (no per-face fold slot) with smooth normals - vertices at the same position agree on their normal (critic round 3: folds come from the slope, not from face colours); the tie is not outlined at runtime but the cloth slot never is", async () => {
     const scene = await parse(readFileSync(GLB));
     for (const id of ["curtain_l", "curtain_r"]) {
       const root = scene.children.find((c) => c.name === id)!;
       root.updateMatrixWorld(true);
-      const area: Record<string, number> = {};
+      const slots = new Set<string>();
+      let positions = 0;
+      let split = 0;
+      let foldArea = 0;
+      let clothArea = 0;
       root.traverse((o) => {
         if (!(o instanceof THREE.Mesh)) return;
         let inCloth = false;
         for (let p: THREE.Object3D | null = o; p && p !== root; p = p.parent) if (p.name.includes("_cloth")) inCloth = true;
         if (!inCloth) return;
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        for (const m of mats) slots.add(m.name);
         const g = o.geometry as THREE.BufferGeometry;
         const pos = g.getAttribute("position");
-        const idx = g.index;
-        const n = idx ? idx.count : pos.count;
-        const a = new THREE.Vector3();
-        const b = new THREE.Vector3();
-        const c = new THREE.Vector3();
-        const name = (o.material as THREE.Material).name;
-        for (let k = 0; k < n; k += 3) {
-          const i0 = idx ? idx.getX(k) : k;
-          const i1 = idx ? idx.getX(k + 1) : k + 1;
-          const i2 = idx ? idx.getX(k + 2) : k + 2;
-          a.fromBufferAttribute(pos, i0);
-          b.fromBufferAttribute(pos, i1);
-          c.fromBufferAttribute(pos, i2);
-          area[name] = (area[name] ?? 0) + b.sub(a).cross(c.sub(a)).length() / 2;
+        const nor = g.getAttribute("normal");
+        // 着色器的褶影（SHEER_FOLD）落在多大比例的"朝房间一侧"的布面积上：按顶点法线的 flank（背离太阳一侧为正）取 smoothstep，面积加权
+        const va = new THREE.Vector3();
+        const vb = new THREE.Vector3();
+        const vc = new THREE.Vector3();
+        const ss = (lo: number, hi: number, x: number) => {
+          const t = Math.min(1, Math.max(0, (x - lo) / (hi - lo)));
+          return t * t * (3 - 2 * t);
+        };
+        for (let k = 0; k + 2 < pos.count; k += 3) {
+          va.fromBufferAttribute(pos, k);
+          vb.fromBufferAttribute(pos, k + 1);
+          vc.fromBufferAttribute(pos, k + 2);
+          const area = vb.clone().sub(va).cross(vc.clone().sub(va)).length() / 2;
+          if (nor.getZ(k) >= 0) continue; // 后层（朝墙）看不见
+          let fold = 0;
+          for (let q = 0; q < 3; q++) {
+            const nx = nor.getX(k + q);
+            const nz = nor.getZ(k + q);
+            fold += ss(SHEER_FOLD.lo, SHEER_FOLD.hi, (-Math.sign(sunDir().x) * nx) / Math.max(Math.hypot(nx, nz), 0.05)) / 3;
+          }
+          foldArea += area * fold;
+          clothArea += area;
+        }
+        const seen = new Map<string, THREE.Vector3[]>();
+        for (let i = 0; i < pos.count; i++) {
+          const key = [pos.getX(i), pos.getY(i), pos.getZ(i)].map((v) => Math.round(v * 1e4)).join(",");
+          const list = seen.get(key) ?? [];
+          list.push(new THREE.Vector3().fromBufferAttribute(nor, i));
+          seen.set(key, list);
+        }
+        for (const list of seen.values()) {
+          positions++;
+          // 同一位置的法线夹角 > 5° 算"拆开"（硬边）；只有周边的圆角带允许（实测约 10 % 的位置）
+          if (list.some((n) => n.angleTo(list[0]!) > (5 * Math.PI) / 180)) split++;
         }
       });
-      expect(Object.keys(area).sort(), id).toEqual(["pal.fabricSheer", "pal.fabricSheerFold"]);
-      const fold = area["pal.fabricSheerFold"]! / (area["pal.fabricSheer"]! + area["pal.fabricSheerFold"]!);
-      expect(fold, `${id} fold share`).toBeGreaterThanOrEqual(0.25);
-      expect(fold, `${id} fold share`).toBeLessThanOrEqual(0.5);
+      expect([...slots], id).toEqual(["pal.fabricSheer"]);
+      expect(positions, id).toBeGreaterThan(1000);
+      expect(foldArea / clothArea, `${id}: share of the cloth in fold shadow`).toBeGreaterThanOrEqual(0.15);
+      expect(foldArea / clothArea, `${id}: share of the cloth in fold shadow`).toBeLessThanOrEqual(0.5); // 左右两幅是镜像，但褶的两个侧面陡缓不同，所以落影比例不同（左 0.29，右 0.48）
+      expect(split / positions, `${id}: share of cloth positions with split normals`).toBeLessThanOrEqual(0.15); // 周边一圈圆角带（约 10 %）是硬边；平面着色的布这里是接近 100 %
     }
     const lib = libraryFromScene(scene);
     const tie = lib.get("curtain_l")!.filter((p) => p.slot === "fabricSheerFold");

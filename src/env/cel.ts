@@ -51,6 +51,18 @@ export const WOOD_GRAIN = { along: 0.5, across: 22, litScale: 0.5 } as const;
 export const PLASTER_WASH_CUT = 0.2;
 export const PLASTER_SLOTS: ReadonlySet<SlotName> = new Set(["wall", "ceiling"]);
 
+/**
+ * 窗帘的褶（sheer 变体）：褶不再是逐面换色的条纹，而是从布面的"侧倾"算出来的。
+ * flank = −n.x·sign(L.x) / |n.xz|（世界空间里布朝房间一侧的着色法线；背离太阳的那一侧为正）：布正对房间时为 0，朝西倾的褶面为正、朝东倾的为负。
+ * 评审给的公式是 min(|n.x|, |n.z|) / |n.xz|（两侧褶面都算）；实测这个布的褶只有约 10 cm 宽、振幅最大 3.2 cm，侧面陡，两侧都算会得到密密的发丝条纹，所以改成只算背光的一侧：每道褶一条软影。
+ * fold = smoothstep(lo, hi, flank + 低频噪声 × noise)：单条褶的明暗过渡约 1.2–2 cm（褶宽约 10 cm、振幅 1.2–3.2 cm，flank 在 hi − lo = 0.16 内变完）；
+ * lo / hi 取在布面积的约 28 % 落在褶影里（实测 GLB 法线：flank 的 72 % 分位在杆段约 0.49、系带段约 0.63、下摆约 0.57）。
+ * 褶影把选出的色带混向 fabricSheerFold 的同一色带（uFoldLit / uFoldShade / uFoldDeep）。
+ * broad = 整块布上 0.3 m 量级的软斑（同样混向褶色）的最大混合比例：参考图的窗帘是"一整块亮布 + 几道细软的褶影 + 宽而慢的明暗"；wash = 纱槽位晕染幅度的倍数。
+ * 假设：窗帘只挂在南墙（celQ 固定取 xy 平面；按法线主轴选平面会在褶的陡侧跳变）。
+ */
+export const SHEER_FOLD = { lo: 0.10, hi: 0.55, noise: 0.12, wash: 1.0, broad: 1.0 } as const;
+
 export type CelVariant = "plain" | "wood" | "planks" | "sheer";
 /** 木地板拼缝：板宽、缝宽、端缝间距（m）、缝的加深比例，以及缝从多远开始淡出、到多远消失（m）。 */
 export const PLANKS = { width: 0.18, line: 0.012, joint: 1.6, darken: 0.16, fadeNear: 6, fadeFar: 16 } as const;
@@ -132,14 +144,22 @@ uniform vec3 uCelAmbient;
 uniform vec4 uPlank;
 uniform vec2 uPlankFade;
 uniform float uWashK;
+#ifdef CEL_SHEER
+uniform vec3 uFoldLit;
+uniform vec3 uFoldShade;
+uniform vec3 uFoldDeep;
+#endif
 varying vec3 vCelWorld;
 ` + PAINT_GLSL;
 
 // 纱：背光透进来的光也算光。法线朝向背离太阳时翻到朝向太阳，Lambert 的 N·L 就成了 |N·L|；阴影贴图照常生效，叶影和窗棂影会落在布上。
 // directionalLights[0].direction 和 normal 同在视空间。薄布不投影（见 palette.ts 的 NO_CAST_SLOTS），所以不会自己遮自己。
 const FRAG_SHEER = /* glsl */ `
-#if defined(CEL_SHEER) && NUM_DIR_LIGHTS > 0
+#ifdef CEL_SHEER
+	vec3 celNFace = normal;
+#if NUM_DIR_LIGHTS > 0
 	if (dot(normal, directionalLights[0].direction) < 0.0) normal = -normal;
+#endif
 #endif
 `;
 
@@ -161,7 +181,27 @@ const FRAG_BODY = /* glsl */ `
 	// 把世界坐标投到这个面所在的平面上：朝上 / 朝下的面用 xz，朝东西的面用 zy，朝南北的面用 xy
 	vec3 celA = abs(celN);
 	vec2 celQ = celA.y > 0.5 ? vCelWorld.xz : (celA.x > 0.5 ? vCelWorld.zy : vCelWorld.xy);
+	#ifdef CEL_SHEER
+	celQ = vCelWorld.xy;
+	// 褶影：由布面朝向房间一侧的法线（翻转之前的 celNFace）在世界空间里的侧倾决定，见 SHEER_FOLD；只有背离太阳的那一侧褶面落影（太阳在东，所以是朝西倾的面）。
+	// uPaint = 0 时不混，输出仍精确等于调色板
+	vec3 celNw = normalize((vec4(celNFace, 0.0) * viewMatrix).xyz);
+	#if NUM_DIR_LIGHTS > 0
+	float celSide = (vec4(directionalLights[0].direction, 0.0) * viewMatrix).x >= 0.0 ? -1.0 : 1.0;
+	#else
+	float celSide = -1.0;
+	#endif
+	float celFlank = celNw.x * celSide / max(length(celNw.xz), 0.05) * smoothstep(0.1, 0.35, abs(celNw.z)); // 布边的圆角带（法线朝侧面）不参与
+	float celFold = smoothstep(${SHEER_FOLD.lo.toFixed(2)}, ${SHEER_FOLD.hi.toFixed(2)}, celFlank + (paintNoise(vCelWorld.xy * 1.6 + 11.0) - 0.5) * ${SHEER_FOLD.noise.toFixed(2)}) * uPaint;
+	vec3 celFoldCol = mix(mix(uFoldDeep, uFoldShade, celAmb), uFoldLit, celSun) * diffuseColor.rgb;
+	// 宽而软的明暗：整块布上 0.3 m 量级的暖色阴影斑（同样混向褶色，所以是更深的奶油色而不是发灰），边缘软
+	float celBroad = smoothstep(0.44, 0.70, paintNoise(vCelWorld.xy * vec2(3.2, 1.4) + 3.0) * 0.65 + paintNoise(vCelWorld.xy * vec2(6.5, 2.6) + 9.0) * 0.35) * ${SHEER_FOLD.broad.toFixed(2)} * uPaint;
+	celCol = mix(celCol, celFoldCol, max(celFold, celBroad));
+	#endif
 	float celMod = paintWash(celQ) * uPaintAmt.x * uWashK;
+	#ifdef CEL_SHEER
+	celMod -= celBroad * 0.16;
+	#endif
 	#if defined(CEL_WOOD) || defined(CEL_PLANKS)
 	// 木纹：沿 celQ.x 方向拉长的笔触。变暗的那一半不是标量压暗（那会把 #fbe0b2 拉成灰褐色），而是向本槽位的下一个色带混合：
 	// 受光时混向 shade、在 shade 带时混向 deep，所以纹路越深越橙；deep 带没有下一档，退回温和的标量。变亮的一半仍是标量。强度约为原来的 2/3。
@@ -180,7 +220,11 @@ const FRAG_BODY = /* glsl */ `
 	celMod += (fract(sin(celRow * 78.233) * 43758.5453) - 0.5) * 0.06;
 	celMod -= uPlank.w * max(celSeam, celJoint) * celNear;
 	#endif
+	#ifdef CEL_SHEER
+	celMod += paintGrain(gl_FragCoord.xy) * uPaintAmt.y * 0.5;
+	#else
 	celMod += paintGrain(gl_FragCoord.xy) * uPaintAmt.y;
+	#endif
 	// 水彩只许把颜色压暗或提亮到 0.97（线性）为止：否则受光面的通道会被推过 253，整片糊成纯白；本来就超过的颜色不再提亮
 	celMod = min(celMod, max(0.0, 0.97 / max(max(celCol.r, celCol.g), max(celCol.b, 0.004)) - 1.0));
 	outgoingLight = celCol * (1.0 + celMod * uPaint);
@@ -194,7 +238,15 @@ export function injectFragment(src: string): string {
   return out;
 }
 
-type CelUniforms = { uLit: { value: THREE.Color }; uShade: { value: THREE.Color }; uDeep: { value: THREE.Color }; uWashK: { value: number } };
+type CelUniforms = {
+  uLit: { value: THREE.Color };
+  uShade: { value: THREE.Color };
+  uDeep: { value: THREE.Color };
+  uWashK: { value: number };
+  uFoldLit?: { value: THREE.Color };
+  uFoldShade?: { value: THREE.Color };
+  uFoldDeep?: { value: THREE.Color };
+};
 
 function build(slot: SlotName, variant: CelVariant, map: THREE.Texture | null): THREE.MeshLambertMaterial {
   const c = SLOTS[slot];
@@ -206,6 +258,13 @@ function build(slot: SlotName, variant: CelVariant, map: THREE.Texture | null): 
     uDeep: { value: new THREE.Color(c.deep) },
     uWashK: { value: PLASTER_SLOTS.has(slot) ? 1 - PLASTER_WASH_CUT : 1 },
   };
+  if (variant === "sheer") {
+    const f = SLOTS.fabricSheerFold;
+    uniforms.uFoldLit = { value: new THREE.Color(f.lit) };
+    uniforms.uFoldShade = { value: new THREE.Color(f.shade) };
+    uniforms.uFoldDeep = { value: new THREE.Color(f.deep) };
+    uniforms.uWashK.value *= SHEER_FOLD.wash;
+  }
   m.userData.cel = { slot, variant, uniforms };
   if (variant === "wood") m.defines = { CEL_WOOD: "" };
   if (variant === "planks") m.defines = { CEL_PLANKS: "" };
@@ -216,7 +275,7 @@ function build(slot: SlotName, variant: CelVariant, map: THREE.Texture | null): 
     shader.fragmentShader = injectFragment(shader.fragmentShader);
   };
   // 注入的源码对所有水彩材质都一样（defines 已经在 three 自己的缓存键里）；改了注入内容要改这个版本号。
-  m.customProgramCacheKey = () => "cel-v8";
+  m.customProgramCacheKey = () => "cel-v9";
   return m;
 }
 
