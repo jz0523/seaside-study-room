@@ -14,6 +14,8 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
 # 不投影零件的对象名后缀。不能用 ".nocast"：three.js 的 GLTFLoader 会把节点名里的 "." 删掉（PropertyBinding.sanitizeNodeName）。
 NOCAST = "_nocast"
+# 不描边零件的对象名标记（同样不能用点号）：零件照常渲染和投影，只是不进运行时的描边外壳。可以和 _nocast 同时出现，顺序不限。
+NOLINE = "_noline"
 
 
 def _load(name):
@@ -257,6 +259,11 @@ def extrude_profile(name, poly, thickness, slot, center=0.0, bevel=0.008):
 def nocast(name):
     """薄零件（厚度 < 2 cm）的对象名：以 _nocast 结尾，运行时不投影。"""
     return name + NOCAST
+
+
+def noline(name):
+    """不描边零件的对象名：含 _noline，运行时不进描边外壳（仍然渲染、仍然按 _nocast 决定是否投影）。"""
+    return name + NOLINE
 
 
 def asset(asset_id, parts):

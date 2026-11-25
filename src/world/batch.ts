@@ -45,7 +45,8 @@ export function buildStaticBatch(lib: AssetLibrary, placements: Placement[]): St
       let grp = groups.get(key);
       if (!grp) groups.set(key, (grp = { slot: part.slot, cast, geos: [] }));
       grp.geos.push(g);
-      if (!(NO_OUTLINE_SLOTS as ReadonlySet<string>).has(part.slot)) all.push(g); // 纱没有墨线（参考图的窗帘不描边）
+      // 纱没有墨线（参考图的窗帘不描边）；对象名带 _noline 的零件也不进外壳（它仍然渲染、按 cast 投影）
+      if (!(NO_OUTLINE_SLOTS as ReadonlySet<string>).has(part.slot) && part.line !== false) all.push(g);
     }
   }
   const group = new THREE.Group();

@@ -4,11 +4,14 @@ import { isSlotName, type SlotName } from "../env/palette";
 import { ASSET_SPECS, type AssetId } from "./assetSpecs";
 
 /** 资产的一个零件：几何体已在资产局部坐标里（根节点在原点），只有 position / normal，非索引。 */
-export type AssetPart = { slot: SlotName | "glow"; geometry: THREE.BufferGeometry; cast: boolean };
+/** line = false：这个零件不进描边外壳（对象名含 _noline）；缺省（undefined）等于 true。 */
+export type AssetPart = { slot: SlotName | "glow"; geometry: THREE.BufferGeometry; cast: boolean; line?: boolean };
 export type AssetLibrary = Map<AssetId, AssetPart[]>;
 
-/** 不投影零件的标记：对象名以它结尾。不用 ".nocast"：GLTFLoader 会把节点名里的点号删掉（见 blender/README.md）。 */
+/** 不投影零件的标记：对象名含它。不用 ".nocast"：GLTFLoader 会把节点名里的点号删掉（见 blender/README.md）。 */
 export const NOCAST_SUFFIX = "_nocast";
+/** 不描边零件的标记：对象名含它（零件仍然渲染、仍然投影，只是不进描边外壳）。可以和 _nocast 同时出现，顺序不限。 */
+export const NOLINE_MARK = "_noline";
 
 const isAssetId = (s: string): s is AssetId => Object.prototype.hasOwnProperty.call(ASSET_SPECS, s);
 
@@ -39,10 +42,15 @@ export function libraryFromScene(root: THREE.Object3D): AssetLibrary {
       g.applyMatrix4(o.matrixWorld);
       // 对象名（节点名）和网格名都看一遍；沿父链往上找到资产根为止
       let cast = true;
-      for (let p: THREE.Object3D | null = o; p && p !== child; p = p.parent) if (p.name.endsWith(NOCAST_SUFFIX)) cast = false;
-      if (o.geometry.name.endsWith(NOCAST_SUFFIX)) cast = false;
+      let line = true;
+      for (let p: THREE.Object3D | null = o; p && p !== child; p = p.parent) {
+        if (p.name.includes(NOCAST_SUFFIX)) cast = false;
+        if (p.name.includes(NOLINE_MARK)) line = false;
+      }
+      if (o.geometry.name.includes(NOCAST_SUFFIX)) cast = false;
+      if (o.geometry.name.includes(NOLINE_MARK)) line = false;
       const mat = Array.isArray(o.material) ? o.material[0]! : o.material;
-      parts.push({ slot: slotOf(mat.name, `${child.name}/${o.name}`), geometry: g, cast });
+      parts.push({ slot: slotOf(mat.name, `${child.name}/${o.name}`), geometry: g, cast, line });
     });
     lib.set(child.name, parts);
   }

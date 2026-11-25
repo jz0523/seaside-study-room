@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FLAT, NO_CAST_SLOTS, NO_OUTLINE_SLOTS, SHEER_SLOTS, SLOTS, type Cel, type SlotName } from "./palette";
+import { FLAT, NO_CAST_SLOTS, NO_OUTLINE_SLOTS, SHEER_SLOTS, SLOTS, WOOD_SLOTS, type Cel, type SlotName } from "./palette";
 
 const rgb = (hex: number) => ({ r: (hex >> 16) & 255, g: (hex >> 8) & 255, b: hex & 255 });
 const luma = (hex: number) => {
@@ -17,9 +17,21 @@ describe("sheer slots", () => {
     expect(luma(SLOTS.fabricSheer.lit)).toBeGreaterThanOrEqual(235);
   });
   it("sheer slots do not cast and are not outlined, and are exactly the slots celFor gives the sheer variant", () => {
-    expect([...NO_CAST_SLOTS]).toEqual(["fabricSheer"]);
-    expect([...NO_OUTLINE_SLOTS]).toEqual(["fabricSheer"]);
-    expect([...SHEER_SLOTS]).toEqual(["fabricSheer"]);
+    expect([...NO_CAST_SLOTS]).toEqual(["fabricSheer", "fabricSheerFold"]);
+    expect([...NO_OUTLINE_SLOTS]).toEqual(["fabricSheer", "fabricSheerFold"]);
+    expect([...SHEER_SLOTS]).toEqual(["fabricSheer", "fabricSheerFold"]);
+  });
+  it("fabricSheerFold (pleat valleys) is a darker step of the sheer: every band is darker than the same band of fabricSheer, and the valley stays light (deep luma >= 170)", () => {
+    for (const band of ["lit", "shade", "deep"] as const) expect(luma(SLOTS.fabricSheerFold[band]), band).toBeLessThan(luma(SLOTS.fabricSheer[band]));
+    expect(SLOTS.fabricSheerFold).toEqual({ lit: 0xf2d3a4, shade: 0xe6bd88, deep: 0xd9ab74 });
+    expect(luma(SLOTS.fabricSheerFold.deep)).toBeGreaterThanOrEqual(170); // 褶谷只是更深一档，不是灰
+  });
+  it("woodPanel (the counter's back panel) is a wood slot whose deep band reads like the reference (#b06521 on the north-facing panel of ref 2): within 25 per channel", () => {
+    const d = rgb(SLOTS.woodPanel.deep);
+    const ref = rgb(0xb06521);
+    expect(Math.max(Math.abs(d.r - ref.r), Math.abs(d.g - ref.g), Math.abs(d.b - ref.b))).toBeLessThanOrEqual(25);
+    expect(WOOD_SLOTS.has("woodPanel")).toBe(true);
+    expect(luma(SLOTS.woodPanel.deep)).toBeGreaterThan(luma(SLOTS.woodDark.deep));
   });
 });
 

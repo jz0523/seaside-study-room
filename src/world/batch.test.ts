@@ -62,6 +62,27 @@ describe("buildStaticBatch", () => {
     expect(buildStaticBatch(new Map([["curtain_l", [{ slot: "fabricSheer", geometry: box(0.3, 2, 0.14), cast: true }]]]), [pl("curtain_l", 0, 0)]).outline).toBeNull();
   });
 
+  it("a part with line: false (object name contains _noline) is rendered and still casts, but is left out of the outline hull", () => {
+    const l: AssetLibrary = new Map([
+      [
+        "counter_window",
+        [
+          { slot: "woodHoney", geometry: box(0.3, 0.3, 0.3), cast: true },
+          { slot: "woodPanel", geometry: box(0.5, 0.5, 0.5), cast: true, line: false },
+        ],
+      ],
+    ]);
+    const b = buildStaticBatch(l, [pl("counter_window", 0, 0)]);
+    const panel = b.meshes.find((m) => m.name === "batch.woodPanel")!;
+    expect(tris(panel.geometry)).toBe(12); // 渲染了
+    expect(panel.castShadow).toBe(true); // 仍然投影
+    expect(panel.material).toBe(celFor("woodPanel"));
+    expect(tris(b.outline!.geometry)).toBe(12); // 外壳只有 woodHoney 那个盒子
+    // 只有 _noline 零件：没有外壳；line 缺省 / true 的零件照常描边
+    expect(buildStaticBatch(new Map([["counter_window", [{ slot: "woodPanel", geometry: box(0.5, 0.5, 0.5), cast: true, line: false }]]]), [pl("counter_window", 0, 0)]).outline).toBeNull();
+    expect(buildStaticBatch(new Map([["counter_window", [{ slot: "woodPanel", geometry: box(0.5, 0.5, 0.5), cast: true, line: true }]]]), [pl("counter_window", 0, 0)]).outline).not.toBeNull();
+  });
+
   it("yaw = pi/2 swaps the x and z extents of the geometry", () => {
     const l: AssetLibrary = new Map([["book_stack", [{ slot: "paper", geometry: box(0.24, 0.1, 0.18), cast: true }]]]);
     const size = (yaw: number) => {

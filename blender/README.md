@@ -17,13 +17,14 @@ node blender/inspect_glb.mjs public/assets/models/furniture.glb --nodes [--part 
 - 没有贴图、图片、UV。颜色只通过材质名 `pal.<槽位>`（槽位在 `palette.json`）；特殊名 `pal.glow` = 亮着的灯泡，运行时用不受光的 `FLAT.lampGlow`，不投影。
 - 一个 GLB 里每件资产一个根节点，节点名 = 资产 id，位于原点（平移 0、旋转单位、缩放 1）。零件节点名 = `<资产id>_<零件名>`（避免同名被 Blender 加 `.001`）。
 - 原点在占地中心、地面高度（窗帘：下边缘中心，摆放时 y = 0.76）。单位米。
-- **不投影零件的标记：对象名以 `_nocast` 结尾**（节点名和网格名都带它）。不用 `.nocast`：Blender 导出 GLB 时保留点号（实测 `smoke_leg.x` 原样出现在节点名和网格名里），但 three.js 的 GLTFLoader 会经 `PropertyBinding.sanitizeNodeName` 把节点名里的 `. [ ] : /` 删掉，运行时 `spindle0.nocast` 会变成 `spindle0nocast`。Task 10 用 `node.name.endsWith("_nocast")`。
+- **不投影零件的标记：对象名含 `_nocast`**（节点名和网格名都带它，惯例是放在末尾）。不用 `.nocast`：Blender 导出 GLB 时保留点号（实测 `smoke_leg.x` 原样出现在节点名和网格名里），但 three.js 的 GLTFLoader 会经 `PropertyBinding.sanitizeNodeName` 把节点名里的 `. [ ] : /` 删掉，运行时 `spindle0.nocast` 会变成 `spindle0nocast`。Task 10 起运行时用 `node.name.includes("_nocast")`（第 2 轮评审后由 `endsWith` 改为 `includes`，好让两个标记同时出现）。
+- **不描边零件的标记：对象名含 `_noline`**（同样放在节点名 / 网格名里，不用点号；`kit.noline(name)` 生成）。带它的零件仍然渲染、仍然按 `_nocast` 决定是否投影，只是不进运行时的描边外壳（`src/world/batch.ts`：`AssetPart.line === false` 的零件不加进外壳）。用途：窗帘褶皱谷底、台面背板这类描边会把它们"勾成一条线"的大面。一个零件可以同时带两个标记，顺序不限（`foo_nocast_noline` 和 `foo_noline_nocast` 都有效）。槽位层面的不描边仍然是 `NO_OUTLINE_SLOTS`（纱）。
 - 每个零件是封闭实体，零件互相插入 ≥ 2 cm（或做成一个整体）；会投影的零件最薄 ≥ 2 cm，更薄的用 `_nocast`。`kit.check()` 在每次构建时检查非流形边、法线朝向（有向体积 > 0）、包围盒最薄处，失败则构建中止。
 - 大平面是平的（倒角修改器开 `harden_normals`，实测平面顶点法线精确为 (0,1,0)），倒角和圆柱是圆滑的。
 
 ## 运行时（Task 10）
 
-- `src/world/assets.ts` 的 `libraryFromScene` 用 `node.name.endsWith("_nocast")`（并查网格名、几何体名）判断不投影；`src/world/assets.test.ts` 里用 `GLTFLoader.parse` 解析真 GLB，断言椅子恰好 7 根杆、书恰好 6 个封面被判为不投影——命名约定在运行时确实成立。
+- `src/world/assets.ts` 的 `libraryFromScene` 用 `node.name.includes("_nocast")` / `includes("_noline")`（并查网格名、几何体名）判断不投影 / 不描边；`src/world/assets.test.ts` 里用 `GLTFLoader.parse` 解析真 GLB，断言椅子恰好 7 根杆、书恰好 6 个封面被判为不投影——命名约定在运行时确实成立。
 - 材质名 `pal.<槽位>`；未知槽位 → `console.warn` + `placeholder`；`pal.glow` → 不受光的 `FLAT.lampGlow`。
 - 资产门（`src/world/assets.test.ts`）读磁盘上的 GLB 与 manifest，另外强制：每个节点都没有变换（Blender 已烘进顶点）；厚度 < 2 cm 的零件必须以 `_nocast` 结尾；椅子最高零件在 −Z；台面的 apron 在 +Z 且摆放后贴着南墙室内面。
 - `?lineup=1` 看排排站（`npm run shots` 存成 `shots/lineup.png` 和 `shots/lineup-detail.png`）。

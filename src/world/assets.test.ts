@@ -71,7 +71,7 @@ function assetsOf(j: Gltf): Asset[] {
   return out;
 }
 
-const isNoCast = (p: Part) => p.name.endsWith("_nocast") || p.meshName.endsWith("_nocast");
+const isNoCast = (p: Part) => p.name.includes("_nocast") || p.meshName.includes("_nocast");
 const hasTrs = (n: GltfNode) => !!(n.translation?.some((x) => x !== 0) || n.rotation || n.scale || n.matrix);
 
 /**
@@ -450,6 +450,34 @@ describe("runtime loader (libraryFromScene on the real GLB, parsed by GLTFLoader
     expect(libraryFromScene(root).get("book_stack")![0]!.slot).toBe("placeholder");
     expect(warn).toHaveBeenCalledTimes(1);
     warn.mockRestore();
+  });
+
+  it("_noline and _nocast markers: either may appear anywhere in the name, in either order, on the node, an ancestor or the mesh; unmarked parts cast and are outlined", () => {
+    const mk = (nodeName: string, meshName = "") => {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), new THREE.MeshStandardMaterial({ name: "pal.woodHoney" }));
+      m.name = nodeName;
+      m.geometry.name = meshName;
+      return m;
+    };
+    const root = new THREE.Group();
+    const a = new THREE.Group();
+    a.name = "book_stack";
+    const group = new THREE.Group();
+    group.name = "wrap_noline";
+    group.add(mk("child"));
+    a.add(mk("plain"), mk("panel_noline"), mk("fold_nocast"), mk("both_nocast_noline"), mk("both2_noline_nocast"), mk("viaMesh", "geo_noline"), group);
+    root.add(a);
+    const parts = libraryFromScene(root).get("book_stack")!;
+    const flags = parts.map((p) => [p.cast, p.line]);
+    expect(flags).toEqual([
+      [true, true], // plain
+      [true, false], // panel_noline
+      [false, true], // fold_nocast
+      [false, false], // both_nocast_noline
+      [false, false], // both2_noline_nocast
+      [true, false], // 网格名带 _noline
+      [true, false], // 祖先节点带 _noline
+    ]);
   });
 
   it("forceFail rejects without touching the network (?assets=fail)", async () => {
