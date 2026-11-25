@@ -1,17 +1,17 @@
 import * as THREE from "three";
-import { type RefPlacement } from "../app/probes";
+import { REF_CHECKER_CELLS, refCheckerWhite, type RefPlacement } from "../app/probes";
 import { celMaterial, celMaterialWithMap } from "../env/cel";
 import { outlineHull } from "../env/outline";
 
 function checker(): THREE.CanvasTexture {
   const size = 256;
-  const cells = 4;
+  const cells = REF_CHECKER_CELLS; // 格数和哪一格是白的由 app/probes.ts 定义：cubeDeep 探针要落在白格里
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = size;
   const ctx = canvas.getContext("2d")!;
   for (let j = 0; j < cells; j++)
     for (let i = 0; i < cells; i++) {
-      ctx.fillStyle = (i + j) % 2 ? "#9a9a9a" : "#ffffff";
+      ctx.fillStyle = refCheckerWhite(i, j) ? "#ffffff" : "#9a9a9a";
       ctx.fillRect((i * size) / cells, (j * size) / cells, size / cells, size / cells);
     }
   const tex = new THREE.CanvasTexture(canvas);

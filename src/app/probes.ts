@@ -9,8 +9,22 @@ export type RefPlacement = {
   sphere: { center: V3; radius: number };
   cube: { center: V3; size: number };
   camera: Pose;
-  probes: { floorSun: V3; floorShade: V3; cubeShadow: V3; wallShade: V3 };
+  probes: { floorSun: V3; floorShade: V3; cubeShadow: V3; wallShade: V3; cubeDeep: V3 };
 };
+
+/**
+ * 参考方块的棋盘格：每个面 REF_CHECKER_CELLS × REF_CHECKER_CELLS 格；画布上第 i 列、第 j 行（从左上角数）在 (i + j) 为偶数时是白格
+ *（#ffffff：乘到 refGrey 上颜色不变，探针读到的就是调色板的值），否则是灰格。world/refscene.ts 画贴图和下面的 cubeDeep 探针共用这两个定义。
+ */
+export const REF_CHECKER_CELLS = 4;
+export const refCheckerWhite = (i: number, j: number): boolean => (i + j) % 2 === 0;
+/**
+ * 方块北面（法线 −z）上的一点落在棋盘格的哪一格。xl / yl：相对面中心的偏移（m），x 向东、y 向上。
+ * three.js BoxGeometry 的 −z 面：u = 0.5 − xl / size，v = 0.5 + yl / size；CanvasTexture 默认 flipY，画布第 j 行对应 v 从上往下，所以 j = floor((1 − v) × 格数)。
+ */
+export function refCubeNorthCell(xl: number, yl: number, size: number): { i: number; j: number } {
+  return { i: Math.floor((0.5 - xl / size) * REF_CHECKER_CELLS), j: Math.floor((0.5 - yl / size) * REF_CHECKER_CELLS) };
+}
 
 const SPHERE_RADIUS = 0.25; // 中灰球半径（m）
 const CUBE_SIZE = 1; // 棋盘格方块边长（m）
@@ -29,6 +43,7 @@ const CAM_HEIGHT = 3.0; // 相机高度（m，低于天花板）
 const TARGET_WEST = 1.5; // 视线目标在方块中心以西多远（m）
 const TARGET_Y = 0.4; // 视线目标高度（m）
 const DARK_PUSH = 0.35; // 暗面探针从明暗交界线向背光方向偏多少（单位法线的分量）
+const DEEP_CELL = { i: 1, j: 1 }; // cubeDeep 所在的棋盘格：方块北面内圈四格里靠东、靠上的那个白格（内圈的格不挨方块的棱，棱上有描边）
 /** sphereProbes 只在相机方向与太阳方向夹角为 45°–135° 时有效：|cos| 超过它就拒绝（容差 1e-9 让 45° / 135° 本身有效）。 */
 const MIN_SUN_CAMERA_COS = Math.cos((45 * Math.PI) / 180) + 1e-9;
 
@@ -65,7 +80,9 @@ export function patchZRange(wall: Wall, o: Opening): { lo: number; hi: number } 
  * 灯光参考场景的摆位，全部由布局和太阳方向推出：
  * 方块在南墙第 3 扇窗光斑的西北部，球在它的东南侧（离相机更近，所以方块挡不住球）；
  * floorSun 在第 2 扇窗光斑的中心；floorShade 在光斑北边的阴影地面；
- * cubeShadow 在方块北面与光斑北缘之间那条地面带的正中，太阳射线从那里穿过方块北面的中点；wallShade 在西墙内侧。
+ * cubeShadow 在方块北面与光斑北缘之间那条地面带的正中，太阳射线从那里穿过方块北面的中点；wallShade 在西墙内侧；
+ * cubeDeep 在方块北面一个白格的正中：这个面背着太阳（法线 −z，N·L < 0）、也背着天空和海（法线·CEL_AMBIENT < 0），
+ * 所以只能是 refGrey.deep——灯光门里唯一一个只接受 deep 带的探针（球上的 sphereDark 允许 shade 或 deep）。
  * 相机在参考物的东北上方朝西南看；光斑的精确边界由 patchXAt / patchZRange 给出。
  *
  * 方块顶面北半和东面左上的斜三角是真实的窗楣阴影，不是阴影贴图的瑕疵：离地 y 处的光斑北缘
@@ -97,6 +114,10 @@ export function refPlacement(layout: Layout): RefPlacement {
   // cubeShadow：在方块北面与光斑北缘之间那条地面带的正中；x 取使太阳射线正好穿过方块北面 x 方向中点的位置。
   const shadowZ = zr.lo + PATCH_NORTH_GAP / 2;
   const shadowX = cube.center.x - (L.x / L.z) * (cubeZ - CUBE_SIZE / 2 - shadowZ);
+  // cubeDeep：北面 DEEP_CELL 那一格的正中（面内坐标：x 向东、y 向上，见 refCubeNorthCell）
+  if (!refCheckerWhite(DEEP_CELL.i, DEEP_CELL.j)) throw new Error("refPlacement: DEEP_CELL must be a white checker cell");
+  const deepXl = (0.5 - (DEEP_CELL.i + 0.5) / REF_CHECKER_CELLS) * CUBE_SIZE;
+  const deepYl = (0.5 - (DEEP_CELL.j + 0.5) / REF_CHECKER_CELLS) * CUBE_SIZE;
   return {
     sphere,
     cube,
@@ -109,6 +130,7 @@ export function refPlacement(layout: Layout): RefPlacement {
       floorShade: { x: floorSunX + FLOOR_SHADE_DX, y: 0, z: zr.lo - FLOOR_SHADE_BACK },
       cubeShadow: { x: shadowX, y: 0, z: shadowZ },
       wallShade: { x: west.at + DIMS.wallThickness / 2 + WALL_PROBE_SKIN, y: WALL_PROBE_Y, z: south.at - WALL_PROBE_Z_BACK },
+      cubeDeep: { x: cube.center.x + deepXl, y: cube.center.y + deepYl, z: cube.center.z - CUBE_SIZE / 2 },
     },
   };
 }

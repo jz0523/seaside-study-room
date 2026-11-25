@@ -14,7 +14,7 @@ const gate = JSON.parse(fs.readFileSync(new URL("./gate.json", import.meta.url),
 // ── 配置校验（先于任何浏览器）──
 const SHOT_KEYS = new Set(["url", "probeSource", "probes", "ladders", "equal", "warmth", "channels", "frame", "perLightTable", "budget", "palette", "paletteTol", "deterministic"]);
 // 调色板引用的写法："槽位.带"（带为 lit / shade / deep）或 "flat.名字"。槽位 / 带 / 名字是否存在，运行时对照页面的 __palette() 校验。
-const PALETTE_REF = /^[A-Za-z][A-Za-z0-9]*.[A-Za-z][A-Za-z0-9]*$/;
+const PALETTE_REF = /^[A-Za-z][A-Za-z0-9]*[.][A-Za-z][A-Za-z0-9]*$/;
 const BANDS = ["lit", "shade", "deep"];
 const DEFAULT_PALETTE_TOL = 2;
 const DETERMINISM_WAIT_MS = 400;
@@ -91,8 +91,15 @@ function validate(g) {
         }
       }
     }
+    // paletteTol：一个数（本机位所有 palette 探针共用），或 探针名 → 数 的对象（每个 palette 探针各一个，不许多也不许少）。
+    // 逐探针写是因为"选对了带"的容差必须小于该槽位相邻两带距离的一半，而各槽位的带距不同（天花板 18、墙 26），共用一个数只能迁就最宽的。
     if (s.paletteTol !== undefined) {
-      if (!isNum(s.paletteTol) || s.paletteTol < 0) errs.push(`${at}.paletteTol: must be a number >= 0`);
+      if (isObj(s.paletteTol)) {
+        const pal = isObj(s.palette) ? s.palette : {};
+        for (const p of Object.keys(s.paletteTol)) if (!Object.hasOwn(pal, p)) errs.push(`${at}.paletteTol.${p}: no such palette probe`);
+        for (const p of Object.keys(pal))
+          if (!isNum(s.paletteTol[p]) || s.paletteTol[p] < 0) errs.push(`${at}.paletteTol.${p}: must be a number >= 0 (a per-probe paletteTol needs one entry per palette probe)`);
+      } else if (!isNum(s.paletteTol) || s.paletteTol < 0) errs.push(`${at}.paletteTol: must be a number >= 0, or an object of them keyed by probe`);
       if (s.palette === undefined) errs.push(`${at}.paletteTol: set but no palette`);
     }
     // deterministic：__shot 之后取两次帧哈希（中间等 400 ms），必须相同——环境有动画，截图必须冻结在 STILL_T。只能写 true。
@@ -190,8 +197,9 @@ async function runShot(page, name, s) {
   // 水彩层开着时给更大的 paletteTol，验证的只是"选对了带"。
   if (s.palette) {
     const pal = await page.evaluate(() => window.__palette());
-    const tol = s.paletteTol ?? DEFAULT_PALETTE_TOL;
+    const perProbe = s.paletteTol !== null && typeof s.paletteTol === "object";
     for (const [p, v] of Object.entries(s.palette)) {
+      const tol = perProbe ? s.paletteTol[p] : (s.paletteTol ?? DEFAULT_PALETTE_TOL);
       const x = m.samples[p];
       if (!x) {
         check(false, `palette ${p}: probe missing`);

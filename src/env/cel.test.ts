@@ -48,6 +48,17 @@ describe("cel material", () => {
     expect(CEL_AMBIENT.y).toBeGreaterThan(0.5);
     expect(CEL_AMBIENT.z).toBeGreaterThan(0);
   });
+  it("picks the deep band with a step on the ambient direction: celAmb = step(0, N·uCelAmbient) selects between uDeep and uShade, and that is the only place celAmb is set", () => {
+    // 钉住"选 deep 带"的那一行：把它改成常数（deep 带永不选中）时，灯光门的 ref.cubeDeep / library-overview 的 ceiling、midWall 也会失败，这里是更早的一道
+    const out = injectFragment(FRAG);
+    expect(out).toContain("uniform vec3 uCelAmbient;");
+    expect(out).toContain("float celAmb = step(0.0, dot(celN, uCelAmbient));");
+    expect(out).toContain("vec3 celCol = mix(mix(uDeep, uShade, celAmb), uLit, celSun) * diffuseColor.rgb;");
+    expect(out.indexOf("float celAmb =")).toBeLessThan(out.indexOf("mix(mix(uDeep, uShade, celAmb), uLit, celSun)"));
+    expect(out.match(/float celAmb =/g)).toHaveLength(1);
+    // 法线是世界空间的（视空间法线乘回 viewMatrix），和世界空间的 uCelAmbient 才能点乘
+    expect(out).toContain("vec3 celN = normalize((vec4(normal, 0.0) * viewMatrix).xyz);");
+  });
   it("all cel programs share one cache key per variant", () => {
     expect(celMaterial("wall").customProgramCacheKey()).toBe(celMaterial("floor").customProgramCacheKey());
   });

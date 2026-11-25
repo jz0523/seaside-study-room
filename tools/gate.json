@@ -100,6 +100,16 @@
       "date": "2026-11-25",
       "what": "sea.seaFar probe MOVED in src/app/probes.ts (not in this file): from the far water at z = 150, 25 m west of the terrace centre (depression angle 0.73 deg, now inside the new dark horizon band) to 1.95 deg below the horizon (z ~ 52 m, 16 m west of the centre, the middle of the new plain-water gap SEA_FAR.gap = [1.55, 2.35] deg where the far sea has no tone band and no ripple). The band [148,182], paletteTol 14 and the sd limit are UNCHANGED",
       "why": "the far sea now has content (dark horizon band 0-1.5 deg mixed 50 % toward FLAT.seaDeep, tone bands from 2.35 deg, ripples, sparkle field), so a probe at the old place would read the dark band instead of the palette colour. The gap is 0.8 deg (about 9 px) so the 7x7 px probe sits inside it with margin (probes.test.ts). Readings before: luma 169.2 rgb(80,188,242) max diff 5.6 sd 2.6; after: luma 172.7 rgb(88,192,233) max diff 10.0 sd 2.8. The x offset is 16 m, not the old 25 m: at 25 m the slow brush-stroke modulation of the sea (+-8 levels, existing) happens to be dark there and read rgb(86,185,221), max diff 14.5 > 14; 16 m is where that modulation is smallest, and it is a different place, not a wider rule"
+    },
+    {
+      "date": "2026-11-25",
+      "what": "TIGHTENED: library-overview paletteTol 24 → per probe { ceiling: 2, midWall: 12 } (gate.mjs: paletteTol may now be an object keyed by probe, one entry per palette probe); luma bands ceiling [194,222]→[198,218], midWall [174,218]→[184,208]. Nothing was widened",
+      "why": "final M2a review, mutation R: with the deep band never selected (celAmb forced to 1 in env/cel.ts) vitest and the gate stayed green, because 24 was set when the wash amplitude was 0.70 and never taken back after the wash went to 0.42 and plaster lost another 20 %. The gate's distance is the largest channel difference: ceiling.shade vs ceiling.deep = 18 (243,218,180 vs 233,205,162), wall.shade vs wall.deep = 26 (241,213,172 vs 226,192,146), so 24 accepted the ceiling's shade as its deep. Rule used: tolerance = about 2.5 x the worst reading AND strictly below half the shade-deep distance of the probe's own slot (two tolerance balls must not overlap). The suggested single value 12 fails the second condition for the ceiling (12 > 18 / 2 = 9), and no single number satisfies both (midWall needs >= 2.5 x 4.7 = 11.75), hence per probe: ceiling 2.5 x 0.8 = 2.0 → 2 (< 9); midWall 2.5 x 4.7 = 11.75 → 12 (< 26 / 2 = 13). Readings (GPU Intel Arc, frozen frame, identical over runs; the review measured 0.6-0.8 and 4.6-4.7 across both GPUs): ceiling rgb(234,206,162) max diff 0.6, luma 208.4, sd 2.7; midWall rgb(221,188,143) max diff 4.6, luma 191.9, sd 2.2. Luma bands: ceiling.deep is 207.9 and ceiling.shade 220.6, so [198,218] is the reading -10.4 / +9.6 and leaves shade 2.6 outside; wall.deep is 195.9 and wall.shade 216.0, so [184,208] is the reading -7.9 / +16.1 and leaves shade 8.0 outside. With mutation R the readings become ceiling rgb(244,219,180) luma 221.1 (diff 18.4) and midWall rgb(236,209,168) luma 211.6 (diff 22.4): all four checks fail"
+    },
+    {
+      "date": "2026-11-25",
+      "what": "NEW: ref probe cubeDeep, luma band [114,122], palette refGrey.deep only (default tolerance 2). sphereDark (refGrey.shade | refGrey.deep) is unchanged",
+      "why": "same mutation R: the ref shot had no probe that accepts only a deep band (sphereDark allows shade or deep, by design: the band changes across the sphere's dark side). cubeDeep is the centre of an inner white checker cell on the reference cube's north face (src/app/probes.ts): the face looks away from the sun (N.L < 0) and away from the sky / sea ambient direction (N.CEL_AMBIENT = -0.60), so it can only be refGrey.deep; a white cell multiplies the slot colour by 1. Band = palette value 118.0 +- 4 like the other ref probes. Reading when added: rgb(118,118,118), luma 118.0, sd 0.0, max diff 0.0. With mutation R it reads rgb(140,140,140) = refGrey.shade (diff 22): both the band and the palette check fail. Unit tests in src/app/probes.test.ts (face, cell, 5 px disc purity) and src/env/cel.test.ts (the line that selects the deep band)"
     }
   ],
   "maxProbeSd": 10,
@@ -135,6 +145,10 @@
         "sphereDark": [
           114,
           144
+        ],
+        "cubeDeep": [
+          114,
+          122
         ]
       },
       "palette": {
@@ -146,7 +160,8 @@
         "sphereDark": [
           "refGrey.shade",
           "refGrey.deep"
-        ]
+        ],
+        "cubeDeep": "refGrey.deep"
       },
       "equal": [
         {
@@ -167,19 +182,22 @@
       "probeSource": "__sceneProbes",
       "probes": {
         "ceiling": [
-          194,
-          222
+          198,
+          218
         ],
         "midWall": [
-          174,
-          218
+          184,
+          208
         ]
       },
       "palette": {
         "ceiling": "ceiling.deep",
         "midWall": "wall.deep"
       },
-      "paletteTol": 24,
+      "paletteTol": {
+        "ceiling": 2,
+        "midWall": 12
+      },
       "deterministic": true,
       "frame": {
         "meanMin": 165,

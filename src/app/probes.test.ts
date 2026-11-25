@@ -5,7 +5,8 @@ import { shellSolidAt, sunDir, sunlit } from "../env/sun";
 import { buildNav } from "../nav/nav";
 import { SEA_FAR, SEA_GAP_CENTER_DEG, SEA_LEVEL, SEA_PX_DEG, beachHeight, seaDepressionDeg, wetEdgeZ, washAt } from "../env/shore";
 import { SPARK_AZ } from "../env/outdoor";
-import { patchZRange, projectToFrame, rayThroughFrame, refPlacement, sceneProbes, seaProbes, sphereProbes } from "./probes";
+import { CEL_AMBIENT } from "../env/cel";
+import { REF_CHECKER_CELLS, patchZRange, projectToFrame, rayThroughFrame, refCheckerWhite, refCubeNorthCell, refPlacement, sceneProbes, seaProbes, sphereProbes } from "./probes";
 import { shotPose } from "./shots";
 
 const ref = refPlacement(LAYOUT);
@@ -38,6 +39,33 @@ describe("refPlacement", () => {
         Math.abs(q.x - ref.cube.center.x) < h && Math.abs(q.z - ref.cube.center.z) < h && q.y > 0 && q.y < ref.cube.size;
     }
     expect(through).toBe(true);
+  });
+
+  test("cubeDeep is on the cube's north face, which faces away from the sun and from the sky (the deep band), in the middle of a white checker cell", () => {
+    const p = ref.probes.cubeDeep;
+    const h = ref.cube.size / 2;
+    expect(p.z).toBeCloseTo(ref.cube.center.z - h, 12); // 北面：z 最小的那个面
+    const north = { x: 0, y: 0, z: -1 };
+    expect(dot(north, L), "N.L: never sunlit").toBeLessThan(-0.2);
+    // 选带的规则（env/cel.ts）：没被直射时，法线·CEL_AMBIENT ≥ 0 → shade，否则 deep。这个面必须稳稳落在 deep 一侧
+    expect(dot(north, CEL_AMBIENT), "N.ambient: the deep band").toBeLessThan(-0.2);
+    // 面内坐标：在面里、在白格里，往四个方向挪 8 cm 仍是同一格（格宽 size / 4 = 25 cm）
+    const xl = p.x - ref.cube.center.x;
+    const yl = p.y - ref.cube.center.y;
+    expect(Math.abs(xl) < h && Math.abs(yl) < h).toBe(true);
+    const cell = refCubeNorthCell(xl, yl, ref.cube.size);
+    expect(refCheckerWhite(cell.i, cell.j), `cell ${cell.i},${cell.j}`).toBe(true);
+    expect(cell.i > 0 && cell.i < REF_CHECKER_CELLS - 1 && cell.j > 0 && cell.j < REF_CHECKER_CELLS - 1, "an inner cell, away from the cube's outlined edges").toBe(true);
+    for (const [dx, dy] of [[0.08, 0], [-0.08, 0], [0, 0.08], [0, -0.08]] as const) expect(refCubeNorthCell(xl + dx, yl + dy, ref.cube.size)).toEqual(cell);
+  });
+
+  test("the checker: 4 x 4 cells, white where column + row is even; the north-face mapping follows three.js BoxGeometry (u = 0 at the east edge, row 0 at the top)", () => {
+    expect(REF_CHECKER_CELLS).toBe(4);
+    expect([refCheckerWhite(0, 0), refCheckerWhite(1, 0), refCheckerWhite(0, 1), refCheckerWhite(1, 1)]).toEqual([true, false, false, true]);
+    // 东上角 → 第 0 列第 0 行；西下角 → 最后一列最后一行
+    expect(refCubeNorthCell(0.49, 0.49, 1)).toEqual({ i: 0, j: 0 });
+    expect(refCubeNorthCell(-0.49, -0.49, 1)).toEqual({ i: 3, j: 3 });
+    expect(refCubeNorthCell(-0.49, 0.49, 1)).toEqual({ i: 3, j: 0 });
   });
 
   test("the reference camera is inside the library", () => {
@@ -177,6 +205,7 @@ describe("visibility from the reference camera", () => {
     ["floorShade", ref.probes.floorShade],
     ["cubeShadow", ref.probes.cubeShadow],
     ["wallShade", ref.probes.wallShade],
+    ["cubeDeep", ref.probes.cubeDeep],
     ["sphereLit", sphereLit],
     ["sphereDark", sphereDark],
   ];
@@ -393,6 +422,24 @@ describe("probe discs (5 px radius at 1280x720) are pure", () => {
       expect(h.kind, where).toBe("shell");
       expect(Math.abs(h.point.x - p.x), where).toBeLessThanOrEqual(0.03);
       expect(sunlit(LAYOUT, { ...h.point, x: p.x }), `${where}: should be shaded`).toBe(false);
+    }
+  });
+
+  test("cubeDeep: every disc ray hits the cube's north face inside the probe's own white checker cell, at least 3 cm from the cell's edges", () => {
+    const p = ref.probes.cubeDeep;
+    const size = ref.cube.size;
+    const cell = refCubeNorthCell(p.x - ref.cube.center.x, p.y - ref.cube.center.y, size);
+    const rays = discRays(p);
+    expect(rays.length).toBeGreaterThan(60);
+    for (const r of rays) {
+      const h = firstHit(r.origin, r.dir);
+      const where = `cubeDeep pixel offset (${r.dx}, ${r.dy}): first hit ${h.kind} at ${h.point.x.toFixed(3)},${h.point.y.toFixed(3)},${h.point.z.toFixed(3)}`;
+      expect(h.kind, where).toBe("cube");
+      expect(Math.abs(h.point.z - cubeMin.z), `${where}: on the north face`).toBeLessThan(1e-6);
+      // 贴图在这个距离上被缩小约 4 倍（mip 2–3 级），格边两侧约 1 个屏幕像素（约 1.5 cm）内会掺进邻格的灰；留 3 cm
+      const xl = h.point.x - ref.cube.center.x;
+      const yl = h.point.y - ref.cube.center.y;
+      for (const [dx, dy] of [[0.03, 0], [-0.03, 0], [0, 0.03], [0, -0.03]] as const) expect(refCubeNorthCell(xl + dx, yl + dy, size), where).toEqual(cell);
     }
   });
 
