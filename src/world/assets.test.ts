@@ -208,9 +208,9 @@ describe("asset gate: public/assets/models/furniture.glb", () => {
     return j.materials![j.meshes[n.mesh!]!.primitives[0]!.material!]!.name!.slice(4);
   };
 
-  it("the counter: dark wood back panel, honey top and corbels; corbels are 8 cm wide and embedded >= 2 cm into the panel and the top", () => {
+  it("the counter: boards (woodPanel) for the back panel, honey top and corbels; corbels are 8 cm wide and embedded >= 2 cm into the panel and the top", () => {
     const cm = assetsOf(json).find((a) => a.id === "counter_window")!;
-    expect(slotOf(json, "counter_window_apron")).toBe("woodDark");
+    expect(slotOf(json, "counter_window_apron")).toBe("woodPanel");
     expect(slotOf(json, "counter_window_top")).toBe("woodHoney");
     const top = cm.parts.find((q) => q.name === "counter_window_top")!;
     const apron = cm.parts.find((q) => q.name === "counter_window_apron")!;
@@ -226,6 +226,93 @@ describe("asset gate: public/assets/models/furniture.glb", () => {
       expect(c.max[2]!, `${c.name} stays inside the panel`).toBeLessThanOrEqual(apron.max[2]!);
       expect(c.min[2]!, `${c.name} reaches out into the room`).toBeLessThan(apron.min[2]! - 0.15);
       expect(c.max[1]! - c.min[1]!, `${c.name} height`).toBeGreaterThan(0.2);
+    }
+  });
+
+  it("the counter back panel: woodPanel boards, a 13 cm woodDark strip under the top (1.5 cm proud, embedded 5 cm), and a dark 1.2 cm batten every 0.30 m (non-casting, no outline, 5 mm proud, embedded 2 cm)", () => {
+    const cm = assetsOf(json).find((a) => a.id === "counter_window")!;
+    const apron = cm.parts.find((q) => q.name === "counter_window_apron")!;
+    const top = cm.parts.find((q) => q.name === "counter_window_top")!;
+    const strip = cm.parts.find((q) => q.name === "counter_window_apronStrip")!;
+    expect(slotOf(json, strip.name)).toBe("woodDark");
+    expect(isNoCast(strip)).toBe(false); // 厚 6.5 cm，会投影
+    // 台面底 = top.min.y；可见高 12–15 cm，顶端插进台面 >= 2 cm
+    expect(top.min[1]! - strip.min[1]!).toBeGreaterThanOrEqual(0.12);
+    expect(top.min[1]! - strip.min[1]!).toBeLessThanOrEqual(0.15);
+    expect(strip.max[1]!).toBeGreaterThanOrEqual(top.min[1]! + TRIM.embed - 1e-6);
+    // glTF：背板前面 = apron.min.z（朝房间）；压条凸出 1–2 cm，向里埋进 >= 2 cm；两端缩进（不与背板端面共面）
+    expect(apron.min[2]! - strip.min[2]!).toBeGreaterThanOrEqual(0.01 - 1e-6);
+    expect(apron.min[2]! - strip.min[2]!).toBeLessThanOrEqual(0.02 + 1e-6);
+    expect(strip.max[2]!).toBeGreaterThanOrEqual(apron.min[2]! + TRIM.embed);
+    expect(apron.max[0]! - strip.max[0]!).toBeGreaterThanOrEqual(0.003);
+    // 板缝压条
+    const bat = cm.parts.find((q) => q.name.startsWith("counter_window_battens"))!;
+    expect(slotOf(json, bat.name)).toBe("woodDark");
+    expect(isNoCast(bat)).toBe(true);
+    expect(bat.name.includes("_noline")).toBe(true);
+    const n = bat.triangles / 12; // 每条是一个 12 面的盒子
+    expect(Number.isInteger(n)).toBe(true);
+    const pw = apron.max[0]! - apron.min[0]!;
+    expect(Math.abs(n - pw / 0.3)).toBeLessThanOrEqual(1.5);
+    expect(apron.min[2]! - bat.min[2]!).toBeGreaterThanOrEqual(0.003 - 1e-6); // 凸出 >= 3 mm
+    expect(bat.max[2]!).toBeGreaterThanOrEqual(apron.min[2]! + TRIM.embed - 1e-6); // 埋进背板 >= 2 cm
+    expect(bat.max[1]!).toBeGreaterThanOrEqual(strip.min[1]! + TRIM.embed); // 顶端埋进压条
+    expect(bat.min[1]!).toBeLessThanOrEqual(0.001); // 一直到地面
+  });
+
+  it("the hydrangea florets are all _noline (and _nocast); the core spheres keep their outline", async () => {
+    const vase = assetsOf(json).find((a) => a.id === "vase_hydrangea")!;
+    const florets = vase.parts.filter((q) => q.name.includes("_florets_"));
+    expect(florets.length).toBeGreaterThanOrEqual(3);
+    for (const q of florets) {
+      expect(q.name.includes("_noline"), q.name).toBe(true);
+      expect(isNoCast(q), q.name).toBe(true);
+    }
+    for (let h = 0; h < 3; h++) expect(vase.parts.find((q) => q.name === `vase_hydrangea_head${h}`)!.name.includes("_noline")).toBe(false);
+  });
+
+  it("the lamp shade is ribbed: 32 segments (8 ribs x 4), still R 16 cm", () => {
+    const shade = assetsOf(json).find((a) => a.id === "lamp_brass")!.parts.find((q) => q.name === "lamp_brass_shade")!;
+    expect(shade.triangles).toBeGreaterThanOrEqual(400);
+  });
+
+  const CURTAIN_IDS = ["curtain_l", "curtain_r"] as const;
+  it("the curtains: a cloth in two sheer slots, a _noline fabricSheerFold tie, a brass hook, 0.656 wide, 2.32 tall, mirrored l / r", () => {
+    const bx = (id: string) => assetsOf(json).find((a) => a.id === id)!;
+    for (const id of CURTAIN_IDS) {
+      const c = bx(id);
+      const cloth = c.parts.find((q) => q.name === `${id}_cloth`)!;
+      const slots = json.meshes.find((m) => m.name === cloth.meshName)!.primitives.map((p) => json.materials![p.material!]!.name);
+      expect(new Set(slots)).toEqual(new Set(["pal.fabricSheer", "pal.fabricSheerFold"]));
+      const tie = c.parts.find((q) => q.name.startsWith(`${id}_tie`))!;
+      expect(tie.name.includes("_noline")).toBe(true);
+      expect(slotOf(json, tie.name)).toBe("fabricSheerFold");
+      expect(Math.min(tie.max[0]! - tie.min[0]!, tie.max[1]! - tie.min[1]!, tie.max[2]! - tie.min[2]!)).toBeGreaterThanOrEqual(0.02);
+      const hooks = c.parts.filter((q) => q.name.includes("_hook"));
+      expect(hooks.length).toBeGreaterThanOrEqual(2);
+      for (const q of hooks) expect(slotOf(json, q.name), q.name).toBe("brass");
+      expect(c.max[0]! - c.min[0]!).toBeCloseTo(0.656, 2);
+      expect(c.max[1]!).toBeCloseTo(2.32, 3);
+      expect(c.min[1]!).toBeLessThanOrEqual(0.002);
+      expect(c.max[2]! - c.min[2]!).toBeGreaterThanOrEqual(0.02); // 厚度
+    }
+    const l = bx("curtain_l");
+    const r = bx("curtain_r");
+    expect(r.min[0]!).toBeCloseTo(-l.max[0]!, 4);
+    expect(r.max[0]!).toBeCloseTo(-l.min[0]!, 4);
+    expect(r.triangles).toBe(l.triangles);
+  });
+
+  it("the tie hangs about 6 cm lower in the middle than at its ends (sag), at about 30 % of the height", () => {
+    // 系带是一条弧：整体高度跨度 = 椭圆截面 5 cm + 下垂 6 cm = 约 11 cm；位置在 0.30 × 2.32 = 0.70 附近
+    for (const id of CURTAIN_IDS) {
+      const tie = assetsOf(json).find((a) => a.id === id)!.parts.find((q) => q.name.startsWith(`${id}_tie`))!;
+      const span = tie.max[1]! - tie.min[1]!;
+      expect(span).toBeGreaterThan(0.1);
+      expect(span).toBeLessThan(0.12);
+      const mid = (tie.min[1]! + tie.max[1]!) / 2;
+      expect(mid / 2.32).toBeGreaterThan(0.27);
+      expect(mid / 2.32).toBeLessThan(0.33);
     }
   });
 
@@ -424,9 +511,52 @@ describe("runtime loader (libraryFromScene on the real GLB, parsed by GLTFLoader
     expect(noCast("vase_hydrangea")).toBe(assetsOf(json).find((a) => a.id === "vase_hydrangea")!.parts.filter(isNoCast).length);
     expect(noCast("vase_hydrangea")).toBeGreaterThanOrEqual(8); // 每个花头至少一个小花对象 + 五片叶
     expect(noCast("book_stack")).toBe(6);
-    expect(noCast("counter_window")).toBe(0);
+    expect(noCast("counter_window")).toBe(1); // 板缝压条（一个对象，宽 1.2 cm）
     const expectNoCastParts = assetsOf(json).flatMap((a) => a.parts.filter(isNoCast)).length;
     expect([...lib.values()].flat().filter((p) => !p.cast).length).toBe(expectNoCastParts);
+  });
+
+  it("the curtain cloth: fabricSheerFold (valley) faces are 25-50 % of the cloth area, in both curtains; the tie is not outlined at runtime but the cloth slot never is", async () => {
+    const scene = await parse(readFileSync(GLB));
+    for (const id of ["curtain_l", "curtain_r"]) {
+      const root = scene.children.find((c) => c.name === id)!;
+      root.updateMatrixWorld(true);
+      const area: Record<string, number> = {};
+      root.traverse((o) => {
+        if (!(o instanceof THREE.Mesh)) return;
+        let inCloth = false;
+        for (let p: THREE.Object3D | null = o; p && p !== root; p = p.parent) if (p.name.includes("_cloth")) inCloth = true;
+        if (!inCloth) return;
+        const g = o.geometry as THREE.BufferGeometry;
+        const pos = g.getAttribute("position");
+        const idx = g.index;
+        const n = idx ? idx.count : pos.count;
+        const a = new THREE.Vector3();
+        const b = new THREE.Vector3();
+        const c = new THREE.Vector3();
+        const name = (o.material as THREE.Material).name;
+        for (let k = 0; k < n; k += 3) {
+          const i0 = idx ? idx.getX(k) : k;
+          const i1 = idx ? idx.getX(k + 1) : k + 1;
+          const i2 = idx ? idx.getX(k + 2) : k + 2;
+          a.fromBufferAttribute(pos, i0);
+          b.fromBufferAttribute(pos, i1);
+          c.fromBufferAttribute(pos, i2);
+          area[name] = (area[name] ?? 0) + b.sub(a).cross(c.sub(a)).length() / 2;
+        }
+      });
+      expect(Object.keys(area).sort(), id).toEqual(["pal.fabricSheer", "pal.fabricSheerFold"]);
+      const fold = area["pal.fabricSheerFold"]! / (area["pal.fabricSheer"]! + area["pal.fabricSheerFold"]!);
+      expect(fold, `${id} fold share`).toBeGreaterThanOrEqual(0.25);
+      expect(fold, `${id} fold share`).toBeLessThanOrEqual(0.5);
+    }
+    const lib = libraryFromScene(scene);
+    const tie = lib.get("curtain_l")!.filter((p) => p.slot === "fabricSheerFold");
+    expect(tie.some((p) => p.line === false)).toBe(true); // 系带：不描边
+    const vase = lib.get("vase_hydrangea")!;
+    expect(vase.filter((p) => p.line === false).length).toBe(assetsOf(json).find((a) => a.id === "vase_hydrangea")!.parts.filter((q) => q.name.includes("_noline")).length);
+    expect(vase.filter((p) => p.line === false && p.slot !== "leaf" && p.slot !== "leafOlive").length).toBeGreaterThanOrEqual(3);
+    expect(vase.some((p) => p.line !== false && (p.slot === "petalWhite" || p.slot === "petalBlue"))).toBe(true); // 核心球仍描边
   });
 
   it("slots come from pal.<slot>; the lamp bulb is glow; the footprint of the counter matches the layout rectangle", async () => {

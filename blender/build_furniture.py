@@ -93,9 +93,24 @@ def counter_window(width=None):
     back = -d / 2 - E                      # 后沿（插进墙 2 cm）
     top_d = d + E
     parts = [kit.rbox("top", (w, top_d, th), (0, back + top_d / 2, h - th / 2), "woodHoney", bevel=0.028, segments=3)]
-    # 背板（墙裙）：深色木，前面离台面后沿 8 cm（居中 y_pf），后面与台面同样插进墙 2 cm；从地面到 z 0.62（插进台面 2 cm）
+    # 背板（墙裙）：浅一档的木（woodPanel），前面离台面后沿 8 cm（居中 y_pf），后面与台面同样插进墙 2 cm；从地面到 z 0.62（插进台面 2 cm）
     y_pf = -d / 2 + 0.08                   # 背板前面
-    parts.append(kit.rbox("apron", (w - 0.12, y_pf - back, 0.62), (0, (y_pf + back) / 2, 0.31), "woodDark", bevel=0.01, segments=2))
+    pw = w - 0.12
+    parts.append(kit.rbox("apron", (pw, y_pf - back, 0.62), (0, (y_pf + back) / 2, 0.31), "woodPanel", bevel=0.01, segments=2))
+    # 台面正下方的一条深色压条（woodDark）：可见高 13 cm（z 0.47–0.60，顶端插进台面 2 cm），前面比背板前面凸出 1.5 cm、向里埋进背板 5 cm；两端各缩进 1 cm（不与背板端面共面）
+    strip_h, strip_top = 0.15, h - th + E  # 0.15：0.47–0.62
+    parts.append(kit.rbox("apronStrip", (pw - 0.02, 0.065, strip_h), (0, y_pf - 0.05 + 0.065 / 2, strip_top - strip_h / 2), "woodDark", bevel=0.006, segments=2))
+    # 竖向板缝：每 0.30 m 一根 1.2 cm 宽的深色细压条（凸出背板面 5 mm、埋进背板 2 cm），从地面到压条里面（顶端埋进压条）。
+    # 全部压条是同一个对象里互不相连的封闭盒；宽 1.2 cm < 2 cm → 不投影，也不描边（描边会把细条勾成两条线）。
+    bm = bmesh.new()
+    n_bat = int(round(pw / 0.30))          # 12.28 / 0.30 → 41 块板之间的 40 条缝
+    for k in range(1, n_bat):
+        x = -pw / 2 + 0.30 * k
+        if x > pw / 2 - 0.05:
+            break
+        bmesh.ops.create_cube(bm, size=1.0, matrix=Matrix.Translation((x, y_pf - 0.0075, 0.255)) @ Matrix.Diagonal((0.012, 0.025, 0.51, 1.0)))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    parts.append(kit.mesh_object(kit.nocast(kit.noline("battens")), bm, "woodDark", 0))
     mids, cx = _counter_piers()
     xs = []
     for m in mids:
@@ -132,10 +147,10 @@ def lamp_brass():
     rim = kit.lathe("rim", [  # 灯罩下沿的黄铜圈：实心圆盘，半径 17 cm，厚 3 cm，比灯罩宽 1 cm
         (0, zb - 0.012), (0.164, zb - 0.012), (0.172, zb - 0.004), (0.172, zb + 0.012), (0.16, zb + 0.02), (0, zb + 0.02),
     ], "brass", steps=20)
-    shade = kit.lathe("shade", [  # 灯罩：半径 16 cm、高 12 cm 的钟形，下端插进黄铜圈
+    shade = kit.lathe("shade", [  # 灯罩：半径 16 cm、高 12 cm 的钟形，8 条浅棱，下端插进黄铜圈
         (0, zb), (0.155, zb), (0.16, zb + 0.012), (0.156, zb + 0.04), (0.14, zb + 0.07), (0.112, zb + 0.095),
         (0.07, zb + 0.112), (0.03, zb + 0.12), (0, zb + 0.122),
-    ], "glow", steps=20)
+    ], "glow", steps=32, ribs=(8, 0.06))  # 8 条浅棱（向内收 6 %）：参考图 2 的扇贝灯罩
     z0 = zb + 0.095
     finial = kit.lathe("finial", [  # 顶上的黄铜帽，下端埋进灯罩 2.7 cm
         (0, z0), (0.015, z0), (0.015, z0 + 0.03), (0.024, z0 + 0.038), (0.026, z0 + 0.05), (0.02, z0 + 0.062), (0.01, z0 + 0.07), (0, z0 + 0.072),
@@ -227,7 +242,7 @@ def vase_hydrangea():
             # 把单位球上的点平移到花头中心：基环相对中心定位，所以先在原点建，再平移
             bm = _floret_mesh(ents)
             bmesh.ops.translate(bm, verts=bm.verts, vec=c)
-            parts.append(kit.mesh_object(kit.nocast(f"head{hi}_florets_{slot}"), bm, slot, 40.0))
+            parts.append(kit.mesh_object(kit.nocast(kit.noline(f"head{hi}_florets_{slot}")), bm, slot, 40.0))
     # 五片尖叶：长 12 cm、宽 7 cm，下垂 20–40°，从瓶口上方的花梗丛里伸出
     for i, (droop, slot) in enumerate([(24, "leaf"), (34, "leafOlive"), (40, "leaf"), (28, "leafOlive"), (36, "leaf")]):
         yaw = i * 72 + 18
@@ -264,53 +279,98 @@ def book_stack():
 
 def _curtain(side):
     """白纱窗帘。side = +1（curtain_l）：贴窗间墙的外缘在 +X，系带把中段束向 +X；side = -1 是它在 Blender 里的镜像。
-    面是 x×高 的网格：每列按正弦褶皱在 Y 方向起伏，每行按"收腰曲线"缩放宽度，再沿 Y 方向加厚到 2.5 cm（圆角边）。"""
-    H, W, tie_t = 2.32, 0.62, 0.30
-    w_top, w_tie, w_bot = W, 0.18, 0.26
-    cols, pleats = 21, 5
-    ts = [0, 0.08, 0.16, 0.23, 0.27, tie_t, 0.34, 0.40, 0.47, 0.54, 0.62, 0.70, 0.78, 0.85, 0.91, 0.96, 1.0]
+    形状（从下往上量，t = 0 下摆，1 = 杆）：t > 0.55 几乎全宽直直垂下；0.55 → 0.30 内缘收向系带；系带在 t = 0.30；
+    系带以下向下摆散开到约 0.34 宽，下摆是起伏的扇形边。
+    褶：每列按"褶相位 Φ"在 Y 方向起伏（脊朝一侧、谷朝另一侧），褶宽不等（杆到系带 6 道，系带以下 4 道，在系带处渐变），
+    Φ 里叠了随高度和位置变化的缓波，使褶线不是直尺。谷（cos 小于一个随高度起伏的阈值的面）用 fabricSheerFold 槽位，脊用 fabricSheer：
+    颜色就是褶。两面（前、后层）用同一套分配。再沿 Y 方向加厚到 2.5 cm（圆角边）。"""
+    H = 2.32
+    B = 0.6558                    # 包围盒总宽（含圆角）；布局里 CURTAIN.innerHalf = 0.328（略大于 B / 2，所以窗洞里的深度恒 ≤ 0.30）
+    rim = 0.006
+    W = B - 2 * rim               # 杆处布的宽度
+    tie_t, w_tie, w_hem = 0.30, 0.20, 0.34
+    cols = 40
+    ts = [0, 0.02, 0.04, 0.065, 0.10, 0.14, 0.18, 0.22, 0.255, 0.28, 0.30, 0.32, 0.345, 0.375, 0.41, 0.45, 0.49, 0.53, 0.57, 0.61, 0.65, 0.69, 0.73, 0.77, 0.81, 0.85, 0.89, 0.93, 0.965, 1.0]
     rows = len(ts)
     th = 0.025
-    rim = 0.006
+    n_scallop = 3
 
     def smooth(a, b, x):
         u = min(1.0, max(0.0, (x - a) / (b - a)))
         return u * u * (3 - 2 * u)
 
     def width(t):
-        """内缘（朝窗一侧）的位置：系带以下几乎垂直、略微收窄地垂到下摆（贴窗间墙一侧）；
-        系带以上是一条单一的凹曲线（s 的 1.7 次方：先贴近、越往杆越快地向窗里鼓出），没有 S 形。"""
+        """布的宽度：外缘（贴墙一侧）固定在 W/2，内缘由这个宽度决定。"""
+        if t >= 0.55:
+            return W
         if t >= tie_t:
-            s_ = (t - tie_t) / (1 - tie_t)
-            return w_tie + (w_top - w_tie) * s_ ** 1.7
-        return w_bot + (w_tie - w_bot) * (t / tie_t) ** 0.8  # 下摆 0.26 → 系带 0.18
+            return w_tie + (W - w_tie) * smooth(tie_t, 0.55, t)
+        return w_tie + (w_hem - w_tie) * (1 - t / tie_t) ** 1.3
 
     def amp(t):
-        """褶皱振幅（米）：上半身浅（约 1.5 cm），越靠近系带越深越紧（约 3.5 cm），系带以下保持 2.3 cm 左右。"""
-        near = math.exp(-(((t - tie_t) / 0.16) ** 2))
+        """褶皱振幅（米）：杆处浅（1.2 cm），越靠近系带越深（3.2 cm），系带以下约 2.8 cm。"""
         if t >= tie_t:
-            return 0.015 + 0.02 * near
-        return 0.023 + 0.012 * near
+            return 0.012 + 0.020 * math.exp(-(((t - tie_t) / 0.2) ** 2))
+        return 0.028
+
+    def bounds(widths):
+        tot = sum(widths)
+        acc, out = 0.0, [0.0]
+        for w_ in widths:
+            acc += w_ / tot
+            out.append(acc)
+        return out
+
+    B_UP = bounds([0.19, 0.135, 0.20, 0.15, 0.18, 0.145])   # 6 道褶，宽度不等
+    B_LOW = bounds([0.30, 0.20, 0.27, 0.23])                  # 4 道褶
+
+    def phase_of(u, bs):
+        n = len(bs) - 1
+        for k in range(n):
+            if u <= bs[k + 1] + 1e-12:
+                return k + (u - bs[k]) / (bs[k + 1] - bs[k])
+        return float(n)
+
+    def PHI(u, t):
+        s_ = smooth(tie_t - 0.025, tie_t + 0.025, t)
+        phi = (1 - s_) * phase_of(u, B_LOW) + s_ * phase_of(u, B_UP)
+        return phi + 0.06 * math.sin(2 * math.pi * (2.7 * t + 1.3 * u)) + 0.04 * math.sin(2 * math.pi * (5.1 * t - 2.0 * u + 0.3))
+
+    def is_valley(u, t):
+        thr = -0.15 + 0.12 * math.sin(2 * math.pi * (3.3 * t + 2.1 * u + 0.2))
+        return math.cos(2 * math.pi * PHI(u, t)) < thr
+
+    def lift(u, t):
+        """下摆的扇形：拱朝下、尖角朝上，t < 0.06 内渐隐；u = 0 在尖角（抬高）上，拱心处正好是 0。"""
+        if t >= 0.065:
+            return 0.0
+        sc = 1 - abs(math.sin(math.pi * n_scallop * u)) ** 0.8
+        return 0.032 * sc * (1 - t / 0.065) ** 2
 
     def P(u, t):
         """面上一点（Blender 坐标）。u：0 = 自由内缘，1 = 贴墙外缘；t：0 = 下摆，1 = 杆。"""
         x = side * (W / 2 - width(t) * (1 - u))
-        y = amp(t) * math.sin(2 * math.pi * pleats * u)
-        z = rim + t * (H - 2 * rim)
+        y = amp(t) * math.cos(2 * math.pi * PHI(u, t))
+        z = rim + t * (H - 2 * rim) + lift(u, t)
         return Vector((x, y, z))
 
     bm = bmesh.new()
-    F, B = {}, {}
+    F, Bk = {}, {}
+    valley = []
     for j, t in enumerate(ts):
         for i in range(cols):
             u = i / (cols - 1)
             p = P(u, t)
             F[i, j] = bm.verts.new(p + Vector((0, th / 2, 0)))
-            B[i, j] = bm.verts.new(p - Vector((0, th / 2, 0)))
+            Bk[i, j] = bm.verts.new(p - Vector((0, th / 2, 0)))
     for j in range(rows - 1):
         for i in range(cols - 1):
-            bm.faces.new((F[i, j], F[i + 1, j], F[i + 1, j + 1], F[i, j + 1]))
-            bm.faces.new((B[i, j], B[i, j + 1], B[i + 1, j + 1], B[i + 1, j]))
+            uc, tc = (i + 0.5) / (cols - 1), (ts[j] + ts[j + 1]) / 2
+            v = is_valley(uc, tc)
+            f1 = bm.faces.new((F[i, j], F[i + 1, j], F[i + 1, j + 1], F[i, j + 1]))
+            f2 = bm.faces.new((Bk[i, j], Bk[i, j + 1], Bk[i + 1, j + 1], Bk[i + 1, j]))
+            if v:
+                valley.extend((f1, f2))
     # 圆角边：沿周边加一圈中间顶点，向面内平面的外侧推出 rim
     peri = [(i, 0) for i in range(cols)] + [(cols - 1, j) for j in range(1, rows)] + [(i, rows - 1) for i in range(cols - 2, -1, -1)] + [(0, j) for j in range(rows - 2, 0, -1)]
     mids = []
@@ -324,19 +384,35 @@ def _curtain(side):
             out += Vector((-side, 0, 0))
         if i == cols - 1:
             out += Vector((side, 0, 0))
-        p = (F[i, j].co + B[i, j].co) / 2 + out.normalized() * rim
+        p = (F[i, j].co + Bk[i, j].co) / 2 + out.normalized() * rim
         mids.append(bm.verts.new(p))
     n = len(peri)
     for k in range(n):
         (i0, j0), (i1, j1) = peri[k], peri[(k + 1) % n]
         bm.faces.new((F[i0, j0], F[i1, j1], mids[(k + 1) % n], mids[k]))
-        bm.faces.new((mids[k], mids[(k + 1) % n], B[i1, j1], B[i0, j0]))
+        bm.faces.new((mids[k], mids[(k + 1) % n], Bk[i1, j1], Bk[i0, j0]))
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.faces.index_update()
+    valley_idx = [f.index for f in valley]
     cloth = kit.mesh_object("cloth", bm, "fabricSheer", smooth=75.0)
-    tie_w = w_tie + 0.03
+    cloth.data.materials.append(kit.pal("fabricSheerFold"))  # 第二个材质槽（序号 1）：谷底的面
+    for i in valley_idx:  # 注意：_finish 里 materials.clear() 会把所有面的材质序号复位，所以要在加完槽之后再设
+        cloth.data.polygons[i].material_index = 1
+    # 系带：一条沿弧线下垂 6 cm 的布带，横束在布上（椭圆截面：Y 方向 5.6 cm、Z 方向 5 cm），颜色是更深一档的纱，不描边
     tie_z = rim + tie_t * (H - 2 * rim)
-    strap = kit.rbox("tie", (tie_w, 2 * amp(tie_t) + th + 0.03, 0.04), (side * (W / 2 - w_tie / 2), 0, tie_z), "fabricSage", bevel=0.015, segments=2)
-    return [cloth, strap]
+    x_in = side * (W / 2 - w_tie) - side * 0.012
+    x_end = side * (W / 2 - 0.018)
+    pts = []
+    for k in range(9):
+        s_ = k / 8
+        pts.append((x_in + (x_end - x_in) * s_, 0.0, tie_z + 0.03 - 0.06 * 4 * s_ * (1 - s_)))
+    ry_tie = amp(tie_t) + th / 2 + 0.012
+    strap = kit.tube(kit.noline("tie"), pts, ry_tie, 0.025, "fabricSheerFold", seg=8, ref=(0, 0, 1))
+    # 黄铜挂钩：系带靠墙一端的球头，后面一根短柱伸向墙（不碰墙，不超出布的包围盒）
+    hz = pts[-1][2]
+    ball = kit.blob(kit.nocast("hookBall"), 0.022, (x_end, 0.0, hz), "brass", subdiv=2)
+    stem = kit.cyl(kit.nocast("hookStem"), 0.011, 0.05, (x_end, -0.025, hz), "brass", verts=10, bevel=0, rot=(90, 0, 0))
+    return [cloth, strap, ball, stem]
 
 
 @builder("curtain_l")

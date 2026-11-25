@@ -16,13 +16,16 @@ export const ASSET_SPECS: Record<AssetId, AssetSpec> = {
   // 三角面预算 1400 → 1800：每条腿一个车削珠节（4 × ~110）、椅背顶梁两端的圆耳（2 × 320）
   chair_spindle_low: { size: [0.42, null, 0.42], tol: 0.04, maxTriangles: 1800, seatY: DIMS.seatHeight, maxHeight: DIMS.tableHeight },
   // 宽和深在资产门里用布局的 counter-window 障碍物矩形核对；这里只管高度
-  counter_window: { size: [null, DIMS.tableHeight, null], tol: 0.005, maxTriangles: 2600 },
+  // 三角面预算 2600 → 3000：深色压条 + 40 条板缝压条（每条 12 面）
+  counter_window: { size: [null, DIMS.tableHeight, null], tol: 0.005, maxTriangles: 3000 },
   // 发光灯罩半径 0.16 + 黄铜圈 0.172；总高 0.48（含顶上的小帽）
-  lamp_brass: { size: [0.34, 0.48, 0.34], tol: 0.04, maxTriangles: 1100 },
+  // 三角面预算 1100 → 1300：灯罩 20 → 32 段（8 条浅棱）
+  lamp_brass: { size: [0.34, 0.48, 0.34], tol: 0.04, maxTriangles: 1300 },
   // 三个花头（核心球 + 34 朵 16 面的四瓣小花）+ 五片叶：三角面预算 2200 → 3000（每个花头 ~830）；花头散开 0.35 宽、0.22 深，总高 0.49
   vase_hydrangea: { size: [0.35, 0.49, 0.22], tol: 0.04, maxTriangles: 3000 },
   book_stack: { size: [0.24, null, 0.18], tol: 0.03, maxTriangles: 300, maxHeight: 0.16 },
   // 窗帘从窗帘杆（3.08）垂到墙裙压条上方（0.76）；x 方向最多伸进窗洞 0.30
-  curtain_l: { size: [0.62, 2.34, 0.16], tol: 0.06, maxTriangles: 1800 },
-  curtain_r: { size: [0.62, 2.34, 0.16], tol: 0.06, maxTriangles: 1800 },
+  // 宽 0.656、高 2.32（下摆落在 y = 0，杆在 2.32）、深 0.113（褶 + 系带）（含圆角；窗洞里最多 0.30，其余在窗间墙一侧）；褶 + 系带 + 挂钩：三角面预算 1800 → 5500
+  curtain_l: { size: [0.656, 2.32, 0.115], tol: 0.02, maxTriangles: 5500 },
+  curtain_r: { size: [0.656, 2.32, 0.115], tol: 0.02, maxTriangles: 5500 },
 };

@@ -162,15 +162,20 @@ def cyl(name, radius, height, center, slot, verts=20, bevel=0.01, radius_top=Non
     return _name_only(o, name, slot)
 
 
-def lathe(name, profile, slot, steps=20, smooth=40.0, offset=(0.0, 0.0, 0.0)):
-    """旋转体。profile 是 (半径, 高度) 的点列，从下到上；首尾半径为 0 时自动封口。offset 平移整个旋转体（轴仍沿 Z）。"""
+def lathe(name, profile, slot, steps=20, smooth=40.0, offset=(0.0, 0.0, 0.0), ribs=None):
+    """旋转体。profile 是 (半径, 高度) 的点列，从下到上；首尾半径为 0 时自动封口。offset 平移整个旋转体（轴仍沿 Z）。
+    ribs = (条数, 深度)：沿圆周的浅棱（只向内收，θ = 0 处半径不变，所以包围盒半径等于 profile 的最大半径）；steps 要是条数的整数倍。"""
     bm = bmesh.new()
     rings = []
     for r, z in profile:
         if r <= 1e-6:
             rings.append([bm.verts.new((0.0, 0.0, z))])
         else:
-            rings.append([bm.verts.new((r * math.cos(2 * math.pi * i / steps), r * math.sin(2 * math.pi * i / steps), z)) for i in range(steps)])
+            def rr(i):
+                if not ribs:
+                    return r
+                return r * (1 - ribs[1] * (1 - math.cos(ribs[0] * 2 * math.pi * i / steps)) / 2)
+            rings.append([bm.verts.new((rr(i) * math.cos(2 * math.pi * i / steps), rr(i) * math.sin(2 * math.pi * i / steps), z)) for i in range(steps)])
     for a, b in zip(rings, rings[1:]):
         for i in range(steps):
             j = (i + 1) % steps

@@ -33,7 +33,7 @@ node blender/inspect_glb.mjs public/assets/models/furniture.glb --nodes [--part 
 
 Blender Z 向上、资产正面朝 −Y；导出器（`export_yup=True`）做 `(x, y, z)_blender → (x, z, −y)_gltf`：Blender −Y = glTF +Z。游戏里座位 yaw 0 面朝 +z（海），坐着的人看向 +Z，所以**椅背在 Blender +Y = glTF −Z**。证明：导出后椅子的顶梁（`chair_spindle_low_rail`）顶点范围 z ∈ [−0.220, −0.151]，整把椅子 z ∈ [−0.220, +0.200]，坐垫/正面在 +Z 侧。
 
-例外：`counter_window` 是贴墙家具，墙在海那一侧（+z），所以它的背板（靠墙）在 Blender −Y = glTF +Z，人坐的一侧是 glTF −Z；yaw 0 摆放即可。`curtain_l`：从房间里朝窗（朝 +z）看是左手边那幅，贴窗间墙的外缘在本地 +X，系带把中段束向 +X；`curtain_r` 是它在 Blender 里的镜像（外缘 −X）。
+例外：`counter_window` 是贴墙家具，墙在海那一侧（+z），所以它的背板（靠墙）在 Blender −Y = glTF +Z，人坐的一侧是 glTF −Z；yaw 0 摆放即可。`curtain_l`：从房间里朝窗（朝 +z）看是左手边那幅，贴窗间墙的外缘在本地 +X，系带把中段束向 +X；`curtain_r` 是它在 Blender 里的镜像（外缘 −X）。窗帘（第 2 轮评审后）：包围盒宽 0.656、褶按相位分两个材质槽（谷 `fabricSheerFold`、脊 `fabricSheer`，一个网格两个 primitive），系带 `_noline` + `fabricSheerFold`、下垂 6 cm，带一个黄铜挂钩；注意 `kit.mesh_object` 里 `materials.clear()` 会复位所有面的材质序号，多材质网格要在加完槽之后再设 `material_index`。
 
 ## Blender 5.2 notes
 

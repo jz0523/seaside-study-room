@@ -80,13 +80,33 @@ describe("decor (window wall)", () => {
     for (const d of low) for (const s of winSeats) expect(Math.abs(d.pos.x - s.pos.x), `${d.id} vs ${s.id}`).toBeGreaterThanOrEqual(0.3);
   });
 
-  it("4. no two decor footprints overlap in x-z (curtains and the lamps in front of them are staggered in z)", () => {
+  it("4. no two decor footprints overlap in x-z (curtains and the lamps in front of them are staggered in z); two neighbouring curtains may overlap by at most 2 cm", () => {
+    const shrunk = (r: Rect, d: number): Rect => ({ ...r, x0: r.x0 + d, x1: r.x1 - d });
     for (let i = 0; i < LAYOUT.decor.length; i++)
       for (let j = i + 1; j < LAYOUT.decor.length; j++) {
         const a = LAYOUT.decor[i]!;
         const b = LAYOUT.decor[j]!;
-        expect(overlap(footprint(a), footprint(b)), `${a.id} / ${b.id}`).toBe(false);
+        // 窗间墙中线处两幅窗帘的包围盒允许相互重叠 <= 2 cm：各缩进 1 cm 再判（缩进 1 cm 后仍重叠 = 重叠超过 2 cm）
+        const tol = isCurtain(a) && isCurtain(b) ? 0.01 : 0;
+        expect(overlap(shrunk(footprint(a), tol), shrunk(footprint(b), tol)), `${a.id} / ${b.id}`).toBe(false);
       }
+  });
+
+  it("4c. at a pier the two curtain panels meet at the pier's centre line: they touch or overlap by <= 2 cm on 0.7 m piers; the 0.8 m pier keeps a wall gap of <= 10 cm", () => {
+    const pierGap: { w: number; gap: number }[] = [];
+    for (let i = 0; i + 1 < windows.length; i++) {
+      const l = footprint(curtains.find((d) => d.id === `curtain-l-${i + 1}`)!);
+      const r = footprint(curtains.find((d) => d.id === `curtain-r-${i + 2}`)!);
+      const pierW = windows[i + 1]!.from - windows[i]!.to;
+      const centre = (windows[i]!.to + windows[i + 1]!.from) / 2;
+      const overlapX = l.x1 - r.x0; // > 0 重叠，< 0 是墙面缝隙
+      expect(overlapX, `pier ${i + 1} overlap`).toBeLessThanOrEqual(0.02 + 1e-9);
+      expect(l.x1, `pier ${i + 1} left panel reaches the centre line`).toBeGreaterThanOrEqual(centre - 0.05);
+      pierGap.push({ w: pierW, gap: -overlapX });
+      if (pierW < 0.75) expect(overlapX, `pier ${i + 1} (${pierW.toFixed(2)} m) has no wall showing`).toBeGreaterThanOrEqual(0);
+      else expect(-overlapX).toBeLessThanOrEqual(0.1 + 1e-9);
+    }
+    expect(pierGap).toHaveLength(3);
   });
 
   it("4b. curtains hang clear of the wall: back face >= 2 cm from the wall, bottom at 0.76, top at the rod", () => {
