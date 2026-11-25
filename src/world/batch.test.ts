@@ -40,6 +40,28 @@ describe("buildStaticBatch", () => {
     expect(b.meshes.find((m) => m.name === "batch.fabricCream")!.material).toBe(celFor("fabricCream"));
   });
 
+  it("sheer-slot parts (curtain gauze) never cast shadows and are left out of the outline hull, even when the part says cast: true", () => {
+    const l: AssetLibrary = new Map([
+      [
+        "curtain_l",
+        [
+          { slot: "fabricSheer", geometry: box(0.3, 2, 0.14), cast: true },
+          { slot: "fabricSage", geometry: box(0.1, 0.1, 0.1), cast: true },
+        ],
+      ],
+    ]);
+    const b = buildStaticBatch(l, [pl("curtain_l", 0, 0)]);
+    const sheer = b.meshes.find((m) => m.name === "batch.fabricSheer")!;
+    expect(sheer.castShadow).toBe(false);
+    expect(sheer.receiveShadow).toBe(true);
+    expect(sheer.material).toBe(celFor("fabricSheer"));
+    expect(b.meshes.find((m) => m.name === "batch.fabricSage")!.castShadow).toBe(true);
+    // 外壳只含 sage 那个盒子（12 个三角面），不含纱
+    expect(tris(b.outline!.geometry)).toBe(12);
+    // 只有纱：没有外壳
+    expect(buildStaticBatch(new Map([["curtain_l", [{ slot: "fabricSheer", geometry: box(0.3, 2, 0.14), cast: true }]]]), [pl("curtain_l", 0, 0)]).outline).toBeNull();
+  });
+
   it("yaw = pi/2 swaps the x and z extents of the geometry", () => {
     const l: AssetLibrary = new Map([["book_stack", [{ slot: "paper", geometry: box(0.24, 0.1, 0.18), cast: true }]]]);
     const size = (yaw: number) => {

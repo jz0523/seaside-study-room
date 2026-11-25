@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { celFor } from "../env/cel";
 import { outlineHull } from "../env/outline";
-import { FLAT } from "../env/palette";
+import { FLAT, NO_CAST_SLOTS, NO_OUTLINE_SLOTS } from "../env/palette";
 import { type AssetLibrary, type AssetPart } from "./assets";
 import { type Placement } from "./placements";
 
@@ -40,12 +40,12 @@ export function buildStaticBatch(lib: AssetLibrary, placements: Placement[]): St
     if (p.replaces) covered.add(p.replaces);
     for (const part of parts) {
       const g = plain(part.geometry).rotateY(p.yaw).translate(p.x, p.y, p.z);
-      const cast = part.slot === "glow" ? false : part.cast; // 灯泡永不投影
+      const cast = part.slot === "glow" || (NO_CAST_SLOTS as ReadonlySet<string>).has(part.slot) ? false : part.cast; // 灯泡永不投影；半透明的纱（窗帘）也不投影，否则背光照亮的布会遮住自己
       const key = `${part.slot}|${cast}`;
       let grp = groups.get(key);
       if (!grp) groups.set(key, (grp = { slot: part.slot, cast, geos: [] }));
       grp.geos.push(g);
-      all.push(g);
+      if (!(NO_OUTLINE_SLOTS as ReadonlySet<string>).has(part.slot)) all.push(g); // 纱没有墨线（参考图的窗帘不描边）
     }
   }
   const group = new THREE.Group();

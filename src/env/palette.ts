@@ -23,6 +23,8 @@ export const SLOTS = {
   woodWhite: cel(0xf8f1e2, 0xd9c8a6, 0xbfa988),
   /** 窗帘和坐垫。 */
   fabricCream: cel(0xfaf0dc, 0xf4cf9c, 0xe4b47e),
+  /** 白纱窗帘：背光透进来的柔光，是房间里最亮最软的东西（参考图 #fce2bd / #f3e8d9，亮度 229–233）。着色见 env/cel.ts 的 "sheer" 变体：背面来的光也算光。 */
+  fabricSheer: cel(0xfaf2e0, 0xf7e2be, 0xefcb9c),
   fabricSage: cel(0xc5d6a6, 0xa3bb86, 0x87a06e),
   fabricCoral: cel(0xf0a892, 0xd98c78, 0xc07664),
   leaf: cel(0xc2dc78, 0x86b85a, 0x5f9648),
@@ -45,6 +47,14 @@ export type SlotName = keyof typeof SLOTS;
 export const isSlotName = (s: string): s is SlotName => Object.prototype.hasOwnProperty.call(SLOTS, s);
 /** 用木纹变体的槽位（见 env/cel.ts 的 celFor）。 */
 export const WOOD_SLOTS: ReadonlySet<SlotName> = new Set(["floor", "deck", "woodHoney", "woodDark"]);
+
+/**
+ * 半透明槽位（窗帘纱）：celFor 给它们 "sheer" 着色变体。
+ * 它们不投影（阴影通道渲染背面带正偏移，被背光照亮的薄布会给自己投上影）、也不进描边外壳（参考图的窗帘没有墨线）。
+ */
+export const SHEER_SLOTS: ReadonlySet<SlotName> = new Set(["fabricSheer"]);
+export const NO_CAST_SLOTS: ReadonlySet<SlotName> = SHEER_SLOTS;
+export const NO_OUTLINE_SLOTS: ReadonlySet<SlotName> = SHEER_SLOTS;
 
 /** 不受光的颜色：天、海、沙、云、灯泡、描边、界面元素。天、海、云、墨线取自参考图的实测值。 */
 export const FLAT = {

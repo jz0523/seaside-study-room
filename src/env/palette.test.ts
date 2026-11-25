@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FLAT, SLOTS, type Cel, type SlotName } from "./palette";
+import { FLAT, NO_CAST_SLOTS, NO_OUTLINE_SLOTS, SHEER_SLOTS, SLOTS, type Cel, type SlotName } from "./palette";
 
 const rgb = (hex: number) => ({ r: (hex >> 16) & 255, g: (hex >> 8) & 255, b: hex & 255 });
 const luma = (hex: number) => {
@@ -9,6 +9,19 @@ const luma = (hex: number) => {
 const entries = Object.entries(SLOTS) as Array<[SlotName, Cel]>;
 /** 冷色或中性槽位：不要求 R ≥ B。 */
 const COOL: ReadonlySet<SlotName> = new Set(["fabricSage", "leaf", "petalBlue", "bookBlue", "refGrey", "placeholder", "placeholderAvatar"]);
+
+describe("sheer slots", () => {
+  it("fabricSheer is the brightest cloth: its shade band is lighter than the cream curtain and its deep band is at least luma 205", () => {
+    expect(luma(SLOTS.fabricSheer.shade)).toBeGreaterThan(luma(SLOTS.fabricCream.shade) + 15);
+    expect(luma(SLOTS.fabricSheer.deep)).toBeGreaterThanOrEqual(205);
+    expect(luma(SLOTS.fabricSheer.lit)).toBeGreaterThanOrEqual(235);
+  });
+  it("sheer slots do not cast and are not outlined, and are exactly the slots celFor gives the sheer variant", () => {
+    expect([...NO_CAST_SLOTS]).toEqual(["fabricSheer"]);
+    expect([...NO_OUTLINE_SLOTS]).toEqual(["fabricSheer"]);
+    expect([...SHEER_SLOTS]).toEqual(["fabricSheer"]);
+  });
+});
 
 describe("palette contract", () => {
   it("every slot steps down lit → shade → deep by at least 6 luma", () => {
@@ -48,7 +61,7 @@ describe("palette contract", () => {
     }
   });
   it("reference — plaster and curtains are warm cream, lighter than the wood around them", () => {
-    for (const slot of ["wall", "ceiling", "fabricCream"] as const) {
+    for (const slot of ["wall", "ceiling", "fabricCream", "fabricSheer"] as const) {
       const s = rgb(SLOTS[slot].shade);
       expect(luma(SLOTS[slot].shade), slot).toBeGreaterThanOrEqual(205);
       expect(s.r - s.b, `${slot} R−B`).toBeGreaterThanOrEqual(45);

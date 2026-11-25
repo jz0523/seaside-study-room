@@ -231,7 +231,7 @@ def _curtain(side):
         bm.faces.new((F[i0, j0], F[i1, j1], mids[(k + 1) % n], mids[k]))
         bm.faces.new((mids[k], mids[(k + 1) % n], B[i1, j1], B[i0, j0]))
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    cloth = kit.mesh_object("cloth", bm, "fabricCream", smooth=75.0)
+    cloth = kit.mesh_object("cloth", bm, "fabricSheer", smooth=75.0)
     tie_w = w_tie + 0.03
     tie_z = rim + tie_t * (H - 2 * rim)
     strap = kit.rbox("tie", (tie_w, 2 * amp(tie_t) + th + 0.03, 0.04), (side * (W / 2 - w_tie / 2), 0, tie_z), "fabricSage", bevel=0.015, segments=2)

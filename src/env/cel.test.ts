@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { CEL_AMBIENT, PAINT_GLSL, PAINT_UNIFORMS, celFor, celMaterial, injectFragment, injectVertex, setPaint } from "./cel";
 import { SLOTS } from "./palette";
 
-const FRAG = "#include <common>\nvoid main() {\n\tvec3 outgoingLight = vec3(0.0);\n\t#include <opaque_fragment>\n}";
+const FRAG = "#include <common>\nvoid main() {\n\tvec3 outgoingLight = vec3(0.0);\n\t#include <normal_fragment_begin>\n\t#include <opaque_fragment>\n}";
 const VERT = "#include <common>\nvoid main() {\n\t#include <begin_vertex>\n\t#include <project_vertex>\n}";
 
 describe("cel material", () => {
@@ -34,7 +34,8 @@ describe("cel material", () => {
   });
   it("throws when three.js renames an anchor instead of silently rendering plain Lambert", () => {
     expect(() => injectFragment("void main() {}")).toThrow(/common/);
-    expect(() => injectFragment("#include <common>\nvoid main() {}")).toThrow(/opaque_fragment/);
+    expect(() => injectFragment("#include <common>\nvoid main() {}")).toThrow(/normal_fragment_begin/);
+    expect(() => injectFragment("#include <common>\n#include <normal_fragment_begin>\nvoid main() {}")).toThrow(/opaque_fragment/);
     expect(() => injectVertex("void main() {}")).toThrow(/common/);
     expect(() => injectVertex("#include <common>\nvoid main() {}")).toThrow(/project_vertex/);
   });
@@ -80,6 +81,21 @@ describe("cel material", () => {
     expect(PAINT_GLSL).toContain("(paintNoise(r1 * q * 0.9) - 0.5) * 0.14 +");
     expect(PAINT_GLSL).toContain("(paintNoise(r2 * q * 2.6 + 7.0) - 0.5) * 0.4 * k2");
     expect(PAINT_GLSL).toContain("(paintNoise(r3 * q * 7.0 + 19.0) - 0.5) * 0.4 * k3");
+  });
+  it("the sheer variant flips a sun-averted normal toward the sun right after normal_fragment_begin (N·L becomes |N·L|), and only the sheer variant defines CEL_SHEER", () => {
+    const out = injectFragment(FRAG);
+    const begin = out.indexOf("#include <normal_fragment_begin>");
+    const flip = out.indexOf("normal = -normal");
+    expect(flip).toBeGreaterThan(begin);
+    expect(flip).toBeLessThan(out.indexOf("celKey"));
+    expect(out).toContain("dot(normal, directionalLights[0].direction) < 0.0");
+    expect(celFor("fabricSheer")).toBe(celMaterial("fabricSheer", "sheer"));
+    expect(celFor("fabricSheer").defines).toHaveProperty("CEL_SHEER");
+    expect(celFor("fabricCream").defines ?? {}).not.toHaveProperty("CEL_SHEER");
+    expect(celFor("woodHoney").defines).not.toHaveProperty("CEL_SHEER");
+  });
+  it("the program cache key was bumped for the injected source (cel-v6)", () => {
+    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v6");
   });
   it("the shared noise hash has no sin() (large arguments gave hard straight edges on the GPU) and the wash can be called without screen derivatives", () => {
     expect(PAINT_GLSL).not.toMatch(/\bsin\s*\(/);

@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { SLOTS, WOOD_SLOTS, type SlotName } from "./palette";
+import { SHEER_SLOTS, SLOTS, WOOD_SLOTS, type SlotName } from "./palette";
 
 /**
  * 水彩绘本材质：颜色全部来自调色板，光只负责选带；在选出的颜色上再叠一层"水彩"。
@@ -42,7 +42,7 @@ export const CEL_SOFT = 0.02;
  */
 export const PAINT = { wash: 0.42, grain: 0.2, wood: 0.55 } as const;
 
-export type CelVariant = "plain" | "wood" | "planks";
+export type CelVariant = "plain" | "wood" | "planks" | "sheer";
 /** 木地板拼缝：板宽、缝宽、端缝间距（m）、缝的加深比例，以及缝从多远开始淡出、到多远消失（m）。 */
 export const PLANKS = { width: 0.18, line: 0.012, joint: 1.6, darken: 0.16, fadeNear: 6, fadeFar: 16 } as const;
 
@@ -125,6 +125,14 @@ uniform vec2 uPlankFade;
 varying vec3 vCelWorld;
 ` + PAINT_GLSL;
 
+// 纱：背光透进来的光也算光。法线朝向背离太阳时翻到朝向太阳，Lambert 的 N·L 就成了 |N·L|；阴影贴图照常生效，叶影和窗棂影会落在布上。
+// directionalLights[0].direction 和 normal 同在视空间。薄布不投影（见 palette.ts 的 NO_CAST_SLOTS），所以不会自己遮自己。
+const FRAG_SHEER = /* glsl */ `
+#if defined(CEL_SHEER) && NUM_DIR_LIGHTS > 0
+	if (dot(normal, directionalLights[0].direction) < 0.0) normal = -normal;
+#endif
+`;
+
 const FRAG_BODY = /* glsl */ `
 {
 	float celKey = reflectedLight.directDiffuse.r / max(diffuseColor.r, 0.004);
@@ -163,6 +171,7 @@ const FRAG_BODY = /* glsl */ `
 
 export function injectFragment(src: string): string {
   let out = replaceOnce(src, "#include <common>", "#include <common>\n" + FRAG_PARS);
+  out = replaceOnce(out, "#include <normal_fragment_begin>", "#include <normal_fragment_begin>\n" + FRAG_SHEER);
   out = replaceOnce(out, "#include <opaque_fragment>", FRAG_BODY + "\n#include <opaque_fragment>");
   return out;
 }
@@ -181,13 +190,14 @@ function build(slot: SlotName, variant: CelVariant, map: THREE.Texture | null): 
   m.userData.cel = { slot, variant, uniforms };
   if (variant === "wood") m.defines = { CEL_WOOD: "" };
   if (variant === "planks") m.defines = { CEL_PLANKS: "" };
+  if (variant === "sheer") m.defines = { CEL_SHEER: "" };
   m.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms, SHARED);
     shader.vertexShader = injectVertex(shader.vertexShader);
     shader.fragmentShader = injectFragment(shader.fragmentShader);
   };
   // 注入的源码对所有水彩材质都一样（defines 已经在 three 自己的缓存键里）；改了注入内容要改这个版本号。
-  m.customProgramCacheKey = () => "cel-v5";
+  m.customProgramCacheKey = () => "cel-v6";
   return m;
 }
 
@@ -222,7 +232,7 @@ export function celDecalMaterial(slot: SlotName): THREE.MeshLambertMaterial {
 
 /** 槽位的默认材质：木头槽位用木纹变体，其余用 plain。家具批次和建筑细部都用它。 */
 export function celFor(slot: SlotName): THREE.MeshLambertMaterial {
-  return celMaterial(slot, WOOD_SLOTS.has(slot) ? "wood" : "plain");
+  return celMaterial(slot, WOOD_SLOTS.has(slot) ? "wood" : SHEER_SLOTS.has(slot) ? "sheer" : "plain");
 }
 
 /** 带贴图的材质（不缓存）：贴图值乘在选出的颜色上。只给灯光参考方块的棋盘格用。 */

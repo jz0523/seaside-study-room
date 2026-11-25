@@ -101,8 +101,8 @@
     ],
     "triangles": 1244,
     "slots": [
-      "fabricCream",
-      "fabricSage"
+      "fabricSage",
+      "fabricSheer"
     ]
   },
   "curtain_r": {
@@ -118,8 +118,8 @@
     ],
     "triangles": 1244,
     "slots": [
-      "fabricCream",
-      "fabricSage"
+      "fabricSage",
+      "fabricSheer"
     ]
   }
 }
