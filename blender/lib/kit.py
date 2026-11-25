@@ -1,0 +1,357 @@
+"""海景自习室的 Blender 建模工具。只在命令行无界面模式下用：blender -b -P blender/build_furniture.py
+
+坐标：Blender 是 Z 向上、资产正面朝 -Y；导出器转成 glTF 的 Y 向上、正面朝 +Z（(x, y, z) → (x, z, -y)）。
+"""
+import json
+import math
+import os
+
+import bmesh
+import bpy
+from mathutils import Euler, Vector
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+
+# 不投影零件的对象名后缀。不能用 ".nocast"：three.js 的 GLTFLoader 会把节点名里的 "." 删掉（PropertyBinding.sanitizeNodeName）。
+NOCAST = "_nocast"
+
+
+def _load(name):
+    with open(os.path.join(ROOT, "blender", name), encoding="utf-8") as f:
+        return json.load(f)
+
+
+PALETTE = _load("palette.json")
+LAYOUT = _load("layout.json")
+DIMS = LAYOUT["dims"]
+
+_scope = ""  # 当前资产 id：零件名都以它开头，避免多件资产同名零件被 Blender 加上 ".001"（点号会被运行时吃掉）
+
+
+def obstacle(obstacle_id):
+    """布局里的一个障碍物：返回 (宽 x, 深 z, 高)。"""
+    o = next(o for o in LAYOUT["obstacles"] if o["id"] == obstacle_id)
+    r = o["rect"]
+    return (r["x1"] - r["x0"], r["z1"] - r["z0"], o["height"])
+
+
+def reset():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+
+
+def begin(asset_id):
+    global _scope
+    _scope = asset_id
+
+
+def _srgb_to_linear(c):
+    c = c / 255.0
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+def pal(slot):
+    """色板槽位对应的材质。材质名 pal.<slot> 就是运行时认的全部信息；视口颜色只为预览。"""
+    if slot != "glow" and slot not in PALETTE["slots"]:
+        raise KeyError(f"unknown palette slot: {slot}")
+    name = "pal." + slot
+    m = bpy.data.materials.get(name)
+    if m is None:
+        m = bpy.data.materials.new(name)
+        src = PALETTE["flat"]["lampGlow"] if slot == "glow" else PALETTE["slots"][slot]["lit"]
+        r, g, b = (_srgb_to_linear(v) for v in src)
+        m.diffuse_color = (r, g, b, 1.0)
+    return m
+
+
+# ───────────── 网格收尾：材质、命名、平滑 ─────────────
+
+def smooth_by_angle(mesh, degrees=40.0):
+    """全部面平滑，夹角大于阈值的棱保持硬边。用 bmesh 自己做，不依赖某个版本的算子名。"""
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    lim = math.radians(degrees)
+    for f in bm.faces:
+        f.smooth = True
+    for e in bm.edges:
+        if len(e.link_faces) == 2:
+            e.smooth = e.calc_face_angle(0.0) <= lim
+        else:
+            e.smooth = False
+    bm.to_mesh(mesh)
+    bm.free()
+
+
+def _finish(o, name, slot, smooth=40.0):
+    o.name = f"{_scope}_{name}" if _scope else name
+    o.data.name = o.name
+    o.data.materials.clear()
+    o.data.materials.append(pal(slot))
+    if smooth:
+        smooth_by_angle(o.data, smooth)
+    return o
+
+
+def mesh_object(name, bm, slot, smooth=40.0):
+    """把 bmesh 变成一个挂在场景里的对象（调用者负责让 bm 的法线朝外）。"""
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    o = bpy.data.objects.new(name, mesh)
+    bpy.context.collection.objects.link(o)
+    return _finish(o, name, slot, smooth)
+
+
+def _select_only(o):
+    for ob in bpy.context.selected_objects:
+        ob.select_set(False)
+    bpy.context.view_layer.objects.active = o
+    o.select_set(True)
+
+
+def _apply_bevel(o, width, segments, harden=True, angle=50):
+    """倒角修改器 + 应用。harden_normals 让大平面的法线保持平整，只有倒角带是圆滑的。"""
+    if width <= 0:
+        return
+    _select_only(o)
+    for p in o.data.polygons:
+        p.use_smooth = True
+    mod = o.modifiers.new("bevel", "BEVEL")
+    mod.width = width
+    mod.segments = segments
+    mod.limit_method = "ANGLE"
+    mod.angle_limit = math.radians(angle)
+    mod.harden_normals = harden
+    bpy.ops.object.modifier_apply(modifier=mod.name)
+
+
+def _place(o, center, rot=(0.0, 0.0, 0.0)):
+    """先在原点旋转（度），再平移到 center，并把变换烘进网格。"""
+    _select_only(o)
+    o.rotation_euler = tuple(math.radians(a) for a in rot)
+    o.location = center
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=False)
+
+
+def _name_only(o, name, slot):
+    """倒角修改器已经写好了法线，这里只命名和换材质，不再重算平滑。"""
+    return _finish(o, name, slot, smooth=0)
+
+
+def rbox(name, size, center, slot, bevel=0.015, segments=2, rot=(0.0, 0.0, 0.0)):
+    """倒角盒。size = (x, y, z) 米，center 是盒子中心（Blender 坐标）；rot = 绕 X/Y/Z 的角度（度，传单个数表示绕 Z）。"""
+    if isinstance(rot, (int, float)):
+        rot = (0.0, 0.0, rot)
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, 0))
+    o = bpy.context.active_object
+    o.scale = size
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    _apply_bevel(o, min(bevel, min(size) * 0.45), segments)
+    _place(o, center, rot)
+    return _name_only(o, name, slot)
+
+
+def cyl(name, radius, height, center, slot, verts=20, bevel=0.01, radius_top=None, rot=(0.0, 0.0, 0.0)):
+    """圆柱或圆台（radius_top 不同于 radius 时），轴沿 Z；rot = 绕中心的欧拉角（度）。"""
+    bpy.ops.mesh.primitive_cone_add(vertices=verts, radius1=radius, radius2=radius if radius_top is None else radius_top, depth=height, location=(0, 0, 0))
+    o = bpy.context.active_object
+    _apply_bevel(o, min(bevel, radius * 0.45), 2, angle=50)
+    _place(o, center, rot)
+    return _name_only(o, name, slot)
+
+
+def lathe(name, profile, slot, steps=20, smooth=40.0):
+    """旋转体。profile 是 (半径, 高度) 的点列，从下到上；首尾半径为 0 时自动封口。"""
+    bm = bmesh.new()
+    rings = []
+    for r, z in profile:
+        if r <= 1e-6:
+            rings.append([bm.verts.new((0.0, 0.0, z))])
+        else:
+            rings.append([bm.verts.new((r * math.cos(2 * math.pi * i / steps), r * math.sin(2 * math.pi * i / steps), z)) for i in range(steps)])
+    for a, b in zip(rings, rings[1:]):
+        for i in range(steps):
+            j = (i + 1) % steps
+            if len(a) == 1 and len(b) == 1:
+                continue
+            if len(a) == 1:
+                bm.faces.new((a[0], b[i], b[j]))
+            elif len(b) == 1:
+                bm.faces.new((a[i], b[0], a[j]))
+            else:
+                bm.faces.new((a[i], b[i], b[j], a[j]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return mesh_object(name, bm, slot, smooth)
+
+
+def blob(name, radius, center, slot, scale=(1, 1, 1), subdiv=2, bump=0.0, seed=0, rot=(0, 0, 0), mix=None, smooth=60.0):
+    """球体（icosphere）。scale 压扁/拉长；bump 是顶点沿半径的伪随机起伏（占半径的比例，函数固定→每次构建一样）；
+    mix = (槽位, 比例) 时按面哈希把一部分面换成另一种材质。rot = 欧拉角（度）。"""
+    bm = bmesh.new()
+    bmesh.ops.create_icosphere(bm, subdivisions=subdiv, radius=radius)
+    if bump:
+        for i, v in enumerate(bm.verts):  # 每个顶点一个固定的伪随机起伏：团簇的"小花"感
+            h = math.modf(abs(math.sin(i * 12.9898 + seed * 78.233) * 43758.5453))[0] - 0.5
+            v.co *= 1.0 + bump * 2 * h
+    for v in bm.verts:
+        v.co = Vector((v.co.x * scale[0], v.co.y * scale[1], v.co.z * scale[2]))
+    bmesh.ops.rotate(bm, verts=bm.verts, cent=(0, 0, 0), matrix=Euler(tuple(math.radians(a) for a in rot)).to_matrix())
+    bmesh.ops.translate(bm, verts=bm.verts, vec=center)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    o = mesh_object(name, bm, slot, smooth)
+    if mix:
+        # 按面心沿一个固定方向的位置分区：该方向一侧的面换成另一种材质（比例 mix[1]），得到整片的颜色渐变而不是碎斑
+        o.data.materials.append(pal(mix[0]))
+        d = Vector((0.5, -0.4, 0.8)).normalized()
+        cs = sorted(((p.center - Vector(center)).dot(d), p.index) for p in o.data.polygons)
+        for _, idx in cs[int(len(cs) * (1 - mix[1])):]:
+            o.data.polygons[idx].material_index = 1
+    return o
+
+
+def tube(name, pts, rx, ry, slot, seg=8, smooth=50.0, caps=True, ref=(0, 0, 1)):
+    """沿折线 pts 扫出的圆（椭圆）截面管，用于弯的细长零件（椅背横梁、托架）。
+    n = 切线 × ref，b = n × 切线；rx 沿 n，ry 沿 b。ref 要选成永远不与路径平行的方向，否则截面会翻转。"""
+    bm = bmesh.new()
+    pts = [Vector(p) for p in pts]
+    rings = []
+    for i, p in enumerate(pts):
+        t = (pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]).normalized()
+        n = t.cross(Vector(ref)).normalized()
+        b = n.cross(t).normalized()
+        rings.append([bm.verts.new(p + n * (rx * math.cos(2 * math.pi * k / seg)) + b * (ry * math.sin(2 * math.pi * k / seg))) for k in range(seg)])
+    for a, b in zip(rings, rings[1:]):
+        for k in range(seg):
+            bm.faces.new((a[k], a[(k + 1) % seg], b[(k + 1) % seg], b[k]))
+    if caps:
+        bm.faces.new(rings[0][::-1])
+        bm.faces.new(rings[-1])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return mesh_object(name, bm, slot, smooth)
+
+
+def extrude_profile(name, poly, thickness, slot, center=0.0, bevel=0.008):
+    """把 (y, z) 平面里的多边形（顶点按逆时针给）沿 X 挤出成厚 thickness 的实体，中心在 x = center；用于托架。"""
+    bm = bmesh.new()
+    lo, hi = center - thickness / 2, center + thickness / 2
+    a = [bm.verts.new((lo, y, z)) for y, z in poly]
+    b = [bm.verts.new((hi, y, z)) for y, z in poly]
+    n = len(poly)
+    bm.faces.new(a[::-1])
+    bm.faces.new(b)
+    for i in range(n):
+        j = (i + 1) % n
+        bm.faces.new((a[i], a[j], b[j], b[i]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+    o = bpy.data.objects.new(name, mesh)
+    bpy.context.collection.objects.link(o)
+    _apply_bevel(o, bevel, 2, angle=50)
+    return _name_only(o, name, slot)
+
+
+def nocast(name):
+    """薄零件（厚度 < 2 cm）的对象名：以 _nocast 结尾，运行时不投影。"""
+    return name + NOCAST
+
+
+def asset(asset_id, parts):
+    """把零件挂到一个以资产 id 命名的空物体下（它在 GLB 里就是这件资产的根节点，位于原点）。"""
+    root = bpy.data.objects.new(asset_id, None)
+    bpy.context.collection.objects.link(root)
+    for p in parts:
+        p.parent = root
+    return root
+
+
+# ───────────── 量取 ─────────────
+
+def measure(root):
+    """资产的包围盒（Blender 坐标）、三角面数、用到的槽位。"""
+    lo = Vector((1e9, 1e9, 1e9))
+    hi = Vector((-1e9, -1e9, -1e9))
+    tris = 0
+    slots = set()
+    deps = bpy.context.evaluated_depsgraph_get()
+    for o in root.children_recursive:
+        if o.type != "MESH":
+            continue
+        ev = o.evaluated_get(deps)
+        mesh = ev.to_mesh()
+        mesh.calc_loop_triangles()
+        tris += len(mesh.loop_triangles)
+        for v in mesh.vertices:
+            w = o.matrix_world @ v.co
+            lo = Vector((min(lo.x, w.x), min(lo.y, w.y), min(lo.z, w.z)))
+            hi = Vector((max(hi.x, w.x), max(hi.y, w.y), max(hi.z, w.z)))
+        for m in o.data.materials:
+            slots.add(m.name.removeprefix("pal."))
+        ev.to_mesh_clear()
+    return {"min": list(lo), "max": list(hi), "triangles": tris, "slots": sorted(slots)}
+
+
+def signed_volume(o):
+    """网格有向体积（Blender 坐标）。> 0 表示三角面绕向朝外。"""
+    mesh = o.data
+    mesh.calc_loop_triangles()
+    vol = 0.0
+    for t in mesh.loop_triangles:
+        a, b, c = (o.matrix_world @ mesh.vertices[i].co for i in t.vertices)
+        vol += a.dot(b.cross(c)) / 6.0
+    return vol
+
+
+def check(root):
+    """逐零件的自检，返回问题列表：非流形边（零件必须是封闭实体）、有向体积 ≤ 0（法线朝内）、
+    包围盒最薄处 < 2 cm 却没有 _nocast 后缀、材质不是 pal.*。"""
+    issues = []
+    for o in root.children_recursive:
+        if o.type != "MESH":
+            continue
+        bm = bmesh.new()
+        bm.from_mesh(o.data)
+        bad = sum(1 for e in bm.edges if len(e.link_faces) != 2)
+        bm.free()
+        if bad:
+            issues.append(f"{o.name}: {bad} non-manifold edges")
+        if signed_volume(o) <= 0:
+            issues.append(f"{o.name}: signed volume <= 0 (normals inward?)")
+        d = o.dimensions
+        if min(d) < 0.0199 and not o.name.endswith(NOCAST):
+            issues.append(f"{o.name}: thinner than 2 cm ({min(d) * 100:.1f} cm) but not {NOCAST}")
+        for m in o.data.materials:
+            if not m.name.startswith("pal."):
+                issues.append(f"{o.name}: material {m.name} is not pal.*")
+    return issues
+
+
+def to_gltf_box(m):
+    """Blender (x, y, z；Z 向上，正面 -Y) → glTF (x, y, z；Y 向上，正面 +Z)：(x, z, -y)。"""
+    (x0, y0, z0), (x1, y1, z1) = m["min"], m["max"]
+    return {"min": [x0, z0, -y1], "max": [x1, z1, -y0]}
+
+
+def export_glb(path, roots):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    bpy.ops.object.select_all(action="DESELECT")
+    for r in roots:
+        r.select_set(True)
+        for o in r.children_recursive:
+            o.select_set(True)
+    bpy.ops.export_scene.gltf(
+        filepath=path,
+        export_format="GLB",
+        use_selection=True,
+        export_apply=True,
+        export_yup=True,
+        export_texcoords=False,
+        export_normals=True,
+        export_materials="EXPORT",
+        export_image_format="NONE",
+        export_cameras=False,
+        export_lights=False,
+        export_animations=False,
+        export_skins=False,
+        export_morph=False,
+    )

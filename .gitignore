@@ -3,3 +3,5 @@ dist/
 shots/
 .DS_Store
 *.blend1
+blender/out/
+__pycache__/

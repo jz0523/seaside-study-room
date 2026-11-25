@@ -1,0 +1,1013 @@
+{
+  "dims": {
+    "wallThickness": 0.2,
+    "playerRadius": 0.25,
+    "avatarHeight": 1.4,
+    "eyeStand": 1.25,
+    "eyeSeatOffset": 0.62,
+    "seatHeight": 0.4,
+    "tableHeight": 0.66,
+    "ceilingSlab": 0.2
+  },
+  "shore": {
+    "apronY": -0.03,
+    "apronZ": 10.6,
+    "slope": 0.045,
+    "shorelineZ": 14,
+    "floorMin": -3,
+    "centerX": 11.5
+  },
+  "rooms": [
+    {
+      "id": "library",
+      "rect": {
+        "x0": 0,
+        "z0": 0,
+        "x1": 14,
+        "z1": 10
+      },
+      "ceiling": 3.6
+    },
+    {
+      "id": "lounge",
+      "rect": {
+        "x0": 14,
+        "z0": 0,
+        "x1": 23,
+        "z1": 6.5
+      },
+      "ceiling": 3.6
+    },
+    {
+      "id": "terrace",
+      "rect": {
+        "x0": 14,
+        "z0": 6.5,
+        "x1": 23,
+        "z1": 10
+      },
+      "ceiling": null
+    }
+  ],
+  "walls": [
+    {
+      "id": "lib-n",
+      "axis": "x",
+      "at": 0,
+      "from": 0,
+      "to": 14,
+      "height": 3.6,
+      "openings": []
+    },
+    {
+      "id": "lib-w",
+      "axis": "z",
+      "at": 0,
+      "from": 0,
+      "to": 10,
+      "height": 3.6,
+      "openings": []
+    },
+    {
+      "id": "lib-s",
+      "axis": "x",
+      "at": 10,
+      "from": 0,
+      "to": 14,
+      "height": 3.6,
+      "openings": [
+        {
+          "kind": "window",
+          "from": 0.7,
+          "to": 3.3,
+          "sill": 0.7,
+          "head": 3
+        },
+        {
+          "kind": "window",
+          "from": 4,
+          "to": 6.6,
+          "sill": 0.7,
+          "head": 3
+        },
+        {
+          "kind": "window",
+          "from": 7.4,
+          "to": 10,
+          "sill": 0.7,
+          "head": 3
+        },
+        {
+          "kind": "window",
+          "from": 10.7,
+          "to": 13.3,
+          "sill": 0.7,
+          "head": 3
+        }
+      ]
+    },
+    {
+      "id": "mid",
+      "axis": "z",
+      "at": 14,
+      "from": 0,
+      "to": 10,
+      "height": 3.6,
+      "openings": [
+        {
+          "kind": "door",
+          "from": 3.5,
+          "to": 5.9,
+          "sill": 0,
+          "head": 2.4
+        },
+        {
+          "kind": "window",
+          "from": 7.2,
+          "to": 9.4,
+          "sill": 0.9,
+          "head": 3
+        }
+      ]
+    },
+    {
+      "id": "lounge-n",
+      "axis": "x",
+      "at": 0,
+      "from": 14,
+      "to": 23,
+      "height": 3.6,
+      "openings": []
+    },
+    {
+      "id": "lounge-e",
+      "axis": "z",
+      "at": 23,
+      "from": 0,
+      "to": 6.5,
+      "height": 3.6,
+      "openings": []
+    },
+    {
+      "id": "lounge-s",
+      "axis": "x",
+      "at": 6.5,
+      "from": 14,
+      "to": 23,
+      "height": 3.6,
+      "openings": [
+        {
+          "kind": "window",
+          "from": 14.3,
+          "to": 17.4,
+          "sill": 0.05,
+          "head": 3.2
+        },
+        {
+          "kind": "door",
+          "from": 17.5,
+          "to": 19.5,
+          "sill": 0,
+          "head": 2.6
+        },
+        {
+          "kind": "window",
+          "from": 19.6,
+          "to": 22.7,
+          "sill": 0.05,
+          "head": 3.2
+        }
+      ]
+    },
+    {
+      "id": "rail-s",
+      "axis": "x",
+      "at": 10,
+      "from": 14,
+      "to": 23,
+      "height": 0.6,
+      "openings": [
+        {
+          "kind": "window",
+          "from": 14.13,
+          "to": 15.87,
+          "sill": 0.05,
+          "head": 0.52
+        },
+        {
+          "kind": "window",
+          "from": 15.93,
+          "to": 17.67,
+          "sill": 0.05,
+          "head": 0.52
+        },
+        {
+          "kind": "window",
+          "from": 17.73,
+          "to": 19.47,
+          "sill": 0.05,
+          "head": 0.52
+        },
+        {
+          "kind": "window",
+          "from": 19.53,
+          "to": 20.67,
+          "sill": 0.05,
+          "head": 0.52
+        },
+        {
+          "kind": "window",
+          "from": 20.73,
+          "to": 22.87,
+          "sill": 0.05,
+          "head": 0.52
+        }
+      ],
+      "finish": "rail"
+    },
+    {
+      "id": "rail-e",
+      "axis": "z",
+      "at": 23,
+      "from": 6.5,
+      "to": 10,
+      "height": 0.6,
+      "openings": [
+        {
+          "kind": "window",
+          "from": 6.63,
+          "to": 8.22,
+          "sill": 0.05,
+          "head": 0.52
+        },
+        {
+          "kind": "window",
+          "from": 8.28,
+          "to": 9.87,
+          "sill": 0.05,
+          "head": 0.52
+        }
+      ],
+      "finish": "rail"
+    }
+  ],
+  "obstacles": [
+    {
+      "id": "counter-window",
+      "kind": "counter",
+      "rect": {
+        "x0": 0.8,
+        "z0": 9.25,
+        "x1": 13.2,
+        "z1": 9.9
+      },
+      "height": 0.66
+    },
+    {
+      "id": "table-a",
+      "kind": "table",
+      "rect": {
+        "x0": 2.8,
+        "z0": 4.45,
+        "x1": 6.4,
+        "z1": 5.55
+      },
+      "height": 0.66
+    },
+    {
+      "id": "table-b",
+      "kind": "table",
+      "rect": {
+        "x0": 7.6,
+        "z0": 4.45,
+        "x1": 11.2,
+        "z1": 5.55
+      },
+      "height": 0.66
+    },
+    {
+      "id": "side-table",
+      "kind": "table",
+      "rect": {
+        "x0": 1.9,
+        "z0": 2.25,
+        "x1": 2.5,
+        "z1": 2.85
+      },
+      "height": 0.5
+    },
+    {
+      "id": "bookshelf",
+      "kind": "shelf",
+      "rect": {
+        "x0": 0.1,
+        "z0": 0.1,
+        "x1": 13.6,
+        "z1": 0.55
+      },
+      "height": 3.5
+    },
+    {
+      "id": "bookshelf-west",
+      "kind": "shelf",
+      "rect": {
+        "x0": 0.1,
+        "z0": 0.55,
+        "x1": 0.55,
+        "z1": 1.9
+      },
+      "height": 3.5
+    },
+    {
+      "id": "tea-counter",
+      "kind": "counter",
+      "rect": {
+        "x0": 15,
+        "z0": 0.1,
+        "x1": 18,
+        "z1": 0.7
+      },
+      "height": 0.9
+    },
+    {
+      "id": "sofa-a",
+      "kind": "sofa",
+      "rect": {
+        "x0": 18.1,
+        "z0": 0.2,
+        "x1": 20.1,
+        "z1": 1.1
+      },
+      "height": 0.75
+    },
+    {
+      "id": "sofa-b",
+      "kind": "sofa",
+      "rect": {
+        "x0": 14.2,
+        "z0": 1.2,
+        "x1": 15.1,
+        "z1": 3.2
+      },
+      "height": 0.75
+    },
+    {
+      "id": "bar-counter",
+      "kind": "counter",
+      "rect": {
+        "x0": 19.9,
+        "z0": 5.95,
+        "x1": 22.6,
+        "z1": 6.3
+      },
+      "height": 0.95
+    },
+    {
+      "id": "lounger-1",
+      "kind": "lounger",
+      "rect": {
+        "x0": 14.85,
+        "z0": 7.5,
+        "x1": 15.549999999999999,
+        "z1": 9.4
+      },
+      "height": 0.35
+    },
+    {
+      "id": "lounger-2",
+      "kind": "lounger",
+      "rect": {
+        "x0": 16.549999999999997,
+        "z0": 7.5,
+        "x1": 17.25,
+        "z1": 9.4
+      },
+      "height": 0.35
+    },
+    {
+      "id": "lounger-3",
+      "kind": "lounger",
+      "rect": {
+        "x0": 21.049999999999997,
+        "z0": 7.5,
+        "x1": 21.75,
+        "z1": 9.4
+      },
+      "height": 0.35
+    },
+    {
+      "id": "planter",
+      "kind": "planter",
+      "rect": {
+        "x0": 22.2,
+        "z0": 6.8,
+        "x1": 22.7,
+        "z1": 7.3
+      },
+      "height": 0.9
+    }
+  ],
+  "seats": [
+    {
+      "id": "win-1",
+      "kind": "study",
+      "group": "win",
+      "fixture": "chairLow",
+      "pos": {
+        "x": 1.45,
+        "z": 8.85
+      },
+      "yaw": 0,
+      "approach": {
+        "x": 1.45,
+        "z": 8.2
+      },
+      "seatHeight": 0.4
+    },
+    {
+      "id": "win-2",
+      "kind": "study",
+      "group": "win",
+      "fixture": "chairLow",
+      "pos": {
+        "x": 2.55,
+        "z": 8.85
+      },
+      "yaw": 0,
+      "approach": {
+        "x": 2.55,
+        "z": 8.2
+      },
+      "seatHeight": 0.4
+    },
+    {
+      "id": "win-3",
+      "kind": "study",
+      "group": "win",
+      "fixture": "chairLow",
+      "pos": {
+        "x": 4.75,
+        "z": 8.85
+      },
+      "yaw": 0,
+      "approach": {
+        "x": 4.75,
+        "z": 8.2
+      },
+      "seatHeight": 0.4
+    },
+    {
+      "id": "win-4",
+      "kind": "study",
+      "group": "win",
+      "fixture": "chairLow",
+      "pos": {
+        "x": 5.85,
+        "z": 8.85
+      },
+      "yaw": 0,
+      "approach": {
+        "x": 5.85,
+        "z": 8.2
+      },
+      "seatHeight": 0.4
+    },
+    {
+      "id": "win-5",
+      "kind": "study",
+      "group": "win",
+      "fixture": "chairLow",
+      "pos": {
+        "x": 8.15,
+        "z": 8.85
+      },
+      "yaw": 0,
+      "approach": {
+        "x": 8.15,
+        "z": 8.2
+      },
+      "seatHeight": 0.4
+    },
+    {
+      "id": "win-6",
+      "kind": "study",
+      "group": "win",
+      "fixture": "chairLow",
+      "pos": {
+        "x": 9.25,
+        "z": 8.85
+      },
+      "yaw": 0,
+      "approach": {
+        "x": 9.25,
+        "z": 8.2
+      },
+      "seatHeight": 0.4
+    },
+    {
+      "id": "win-7",
+      "kind": "study",
+      "group": "win",
+      "fixture": "chairLow",
+      "pos": {
+        "x": 11.45,
+        "z": 8.85
+      },
+      "yaw": 0,
+      "approach": {
+        "x": 11.45,
+        "z": 8.2
+      },
+      "seatHeight": 0.4
+    },
+    {
+      "id": "win-8",
+      "kind": "study",
+      "group": "win",
+      "fixture": "chairLow",
+      "pos": {
+        "x": 12.55,
+        "z": 8.85
+      },
+      "yaw": 0,
+      "approach": {
+        "x": 12.55,
+        "z": 8.2
+      },
+      "seatHeight": 0.4
+    },
+    {
+      "id": "tblA-n-1",
+      "kind": "study",
+      "group": "tblA",
+      "fixture": "chair",
+      "pos": {
+        "x": 3.4,
+        "z": 4.05
+      },
+      "yaw": 0,
+      "approach": {
+        "x": 3.4,
+        "z": 3.45
+      },
+      "seatHeight": 0.4
+    },
+    {
+      "id": "tblA-s-1",
+      "kind": "study",
+      "group": "tblA",
+      "fixture": "chair",
+      "pos": {
+        "x": 3.4,
+        "z": 5.95
+      },
+      "yaw": 3.141592653589793,
+      "approach": {
+        "x": 3.4,
+        "z": 6.55
+      },
+      "seatHeight": 0.4
+    },
+    {
+      "id": "tblA-n-2",
+      "kind": "study",
+      "group": "tblA",
+      "fixture": "chair",
+      "pos": {
+        "x": 4.6,
+        "z": 4.05
+      },
+      "yaw": 0,
+      "approach": {
+        "x": 4.6,
+        "z": 3.45
+      },
+      "seatHeight": 0.4
+    },
+    {
+      "id": "tblA-s-2",
+      "kind": "study",
+      "group": "tblA",
+      "fixture": "chair",
+      "pos": {
+        "x": 4.6,
+        "z": 5.95
+      },
+      "yaw": 3.141592653589793,
+      "approach": {
+        "x": 4.6,
+        "z": 6.55
+      },
+      "seatHeight": 0.4
+    },
+    {
+      "id": "tblA-n-3",
+      "kind": "study",
+      "group": "tblA",
+      "fixture": "chair",
+      "pos": {
+        "x": 5.8,
+        "z": 4.05
+      },
+      "yaw": 0,
+      "approach": {
+        "x": 5.8,
+        "z": 3.45
+      },
+      "seatHeight": 0.4
+    },
+    {
+      "id": "tblA-s-3",
+      "kind": "study",
+      "group": "tblA",
+      "fixture": "chair",
+      "pos": {
+        "x": 5.8,
+        "z": 5.95
+      },
+      "yaw": 3.141592653589793,
+      "approach": {
+        "x": 5.8,
+        "z": 6.55
+      },
+      "seatHeight": 0.4
+    },
+    {
+      "id": "tblB-n-1",
+      "kind": "study",
+      "group": "tblB",
+      "fixture": "chair",
+      "pos": {
+        "x": 8.2,
+        "z": 4.05
+      },
+      "yaw": 0,
+      "approach": {
+        "x": 8.2,
+        "z": 3.45
+      },
+      "seatHeight": 0.4
+    },
+    {
+      "id": "tblB-s-1",
+      "kind": "study",
+      "group": "tblB",
+      "fixture": "chair",
+      "pos": {
+        "x": 8.2,
+        "z": 5.95
+      },
+      "yaw": 3.141592653589793,
+      "approach": {
+        "x": 8.2,
+        "z": 6.55
+      },
+      "seatHeight": 0.4
+    },
+    {
+      "id": "tblB-n-2",
+      "kind": "study",
+      "group": "tblB",
+      "fixture": "chair",
+      "pos": {
+        "x": 9.4,
+        "z": 4.05
+      },
+      "yaw": 0,
+      "approach": {
+        "x": 9.4,
+        "z": 3.45
+      },
+      "seatHeight": 0.4
+    },
+    {
+      "id": "tblB-s-2",
+      "kind": "study",
+      "group": "tblB",
+      "fixture": "chair",
+      "pos": {
+        "x": 9.4,
+        "z": 5.95
+      },
+      "yaw": 3.141592653589793,
+      "approach": {
+        "x": 9.4,
+        "z": 6.55
+      },
+      "seatHeight": 0.4
+    },
+    {
+      "id": "tblB-n-3",
+      "kind": "study",
+      "group": "tblB",
+      "fixture": "chair",
+      "pos": {
+        "x": 10.6,
+        "z": 4.05
+      },
+      "yaw": 0,
+      "approach": {
+        "x": 10.6,
+        "z": 3.45
+      },
+      "seatHeight": 0.4
+    },
+    {
+      "id": "tblB-s-3",
+      "kind": "study",
+      "group": "tblB",
+      "fixture": "chair",
+      "pos": {
+        "x": 10.6,
+        "z": 5.95
+      },
+      "yaw": 3.141592653589793,
+      "approach": {
+        "x": 10.6,
+        "z": 6.55
+      },
+      "seatHeight": 0.4
+    },
+    {
+      "id": "read-w",
+      "kind": "study",
+      "group": "read",
+      "fixture": "armchair",
+      "pos": {
+        "x": 1.2,
+        "z": 2.55
+      },
+      "yaw": 1.5707963267948966,
+      "approach": {
+        "x": 0.6,
+        "z": 2.55
+      },
+      "seatHeight": 0.4
+    },
+    {
+      "id": "read-e",
+      "kind": "study",
+      "group": "read",
+      "fixture": "armchair",
+      "pos": {
+        "x": 3.2,
+        "z": 2.55
+      },
+      "yaw": -1.5707963267948966,
+      "approach": {
+        "x": 3.8,
+        "z": 2.55
+      },
+      "seatHeight": 0.4
+    },
+    {
+      "id": "read-n",
+      "kind": "study",
+      "group": "read",
+      "fixture": "armchair",
+      "pos": {
+        "x": 2.2,
+        "z": 1.55
+      },
+      "yaw": 0,
+      "approach": {
+        "x": 2.2,
+        "z": 0.95
+      },
+      "seatHeight": 0.4
+    },
+    {
+      "id": "read-s",
+      "kind": "study",
+      "group": "read",
+      "fixture": "armchair",
+      "pos": {
+        "x": 2.2,
+        "z": 3.55
+      },
+      "yaw": 3.141592653589793,
+      "approach": {
+        "x": 2.2,
+        "z": 4.15
+      },
+      "seatHeight": 0.4
+    },
+    {
+      "id": "sofaA-1",
+      "kind": "rest",
+      "group": "sofaA",
+      "fixture": "sofa",
+      "pos": {
+        "x": 18.6,
+        "z": 0.75
+      },
+      "yaw": 0,
+      "approach": {
+        "x": 18.6,
+        "z": 1.55
+      },
+      "seatHeight": 0.38
+    },
+    {
+      "id": "sofaA-2",
+      "kind": "rest",
+      "group": "sofaA",
+      "fixture": "sofa",
+      "pos": {
+        "x": 19.6,
+        "z": 0.75
+      },
+      "yaw": 0,
+      "approach": {
+        "x": 19.6,
+        "z": 1.55
+      },
+      "seatHeight": 0.38
+    },
+    {
+      "id": "sofaB-1",
+      "kind": "rest",
+      "group": "sofaB",
+      "fixture": "sofa",
+      "pos": {
+        "x": 14.65,
+        "z": 1.7
+      },
+      "yaw": 1.5707963267948966,
+      "approach": {
+        "x": 15.55,
+        "z": 1.7
+      },
+      "seatHeight": 0.38
+    },
+    {
+      "id": "sofaB-2",
+      "kind": "rest",
+      "group": "sofaB",
+      "fixture": "sofa",
+      "pos": {
+        "x": 14.65,
+        "z": 2.7
+      },
+      "yaw": 1.5707963267948966,
+      "approach": {
+        "x": 15.55,
+        "z": 2.7
+      },
+      "seatHeight": 0.38
+    },
+    {
+      "id": "bean-1",
+      "kind": "rest",
+      "group": "bean",
+      "fixture": "bean",
+      "pos": {
+        "x": 18.5,
+        "z": 4.4
+      },
+      "yaw": 0,
+      "approach": {
+        "x": 18.5,
+        "z": 3.8
+      },
+      "seatHeight": 0.25
+    },
+    {
+      "id": "bean-2",
+      "kind": "rest",
+      "group": "bean",
+      "fixture": "bean",
+      "pos": {
+        "x": 16.6,
+        "z": 4.9
+      },
+      "yaw": 0,
+      "approach": {
+        "x": 16.6,
+        "z": 4.3
+      },
+      "seatHeight": 0.25
+    },
+    {
+      "id": "stool-1",
+      "kind": "rest",
+      "group": "stool",
+      "fixture": "stool",
+      "pos": {
+        "x": 20.4,
+        "z": 5.55
+      },
+      "yaw": 0,
+      "approach": {
+        "x": 20.4,
+        "z": 4.95
+      },
+      "seatHeight": 0.62
+    },
+    {
+      "id": "stool-2",
+      "kind": "rest",
+      "group": "stool",
+      "fixture": "stool",
+      "pos": {
+        "x": 21.25,
+        "z": 5.55
+      },
+      "yaw": 0,
+      "approach": {
+        "x": 21.25,
+        "z": 4.95
+      },
+      "seatHeight": 0.62
+    },
+    {
+      "id": "stool-3",
+      "kind": "rest",
+      "group": "stool",
+      "fixture": "stool",
+      "pos": {
+        "x": 22.1,
+        "z": 5.55
+      },
+      "yaw": 0,
+      "approach": {
+        "x": 22.1,
+        "z": 4.95
+      },
+      "seatHeight": 0.62
+    },
+    {
+      "id": "lounger-1",
+      "kind": "rest",
+      "group": "lounger",
+      "fixture": "lounger",
+      "pos": {
+        "x": 15.2,
+        "z": 8.3
+      },
+      "yaw": 0,
+      "approach": {
+        "x": 15.95,
+        "z": 8.3
+      },
+      "seatHeight": 0.3
+    },
+    {
+      "id": "lounger-2",
+      "kind": "rest",
+      "group": "lounger",
+      "fixture": "lounger",
+      "pos": {
+        "x": 16.9,
+        "z": 8.3
+      },
+      "yaw": 0,
+      "approach": {
+        "x": 17.65,
+        "z": 8.3
+      },
+      "seatHeight": 0.3
+    },
+    {
+      "id": "lounger-3",
+      "kind": "rest",
+      "group": "lounger",
+      "fixture": "lounger",
+      "pos": {
+        "x": 21.4,
+        "z": 8.3
+      },
+      "yaw": 0,
+      "approach": {
+        "x": 20.65,
+        "z": 8.3
+      },
+      "seatHeight": 0.3
+    }
+  ],
+  "spots": [
+    {
+      "id": "tea",
+      "stand": {
+        "x": 16.5,
+        "z": 1.25
+      },
+      "yaw": 3.141592653589793
+    },
+    {
+      "id": "wall",
+      "stand": {
+        "x": 22.3,
+        "z": 3.25
+      },
+      "yaw": 1.5707963267948966
+    }
+  ],
+  "spawn": {
+    "pos": {
+      "x": 4,
+      "z": 7.4
+    },
+    "yaw": 0.95
+  }
+}

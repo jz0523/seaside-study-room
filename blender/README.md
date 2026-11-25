@@ -1,0 +1,41 @@
+# Blender 资产工具链
+
+只用 Blender 5.2 的命令行无界面模式（`C:\Program Files\Blender Foundation\Blender 5.2\blender.exe -b`），不开界面。
+
+```
+npm run exports                 # 重写 blender/palette.json 和 blender/layout.json（来自 palette.ts / layout.ts）
+npm run assets                  # 完整构建 → public/assets/models/furniture.glb + furniture.manifest.json（要提交的）
+npm run assets -- -- --only chair_spindle_low   # 单件迭代：写到 blender/out/furniture.partial.glb，不碰要提交的 GLB
+npm run assets -- -- --preview  # Workbench 预览图 → blender/out/preview/<id>.png、<id>_back.png、_lineup.png（已 git 忽略）
+node blender/inspect_glb.mjs public/assets/models/furniture.glb --nodes [--part <名字片段>]   # 检查 GLB 的 JSON/节点/包围盒
+```
+
+文件：`lib/kit.py`（建模工具）、`build_furniture.py`（七件资产 + 构建/预览入口）、`palette.json` / `layout.json`（生成物，`src/exports.test.ts` 校验它们与源码一致）。
+
+## 资产约定（Task 10 的资产门强制）
+
+- 没有贴图、图片、UV。颜色只通过材质名 `pal.<槽位>`（槽位在 `palette.json`）；特殊名 `pal.glow` = 亮着的灯泡，运行时用不受光的 `FLAT.lampGlow`，不投影。
+- 一个 GLB 里每件资产一个根节点，节点名 = 资产 id，位于原点（平移 0、旋转单位、缩放 1）。零件节点名 = `<资产id>_<零件名>`（避免同名被 Blender 加 `.001`）。
+- 原点在占地中心、地面高度（窗帘：下边缘中心，摆放时 y = 0.76）。单位米。
+- **不投影零件的标记：对象名以 `_nocast` 结尾**（节点名和网格名都带它）。不用 `.nocast`：Blender 导出 GLB 时保留点号（实测 `smoke_leg.x` 原样出现在节点名和网格名里），但 three.js 的 GLTFLoader 会经 `PropertyBinding.sanitizeNodeName` 把节点名里的 `. [ ] : /` 删掉，运行时 `spindle0.nocast` 会变成 `spindle0nocast`。Task 10 用 `node.name.endsWith("_nocast")`。
+- 每个零件是封闭实体，零件互相插入 ≥ 2 cm（或做成一个整体）；会投影的零件最薄 ≥ 2 cm，更薄的用 `_nocast`。`kit.check()` 在每次构建时检查非流形边、法线朝向（有向体积 > 0）、包围盒最薄处，失败则构建中止。
+- 大平面是平的（倒角修改器开 `harden_normals`，实测平面顶点法线精确为 (0,1,0)），倒角和圆柱是圆滑的。
+
+## 坐标
+
+Blender Z 向上、资产正面朝 −Y；导出器（`export_yup=True`）做 `(x, y, z)_blender → (x, z, −y)_gltf`：Blender −Y = glTF +Z。游戏里座位 yaw 0 面朝 +z（海），坐着的人看向 +Z，所以**椅背在 Blender +Y = glTF −Z**。证明：导出后椅子的顶梁（`chair_spindle_low_rail`）顶点范围 z ∈ [−0.220, −0.151]，整把椅子 z ∈ [−0.220, +0.200]，坐垫/正面在 +Z 侧。
+
+例外：`counter_window` 是贴墙家具，墙在海那一侧（+z），所以它的背板（靠墙）在 Blender −Y = glTF +Z，人坐的一侧是 glTF −Z；yaw 0 摆放即可。`curtain_l`：从房间里朝窗（朝 +z）看是左手边那幅，贴窗间墙的外缘在本地 +X，系带把中段束向 +X；`curtain_r` 是它在 Blender 里的镜像（外缘 −X）。
+
+## Blender 5.2 notes
+
+计划里的 `kit.py` 是按 4.x 写的。在 5.2.0 LTS（Python 3.13）上实测：
+
+- `bpy.ops.mesh.primitive_cube_add`、`primitive_cone_add`、`object.transform_apply`、`object.modifier_apply`、`export_scene.gltf`、`removeprefix` 都照常可用，计划里的 glTF 导出参数名（`export_yup`、`export_texcoords`、`export_normals`、`export_materials="EXPORT"`、`export_image_format="NONE"`、`export_apply`、`use_selection`、`export_cameras/lights/animations/skins/morph`）在 5.2 里全部存在、含义不变，无需改。
+- `export_image_format` 的枚举是 `AUTO/JPEG/WEBP/NONE`；`NONE` 之后 GLB 里 images/textures/samplers 都是 0，只有 `POSITION` 和 `NORMAL` 两个属性（没有 `TEXCOORD_0`）。`extensionsUsed` 为空。
+- 自动平滑：5.2 的 `bpy.ops.object` 里有 `shade_auto_smooth`、`shade_smooth_by_angle`（4.1 起的新算子名，旧的网格 `use_auto_smooth` 属性已没有），都要选中对象；这里一个都不用——`kit.smooth_by_angle()` 用 bmesh 逐边设 `edge.smooth`（夹角 > 阈值为硬边），不依赖版本。导出器按硬边拆顶点。
+- 倒角修改器属性（`width`、`segments`、`limit_method`、`angle_limit`、`harden_normals`）名字没变；`harden_normals` 需要先把多边形设为平滑（`polygon.use_smooth = True`）再应用，否则不起作用。应用后的自定义法线直接被导出器写出，不能再对该网格调 `smooth_by_angle`（会冲掉它）。
+- bmesh：`create_uvsphere` / `create_icosphere` 的参数 `radius` 是真正的半径；`bmesh.ops.solidify` 只往一侧加厚，窗帘改为自己沿 Y 偏移 ±1.25 cm 建前后两层（沿法线偏移在褶皱处会自相交）。
+- 材质：`m.diffuse_color` 只影响视口/Workbench 预览，不进 GLB 的颜色语义；GLB 里材质仍是默认 PBR 参数，运行时按材质名换成色板材质。
+- Workbench 在 `-b` 下可直接渲染（`scene.render.engine = "BLENDER_WORKBENCH"`），7 秒出全部 15 张图；`camera.data.angle` 是**弧度**（别再 `math.radians`）。
+- 对象名里的点号在导出器里不被改动，但运行时会被 three.js 删掉（见上）；重名会被 Blender 加 `.001`，所以零件名一律带资产 id 前缀。
