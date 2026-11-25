@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { FLAT } from "./palette";
-import { PAINT_GLSL, PAINT_UNIFORMS } from "./cel";
+import { PAINT_GLSL, PAINT_PIXEL_ANGLE, PAINT_UNIFORMS } from "./cel";
 import { STILL_T, type Animated } from "./clock";
 import { LAYOUT, SHORE } from "../layout";
 import { SEA_LEVEL, SHORE_GLSL, beachHeight, washAt } from "./shore";
@@ -640,7 +640,7 @@ void main() {
 	// 往干沙一侧是 SHORE_WET_SOFT（约 0.5 m）宽的柔和过渡，不是一条硬线（也就没有 1 像素的台阶）
 	float wet = 1.0 - smoothstep(SHORE_WET_MARGIN, SHORE_WET_MARGIN + SHORE_WET_SOFT, shoreFloor(vWorld.xz) - uLevel);
 	vec3 col = mix(uDry, uWet, wet);
-	float sandMod = (paintWash(vWorld.xz * 0.6) * uPaintAmt.x + paintGrain(gl_FragCoord.xy) * uPaintAmt.y) * uPaint;
+	float sandMod = (paintWashM(vWorld.xz * 0.6, 0.6 * paintMpp(vWorld, vec3(0.0, 1.0, 0.0))) * uPaintAmt.x + paintGrain(gl_FragCoord.xy) * uPaintAmt.y) * uPaint;
 	sandMod = min(sandMod, max(0.0, 0.97 / max(max(col.r, col.g), max(col.b, 0.004)) - 1.0)); // 干沙的 R 通道离 255 很近：只往暗处调
 	gl_FragColor = vec4(col * (1.0 + sandMod), 1.0);
 	#include <colorspace_fragment>
@@ -664,7 +664,16 @@ ${SHORE_GLSL}
 void main() {
 	float dist = distance(cameraPosition.xz, vWorld.xz);
 	float depth = uLevel - shoreFloor(vWorld.xz);
-	float fwD = max(fwidth(depth), 0.00001);
+	// 屏幕导数（fwidth）换成解析的像素足迹：同一机位、同一串 GL 命令，导数的末位会在两次渲染之间抖动，整片海面（浪线的抗锯齿）都依赖它，
+	// 门里的帧哈希确定性检查因此随机失败（见 cel.ts 的 paintMpp）。dzPx = 地面上一个像素在 z 方向走多少米（横向足迹 + 沿视线的拉长，两项相加，同 fwidth 的 |ddx| + |ddy|）
+	vec3 sv = vWorld - cameraPosition;
+	float sd3 = length(sv);
+	float shd = max(length(sv.xz), 1e-3);
+	float pxLat = sd3 * ${PAINT_PIXEL_ANGLE.toFixed(6)};
+	float pxAlong = sd3 * pxLat / max(abs(sv.y), 0.05);
+	float dzPx = (pxLat * abs(sv.x) + pxAlong * abs(sv.z)) / shd;
+	float dxPx = (pxLat * abs(sv.z) + pxAlong * abs(sv.x)) / shd;
+	float fwD = max(${SHORE.slope.toFixed(3)} * 1.3 * dzPx, 0.00001); // 水深沿 z 的坡度 × 像素足迹（1.3：扇贝边的起伏）
 	if (depth < -fwD) discard;                                  // 沙面露出水的地方（水线外侧多留约一个像素，用来和湿沙做抗锯齿混合）
 	float off = max(0.0, vWorld.z - SHORE_Z);                   // 离静水线多远（m）
 	// 由近到远：近岸浅青 → 青蓝 → 远处天蓝（参考图实测的三个色）。平滑过渡，不是色带。
@@ -690,7 +699,8 @@ void main() {
 	float cyc = (qy * ${WAVE_FREQ.toFixed(1)} - uTime * ${(WAVE_FREQ * 0.096).toFixed(2)} + n * 4.0 + und) / 6.2832;
 	float waveId = floor(cyc + 0.5);
 	float dc = cyc - waveId;                                    // 到浪峰的周期数，负 = 海一侧
-	float fw = max(fwidth(cyc), 0.0001);                        // 一个像素对应的周期数
+	float dqyPx = 40.0 / max(vWorld.z - 8.0, 3.0) / max(vWorld.z - 8.0, 3.0) * step(3.0, vWorld.z - 8.0) * dzPx; // qy 在一个像素里变多少
+	float fw = max(${(WAVE_FREQ * 1.2 / (2 * Math.PI)).toFixed(4)} * dqyPx, 0.0001);   // 一个像素对应的周期数（主项 WAVE_FREQ / 2π × dqy，1.2 倍补上噪声项）
 	float dpx = dc / fw;                                        // 到浪峰的像素数（带符号）
 	// 线宽（像素）：段（40–150 像素长，边缘由 smoothstep 收尖）× 细变化 × 稀疏（远处有的浪整条不画）× 远近
 	float segN = shoreNoise(vec2(qx * 0.16 + waveId * 13.7, waveId * 3.1));
@@ -724,14 +734,14 @@ void main() {
 	vec2 gf = fract(gc);
 	vec2 gcen = vec2(0.32 + 0.36 * shoreHash(gi + 17.3), 0.38 + 0.24 * shoreHash(gi + 41.7));
 	float gl = length((gf - gcen) / vec2(0.10 + 0.14 * shoreHash(gi + 7.7), 0.2));
-	float gaa = min(fwidth(gl), 0.6);
+	float gaa = min((0.5 * (abs(vWorld.x - ${SHORE.centerX.toFixed(1)}) * dqyPx + qy * dxPx) / 0.17 + 3.0 * dqyPx / 0.2), 0.6);
 	float dab = (1.0 - smoothstep(1.0 - gaa, 1.0 + gaa, gl)) * step(shoreHash(gi), ${GLINT_DENSITY.toFixed(2)} * path);
 	float glint = dab * step(26.0, off) * smoothstep(0.14, 0.40, qy) * (1.0 - smoothstep(0.7, 1.4, qy));
 	col = mix(col, uGlint, glint);
 	// 纸纹：白沫和反光的通道离 255 只有几级，纸纹在它们上面只许往暗处调（和 cel 材质同一个上限 0.97）
 	float seaMod = min(paintGrain(gl_FragCoord.xy) * uPaintAmt.y * uPaint, max(0.0, 0.97 / max(max(col.r, col.g), max(col.b, 0.004)) - 1.0));
 	// 水线的抗锯齿：水线两侧各约半个像素，从海混到下面的湿沙（和沙着色器同一个颜色、同一层纸）；海面本身只留到水线外侧一个像素
-	float sandMod = (paintWash(vWorld.xz * 0.6) * uPaintAmt.x + paintGrain(gl_FragCoord.xy) * uPaintAmt.y) * uPaint;
+	float sandMod = (paintWashM(vWorld.xz * 0.6, 0.6 * paintMpp(vWorld, vec3(0.0, 1.0, 0.0))) * uPaintAmt.x + paintGrain(gl_FragCoord.xy) * uPaintAmt.y) * uPaint;
 	sandMod = min(sandMod, max(0.0, 0.97 / max(max(uWet.r, uWet.g), max(uWet.b, 0.004)) - 1.0));
 	gl_FragColor = vec4(mix(uWet * (1.0 + sandMod), col * (1.0 + seaMod), smoothstep(-fwD * 0.5, fwD * 0.5, depth)), 1.0);
 	#include <colorspace_fragment>

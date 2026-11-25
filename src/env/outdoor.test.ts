@@ -431,7 +431,7 @@ describe("sky and cloud shaders", () => {
     expect(SKY_FRAG.startsWith("\n#include <common>")).toBe(true);
     expect(SKY_FRAG).toContain("#include <colorspace_fragment>");
     expect(SKY_FRAG).toContain("col * (1.0 + skyMod * uPaint)");
-    expect(SKY_FRAG).toContain("float paintWash(vec2 q)"); // 拼接了共用的 PAINT_GLSL
+    expect(SKY_FRAG).toContain("float paintWashM(vec2 q, float mpp)"); // 拼接了共用的 PAINT_GLSL
     // 渐变在窗里能看到的仰角范围里走完（坐在长桌位量到窗上沿是 12.8°）：k 在 2° 约 0.18（近地平线仍然很浅），6° 约 0.47，12° 约 0.84，13° 起 0.88
     expect(SKY_FRAG).toContain("* pow(clamp(dir.y / 0.22, 0.0, 1.0), 0.85)");
     const k = (deg: number) => 0.88 * Math.pow(Math.min(1, Math.sin((deg * Math.PI) / 180) / 0.22), 0.85);
@@ -579,7 +579,8 @@ describe("sand and sea", () => {
   it("both shaders use the shared shoreline, end in the colour-space conversion, gate paint by uPaint and have no sin() hash", () => {
     for (const src of [SAND_FRAG, SEA_FRAG]) {
       expect(src).toContain("float shoreFloor(vec2 xz)");
-      expect(src).toContain("float paintWash(vec2 q)");
+      expect(src).toContain("float paintWashM(vec2 q, float mpp)");
+      expect(src).toContain("paintMpp(vWorld, vec3(0.0, 1.0, 0.0))"); // 晕染的淡出用解析的像素足迹
       expect(src).toContain("#include <colorspace_fragment>");
       expect(src).not.toMatch(/sin\s*\(dot/);
     }
@@ -592,20 +593,27 @@ describe("sand and sea", () => {
     expect(SEA_FRAG).toContain("smoothstep(-fwD * 0.5, fwD * 0.5, depth)");
     expect(SEA_FRAG.match(/float fwD = /g)).toHaveLength(1);
   });
-  it("the sea edges are anti-aliased with screen-space derivatives: foam bands, crests, dark strokes and glints have no hard step()", () => {
-    // 水边的两条沫带：smoothstep over fwidth(depth)；宽度 = 原宽（0.045 / 0.018）× 0 到 1.5 的沿岸噪声，有断口，比一像素窄时淡出
-    expect(SEA_FRAG).toContain("float fwD = max(fwidth(depth), 0.00001);");
+  it("sand and sea use no screen-space derivatives at all (their last bit jitters between two renders of the same frozen frame and flipped single pixels in the gate's determinism check)", () => {
+    for (const src of [SAND_FRAG, SEA_FRAG]) {
+      const code = src.replace(/\/\/.*$/gm, ""); // 注释里可以提到 fwidth
+      expect(code).not.toMatch(/\b(fwidth|dFdx|dFdy)\b/);
+      expect(src).not.toContain("paintWash(");
+    }
+  });
+  it("the sea edges are anti-aliased with an analytic pixel footprint: foam bands, crests, dark strokes and glints have no hard step()", () => {
+    // 水边的两条沫带：smoothstep over fwD（水深的像素足迹，解析式）；宽度 = 原宽（0.045 / 0.018）× 0 到 1.5 的沿岸噪声，有断口，比一像素窄时淡出
+    expect(SEA_FRAG).toContain("float fwD = max(0.045 * 1.3 * dzPx, 0.00001);");
     expect(SEA_FRAG).toContain("float wSoft = 0.045 * 1.5 * smoothstep(0.22, 0.75, foamNS);");
     expect(SEA_FRAG).toContain("float wFoam = 0.018 * 1.5 * smoothstep(0.3, 0.8, foamNF);");
     expect(SEA_FRAG).toContain("(1.0 - smoothstep(wSoft - fwD * 0.5, wSoft + fwD * 0.5, depth)) * clamp(wSoft / fwD, 0.0, 1.0)");
     expect(SEA_FRAG).toContain("(1.0 - smoothstep(wFoam - fwD * 0.5, wFoam + fwD * 0.5, depth)) * clamp(wFoam / fwD, 0.0, 1.0)");
     expect(SEA_FRAG).not.toMatch(/step\(depth/);
-    // 浪线：以浪峰为中心、宽 wPx 像素的盒子覆盖率，距离用 fwidth(cyc) 换算成像素；宽度 < 1 像素时整体淡出
-    expect(SEA_FRAG).toContain("float fw = max(fwidth(cyc), 0.0001);");
+    // 浪线：以浪峰为中心、宽 wPx 像素的盒子覆盖率，距离用 fw（每像素的周期数，解析式）换算成像素；宽度 < 1 像素时整体淡出
+    expect(SEA_FRAG).toContain("float fw = max(1.9863 * dqyPx, 0.0001);");
     expect(SEA_FRAG).toContain("clamp(wPx * 0.5 + 0.5 - abs(dpx), 0.0, 1.0) * smoothstep(0.0, 1.0, wPx)");
     expect(SEA_FRAG).not.toMatch(/broken/); // 旧的 step(0.45, noise) 断线
-    // 反光：格子里的软边小椭圆，边缘宽度来自 fwidth（并限幅，格子边上的导数跳变不会放大）
-    expect(SEA_FRAG).toContain("float gaa = min(fwidth(gl), 0.6);");
+    // 反光：格子里的软边小椭圆，边缘宽度来自解析的像素足迹（并限幅）
+    expect(SEA_FRAG).toContain("float gaa = min((0.5 *");
     expect(SEA_FRAG).toContain("1.0 - smoothstep(1.0 - gaa, 1.0 + gaa, gl)");
     // 反光仍然只在朝太阳的扇形里，且仍是格子噪声的稀疏取样
     expect(SEA_FRAG).toContain("step(shoreHash(gi), 0.40 * path)");

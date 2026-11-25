@@ -95,6 +95,9 @@ const SHARED = {
   uPlankFade: { value: new THREE.Vector2(PLANKS.fadeNear, PLANKS.fadeFar) },
 };
 
+/** 垂直视野 60°、画面高 720 px 时每像素的视角（弧度）：晕染按屏幕周期淡出（paintMpp）用。 */
+export const PAINT_PIXEL_ANGLE = (2 * Math.tan(Math.PI / 6)) / 720;
+
 /** 噪声与纸纹：水彩材质和天 / 海 / 沙着色器都拼接这一段，保证是同一张"纸"。 */
 export const PAINT_GLSL = /* glsl */ `
 uniform float uPaint;
@@ -128,7 +131,17 @@ float paintWashM(vec2 q, float mpp) {
 	float k3 = 1.0 - smoothstep(0.05, 0.2, 7.0 * mpp);
 	return (paintNoise(r1 * q * 0.9) - 0.5) * 0.14 + (paintNoise(r2 * q * 2.6 + 7.0) - 0.5) * 0.4 * k2 + (paintNoise(r3 * q * 7.0 + 19.0) - 0.5) * 0.4 * k3;
 }
-float paintWash(vec2 q) { return paintWashM(q, sqrt(length(dFdx(q)) * length(dFdy(q)))); }
+// q 每像素走多少，解析式（不用屏幕导数）：world 是表面点（世界坐标），n 是世界空间的单位法线，q 以米计（坐标有缩放的自己再乘）。
+// 像素的横向足迹 = 距离 × 每像素视角（PAINT_PIXEL_ANGLE：垂直视野 60°、画面高 720 px 时的值，更高的窗口里淡出偏早一点点，无妨），
+// 斜着看时沿视线方向再拉长 1 / cosθ，取几何平均（和导数版 sqrt(|dFdx| · |dFdy|) 是同一个量），cosθ 下限 0.1。
+// 为什么不用 dFdx / dFdy：同一机位、同一串 GL 命令、什么都没动，水彩开着时每隔几帧会有个别像素差 1 级（门里 sea 机位的确定性检查随机失败，
+// 20 次里约 5 次）；把晕染的导数换成这个解析式后 0 次，关掉水彩也是 0 次——淡出系数在 smoothstep 的陡处，导数的末位抖动被放大成 1 级的亮度差。
+float paintMpp(vec3 world, vec3 n) {
+	vec3 v = world - cameraPosition;
+	float d = length(v);
+	float c = abs(dot(n, v)) / max(d, 1e-4);
+	return d * ${PAINT_PIXEL_ANGLE.toFixed(6)} * inversesqrt(max(c, 0.1));
+}
 `;
 
 function replaceOnce(src: string, anchor: string, replacement: string): string {
@@ -207,7 +220,7 @@ const FRAG_BODY = /* glsl */ `
 	float celBroad = smoothstep(0.44, 0.70, paintNoise(vCelWorld.xy * vec2(3.2, 1.4) + 3.0) * 0.65 + paintNoise(vCelWorld.xy * vec2(6.5, 2.6) + 9.0) * 0.35) * ${SHEER_FOLD.broad.toFixed(2)} * uPaint;
 	celCol = mix(celCol, celFoldCol, max(celFold, celBroad));
 	#endif
-	float celMod = paintWash(celQ) * uPaintAmt.x * uWashK;
+	float celMod = paintWashM(celQ, paintMpp(vCelWorld, celN)) * uPaintAmt.x * uWashK;
 	#ifdef CEL_SHEER
 	celMod -= celBroad * ${SHEER_FOLD.broadDark.toFixed(2)};
 	#endif

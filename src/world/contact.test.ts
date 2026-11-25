@@ -142,7 +142,7 @@ describe("lampPools", () => {
     expect(m.fragmentShader).toContain("float a = uAlpha * (1.0 - smoothstep(0.0, 1.0, r));");
     // 共用的纸纹：晕染和屏幕颗粒都进 alpha，且受 uPaint 开关控制
     expect(m.fragmentShader).toContain("paintGrain(gl_FragCoord.xy)");
-    expect(m.fragmentShader).toContain("paintWash(vWorld.xz)");
+    expect(m.fragmentShader).toContain("paintWashM(vWorld.xz, paintMpp(vWorld, vec3(0.0, 1.0, 0.0)))");
     expect(m.fragmentShader).toContain("* uPaint;");
     expect(m.uniforms.uPaint).toBe(PAINT_UNIFORMS.uPaint);
     expect(m.polygonOffset).toBe(true);

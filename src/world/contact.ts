@@ -85,7 +85,7 @@ ${PAINT_GLSL}
 void main() {
 	float r = length(vLocal);
 	float a = uAlpha * (1.0 - smoothstep(0.0, 1.0, r));
-	a *= 1.0 + (paintWash(vWorld.xz) * uPaintAmt.x * 1.2 + paintGrain(gl_FragCoord.xy) * uPaintAmt.y * 3.0) * uPaint;
+	a *= 1.0 + (paintWashM(vWorld.xz, paintMpp(vWorld, vec3(0.0, 1.0, 0.0))) * uPaintAmt.x * 1.2 + paintGrain(gl_FragCoord.xy) * uPaintAmt.y * 3.0) * uPaint;
 	gl_FragColor = vec4(uColor, clamp(a, 0.0, 1.0));
 	#include <colorspace_fragment>
 }

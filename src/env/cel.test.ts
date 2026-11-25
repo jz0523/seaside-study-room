@@ -146,12 +146,13 @@ describe("cel material", () => {
     for (const s of ["wall", "ceiling"] as const) expect(celMaterial(s).userData.cel.uniforms.uWashK.value).toBeCloseTo(0.8, 9);
     for (const s of ["floor", "woodHoney", "fabricCream", "deck"] as const) expect(celMaterial(s).userData.cel.uniforms.uWashK.value).toBe(1);
     const out = injectFragment(FRAG);
-    expect(out).toContain("float celMod = paintWash(celQ) * uPaintAmt.x * uWashK;");
+    expect(out).toContain("float celMod = paintWashM(celQ, paintMpp(vCelWorld, celN)) * uPaintAmt.x * uWashK;");
     expect(out).toContain("uniform float uWashK;");
   });
-  it("the shared noise hash has no sin() (large arguments gave hard straight edges on the GPU) and the wash can be called without screen derivatives", () => {
+  it("the shared noise hash has no sin() (large arguments gave hard straight edges on the GPU) and the shared GLSL has no screen-space derivatives (the wash fade uses the analytic paintMpp)", () => {
     expect(PAINT_GLSL).not.toMatch(/\bsin\s*\(/);
     expect(PAINT_GLSL).toContain("float paintWashM(vec2 q, float mpp)");
-    expect(PAINT_GLSL).toContain("float paintWash(vec2 q) { return paintWashM(q, sqrt(length(dFdx(q)) * length(dFdy(q)))); }");
+    expect(PAINT_GLSL).toContain("float paintMpp(vec3 world, vec3 n)");
+    expect(PAINT_GLSL).not.toMatch(/\b(dFdx|dFdy|fwidth)\s*\(/);
   });
 });
