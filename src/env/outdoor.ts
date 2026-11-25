@@ -175,9 +175,15 @@ export function cloudPixels(shape: number, w: number = CLOUD_TEX.w, h: number = 
 // ───────────────────────── 着色器 ─────────────────────────
 
 /** 天空和云上的纸纹比灰泥的颗粒稍粗一点点：参考图的天空细 3.2–4.8，灰泥目标 2.2–3.4。 */
-const SKY_GRAIN_K = 1.6;
+const SKY_GRAIN_K = 1.1; // 原 1.6：参考图的天空是"洇开的一片"，不是砂纸，细颗粒减约 30 %
 /** 天空晕染沿渐变挪动的幅度（乘 PAINT.wash）。 */
-const SKY_WASH_K = 1.6; // 原 2.0 配 wash 0.7；wash 降到 0.42 后取 1.6，天空晕染的绝对幅度约为原来的一半
+const SKY_WASH_K = 1.6;
+/** 晕染的两个倍频的幅度（周期约 35 / 21 像素）。 */
+/** 渐变走完时 k 的上限：留一点余量，让高天的晕染两个方向都能起伏（k = 1 会把一半的晕染 clamp 掉，高天变成平涂）。 */
+const SKY_K_MAX = 0.88;
+const SKY_WASH_PALE = 0.25;
+const SKY_WASH_MID = 1.3;
+const SKY_WASH_FINE = 1.3;
 /** 云（近白色）上只能往暗处调制：晕染小一点，否则整朵云发灰。 */
 const CLOUD_WASH_K = 0.3; // 原 0.4，同样约减半（绝对幅度）
 /**
@@ -203,15 +209,40 @@ uniform vec3 uTop;
 uniform vec3 uSea;
 varying vec3 vDir;
 ${PAINT_GLSL}
+// 天空晕染用整数哈希（PCG 一类，GLSL ES 3.0 的 uint 运算）：格点坐标本来就是整数，运算是精确的。
+// 共用的 paintHash 是 fract 型的：同一个格点从相邻两个格子里算出来，编译器可能把 (i + 1) * c 改写成 fma(i, c, c)，末位不同，
+// 在 fract 的回绕点上差出整整 1.0——天上出现一道直边或一个小方块（实测：天空 ?paint=1 时有一条 30 像素长的斜直线，?paint=0 时没有）
+float skyHash(vec2 p) {
+	uvec2 u = uvec2(ivec2(p));
+	uint h = u.x * 1597334673u ^ u.y * 3812015801u;
+	h = (h ^ (h >> 16u)) * 2246822519u;
+	h = (h ^ (h >> 13u)) * 3266489917u;
+	h ^= h >> 16u;
+	return float(h >> 8u) / 16777216.0;
+}
+float skyNoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	return mix(mix(skyHash(i), skyHash(i + vec2(1.0, 0.0)), u.x), mix(skyHash(i + vec2(0.0, 1.0)), skyHash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
 void main() {
 	vec3 dir = normalize(vDir);
-	float k = pow(clamp(dir.y, 0.0, 1.0), 0.55);
+	// 渐变在仰角约 12.7°（dir.y = 0.22）处走完：从窗里能看到的天只到十几度（实测坐在长桌位，窗上沿是仰角 12.8°），原来的 pow(dir.y, 0.55) 在这个范围内 k 到不了 0.5，
+	// 天顶的深蓝从来没有上过屏
+	float k = ${SKY_K_MAX.toFixed(2)} * pow(clamp(dir.y / 0.22, 0.0, 1.0), 0.85);
 	// 晕染坐标：视线方向的体视投影（保角：处处各向同性，天顶没有接缝，地平线附近也不会被拉成横条），
-	// 乘 2 之后一个单位约 1 弧度（屏幕上约 600 像素）；贴在天上而不是屏幕上
+	// 一个单位约 0.2 弧度（屏幕上约 140 像素）；贴在天上而不是屏幕上
 	vec2 q = 5.0 * dir.xz / (1.0 + max(dir.y, -0.3));
 	// 晕染不是把颜色变暗，而是沿"地平线 → 天顶"的渐变前后挪：同一片天里有的地方蓝得深一点、有的地方浅一点，
-	// 颜料洇开的感觉，色相始终在色板的两端之间；地平线上（k = 0）仍然精确是地平线色，和 scene.background 接得上
-	k = clamp(k + paintWashM(q, 0.0) * uPaintAmt.x * ${SKY_WASH_K.toFixed(2)} * uPaint, 0.0, 1.0);
+	// 颜料洇开的感觉，色相始终在色板的两端之间；地平线上（k = 0）仍然精确是地平线色，和 scene.background 接得上。
+	// 两个倍频：周期约 35 像素和约 21 像素的软斑（blotch 20–40 像素）（水彩的"洇"），没有 20 像素以下的细倍频（那是砂纸感），也没有大尺度的明暗（那像第二层云）
+	const mat2 r2 = mat2(0.5, 0.866, -0.866, 0.5);
+	const mat2 r3 = mat2(0.9397, -0.342, 0.342, 0.9397);
+	float skyWash = (skyNoise(r2 * q * 4.0 + 7.0) - 0.5) * ${SKY_WASH_MID.toFixed(2)} + (skyNoise(r3 * q * 6.5 + 19.0) - 0.5) * ${SKY_WASH_FINE.toFixed(2)};
+	// 往浅（地平线色）一侧的起伏压到 SKY_WASH_PALE：高天的 k 已经接近上限，深蓝一侧没有余地，浅一侧不压的话就是深蓝底上一片片发白的雾斑，像第二层云
+	skyWash = skyWash < 0.0 ? skyWash * ${SKY_WASH_PALE.toFixed(2)} : skyWash;
+	k = clamp(k + skyWash * uPaintAmt.x * ${SKY_WASH_K.toFixed(2)} * uPaint, 0.0, 1.0);
 	// 地平线以下是远海色：海面只铺到 z = 430，比真正的地平线低约 0.16°（视线高 1.2 m 时 2 像素），这条缝里露出来的必须是海，
 	// 不是天空的地平线色，更不能是 scene.background；这样地平线就是球上 dir.y = 0 那一道精确的线
 	vec3 col = dir.y < 0.0 ? uSea : mix(uHorizon, uTop, k) * (1.0 - ${SKY_BIAS.toFixed(2)} * uPaint);

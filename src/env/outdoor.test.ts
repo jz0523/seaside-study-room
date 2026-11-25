@@ -142,10 +142,27 @@ describe("sky and cloud shaders", () => {
     expect(SKY_FRAG).toContain("#include <colorspace_fragment>");
     expect(SKY_FRAG).toContain("col * (1.0 + skyMod * uPaint)");
     expect(SKY_FRAG).toContain("float paintWash(vec2 q)"); // 拼接了共用的 PAINT_GLSL
-    expect(SKY_FRAG).toContain("pow(clamp(dir.y, 0.0, 1.0), 0.55)");
-    // 晕染坐标来自视线方向，不是屏幕坐标
-    expect(SKY_FRAG).toContain("paintWashM(q, 0.0)"); // 解析坐标、不用屏幕导数（导数在球的三角形边上有折角）
+    // 渐变在窗里能看到的仰角范围里走完（坐在长桌位量到窗上沿是 12.8°）：k 在 2° 约 0.18（近地平线仍然很浅），6° 约 0.47，12° 约 0.84，13° 起 0.88
+    expect(SKY_FRAG).toContain("* pow(clamp(dir.y / 0.22, 0.0, 1.0), 0.85)");
+    const k = (deg: number) => 0.88 * Math.pow(Math.min(1, Math.sin((deg * Math.PI) / 180) / 0.22), 0.85);
+    expect(k(2)).toBeLessThan(0.25);
+    expect(k(60)).toBeLessThan(0.97); // 高天不饱和
+    expect(k(6)).toBeGreaterThan(0.4);
+    expect(k(12)).toBeGreaterThan(0.8);
+    expect(k(13)).toBeGreaterThanOrEqual(0.87);
+    expect(k(17)).toBeGreaterThan(0.87);
+    // 晕染坐标来自视线方向，不是屏幕坐标；解析坐标、不用屏幕导数（导数在球的三角形边上有折角）
     expect(SKY_FRAG).toContain("vec2 q = 5.0 * dir.xz / (1.0 + max(dir.y, -0.3))");
+    expect(SKY_FRAG).toContain("k = clamp(k + skyWash * uPaintAmt.x");
+    expect(SKY_FRAG).toContain("float k = 0.88 * pow("); // 渐变上限留余量，高天的晕染两个方向都能起伏
+    const main = SKY_FRAG.slice(SKY_FRAG.indexOf("void main"));
+    expect(main).not.toContain("dFdx");
+    expect(main).not.toContain("paintWash(");
+    // 晕染的噪声用整数哈希（uint 运算，格点值处处精确一致）：共用的 fract 型哈希在回绕点上会让同一个格点从相邻两个格子里算出相差 1.0 的值，天上出现直边
+    expect(main).not.toContain("paintNoise(");
+    expect(SKY_FRAG).toContain("uvec2 u = uvec2(ivec2(p));");
+    expect(SKY_FRAG).toContain("skyNoise(r2 * q * 4.0 + 7.0)");
+    expect(SKY_FRAG).not.toMatch(/sin\s*\(dot/);
   });
   it("the cloud injection adds the paint code before the opaque output and fails loudly when an anchor is missing", () => {
     const src = "#include <common>\nvoid main() {\n#include <opaque_fragment>\n}";
