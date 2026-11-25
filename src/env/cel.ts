@@ -114,6 +114,12 @@ export const VBOARD_BACK = { amp: 0.24, golden: 0.618034 } as const;
 
 export type CelVariant = "plain" | "wood" | "planks" | "sheer" | "counter" | "vboards" | "wainscot";
 /** 木地板拼缝：板宽、缝宽、端缝间距（m）、缝的加深比例，以及缝从多远开始淡出、到多远消失（m）。 */
+/**
+ * 板缝 / 端缝的抗锯齿（第 5 轮）：缝宽 1.2–1.4 cm，掠射角下一个像素已经比缝宽，原来的 step() 只在像素中心落进缝里时才画，读成每隔几像素断一下的虚线，镜头一动还会爬。
+ * 现在按覆盖率画：缝的屏幕宽度 w = 缝宽 / 垂直于缝的像素足迹 P（解析式，不用屏幕导数；P = 像素方窗在垂直于缝的方向上的宽 = |∂t/∂x| + |∂t/∂y|，t 是垂直于缝的世界坐标，按平面与射线求交解析地算）；
+ * 缝与宽 P 的像素方窗做卷积（边缘软，宽于 1 px 的缝边缘约 1 px 的渐变），窄于 1 px 时强度按覆盖的比例（w）缩放，w < fadeLo（0.25 px）整条消失、fadeHi（0.35 px）以上不再额外衰减。
+ */
+export const SEAM_AA = { fadeLo: 0.25, fadeHi: 0.35 } as const;
 export const PLANKS = { width: 0.18, line: 0.012, joint: 1.6, darken: 0.16, fadeNear: 6, fadeFar: 16 } as const;
 
 /** 所有水彩材质和天 / 海 / 沙着色器共用的开关与幅度（同一个 uniform 对象）。 */
@@ -230,7 +236,16 @@ uniform vec3 uFoldShade;
 uniform vec3 uFoldDeep;
 #endif
 varying vec3 vCelWorld;
-` + PAINT_GLSL;
+` + PAINT_GLSL + /* glsl */ `
+// 一道线（宽 lw、每 period 一道，线占 [0, lw)）在垂直于线的方向上、被宽 P 的像素窗采样时的覆盖率：
+// 方窗与线（盒）的卷积 / P；窄于一个像素时峰值 = lw / P（强度按覆盖的比例缩放）；屏幕宽度 lw / P 低于 ${SEAM_AA.fadeHi.toFixed(2)} px 开始淡出、${SEAM_AA.fadeLo.toFixed(2)} px 以下为 0。
+float celLineCov(float s, float period, float lw, float P) {
+	float u = fract(s / period) * period;
+	float t = min(abs(u - 0.5 * lw), abs(u - period - 0.5 * lw));
+	float cov = max(min(t + 0.5 * P, 0.5 * lw) - max(t - 0.5 * P, -0.5 * lw), 0.0) / P;
+	return cov * smoothstep(${SEAM_AA.fadeLo.toFixed(2)}, ${SEAM_AA.fadeHi.toFixed(2)}, lw / P);
+}
+`;
 
 // 纱的软阴影（只有 sheer 变体）：three 自己的 getShadow 在 PCF 下只取 5 点、半径 1 个阴影像素（约 6.4 mm），窗洞边和叶影是硬的；
 // 这里对同一张阴影贴图（directionalShadowMap[0]）再取 SHEER_SOFT.taps 点的 Vogel 圆盘，半径 SHEER_SOFT.radius 个阴影像素（约 6 cm），边缘变成 8–10 cm 的渐变、叶影变成软斑。
@@ -329,9 +344,20 @@ const FRAG_BODY = /* glsl */ `
 	celBU = smoothstep(0.55, 0.85, celA.y);
 	#endif
 	float celRow = floor(celZ / uPlank.x);
-	float celSeam = step(fract(celZ / uPlank.x) * uPlank.x, uPlank.y) * celBU;
+	// 缝按覆盖率画（SEAM_AA）：垂直于缝的像素足迹，解析式（不用屏幕导数）。平面上的点 X = C + d·r，沿屏幕 x / y 方向走一个像素，射线转过 pa 弧度（pa = PAINT_PIXEL_ANGLE，相机的 right / up 取自 viewMatrix 的行），
+	// 落点位移 = d·pa·(axis − r·(n·axis) / (n·r))；方窗（像素）在缝垂直方向上的宽 = 两个方向位移分量的绝对值之和（与 |dFdx| + |dFdy| 是同一个量）。行缝沿 x、垂直方向是 z；端缝沿 z、垂直方向是 x。
+	vec3 celVv = vCelWorld - cameraPosition;
+	float celVd = max(length(celVv), 1e-4);
+	vec3 celVr = celVv / celVd;
+	float celVc = dot(celN, celVr);
+	celVc = (celVc < 0.0 ? -1.0 : 1.0) * max(abs(celVc), 0.1);
+	vec3 celVgx = celVd * ${PAINT_PIXEL_ANGLE.toFixed(6)} * (vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]) - celVr * dot(celN, vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0])) / celVc);
+	vec3 celVgy = celVd * ${PAINT_PIXEL_ANGLE.toFixed(6)} * (vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]) - celVr * dot(celN, vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1])) / celVc);
+	float celPz = abs(celVgx.z) + abs(celVgy.z);
+	float celPx = abs(celVgx.x) + abs(celVgy.x);
+	float celSeam = celLineCov(celZ, uPlank.x, uPlank.y, celPz) * celBU;
 	float celOff = fract(sin(celRow * 12.9898) * 43758.5453) * uPlank.z;
-	float celJoint = step(fract((vCelWorld.x + celOff) / uPlank.z) * uPlank.z, uPlank.y) * celBU;
+	float celJoint = celLineCov(vCelWorld.x + celOff, uPlank.z, uPlank.y, celPx) * celBU;
 	float celNear = 1.0 - smoothstep(uPlankFade.x, uPlankFade.y, distance(cameraPosition, vCelWorld));
 	// 每块板（行 × 端缝分段）自己的色调：向本槽位的 lit 或 deep 色混合 0–tone；再画 2–4 条沿板长的细笔触，最后加板缝
 	vec2 celBoard = vec2(celRow, floor((vCelWorld.x + celOff) / uPlank.z));
@@ -496,7 +522,7 @@ function build(slot: SlotName, variant: CelVariant, map: THREE.Texture | null): 
     shader.fragmentShader = injectFragment(shader.fragmentShader);
   };
   // 注入的源码对所有水彩材质都一样（defines 已经在 three 自己的缓存键里）；改了注入内容要改这个版本号。
-  m.customProgramCacheKey = () => "cel-v16";
+  m.customProgramCacheKey = () => "cel-v17";
   return m;
 }
 

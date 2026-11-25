@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { CEL_AMBIENT, COUNTER_BOARD, PAINT_GLSL, PLANK_BOARD, SHEER_FOLD, SHEER_SOFT, VBOARD, VBOARD_BACK, PAINT_UNIFORMS, PLASTER_SLOTS, PLASTER_WASH_CUT, WOOD_GRAIN, celFor, celMaterial, injectFragment, injectVertex, setPaint } from "./cel";
+import { CEL_AMBIENT, COUNTER_BOARD, SEAM_AA, PAINT_GLSL, PLANK_BOARD, SHEER_FOLD, SHEER_SOFT, VBOARD, VBOARD_BACK, PAINT_UNIFORMS, PLASTER_SLOTS, PLASTER_WASH_CUT, WOOD_GRAIN, celFor, celMaterial, injectFragment, injectVertex, setPaint } from "./cel";
 import { BOARDS } from "../layout";
 import { SLOTS } from "./palette";
 
@@ -124,8 +124,8 @@ describe("cel material", () => {
     expect(PLANK_BOARD.tone).toBeGreaterThanOrEqual(0.12);
     expect(PLANK_BOARD.halfMax).toBeLessThan(0.2);
   });
-  it("the program cache key was bumped for the injected source (cel-v16)", () => {
-    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v16");
+  it("the program cache key was bumped for the injected source (cel-v17)", () => {
+    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v17");
   });
   it("separates the shadow fraction from N·L: shadow edge = smoothstep(0.15, 0.85, key / N·L), terminator = smoothstep(0.02, 0.12, N·L), never a threshold on the product", () => {
     const out = injectFragment(FRAG);
@@ -188,7 +188,7 @@ describe("cel material", () => {
     expect(out).toContain("celMod += paintGrain(gl_FragCoord.xy) * uPaintAmt.y * uBoardK.z;");
     // 台面：只画朝上的面（前脸 / 倒角上的缝会闪）
     expect(out).toContain("celBU = smoothstep(0.55, 0.85, celA.y);");
-    expect(out).toContain("float celSeam = step(fract(celZ / uPlank.x) * uPlank.x, uPlank.y) * celBU;");
+    expect(out).toContain("float celSeam = celLineCov(celZ, uPlank.x, uPlank.y, celPz) * celBU;");
   });
   it("back panel board tone (round 5): a golden-ratio scalar per board (neighbours always differ by 0.76 or 1.24 of the unit), gated by uPaint; the wainscot keeps the hash + lit / deep mix", () => {
     const out = injectFragment(FRAG);
@@ -221,6 +221,28 @@ describe("cel material", () => {
     expect(up).toContain("celCy * " + WOOD_GRAIN.across.toFixed(1));
     expect(up).not.toMatch(/(dFdx|dFdy)\s*\(/);
     expect(up).toContain("* uPaint);");
+  });
+  it("seams (round 5): board and end joints are drawn by analytic pixel coverage (box convolution, strength = covered fraction below 1 px, gone below 0.25 px), no screen derivatives, still gated by uPaint and the distance fade", () => {
+    const out = injectFragment(FRAG);
+    expect(out).toContain("float celLineCov(float s, float period, float lw, float P)");
+    expect(out).toContain("float celJoint = celLineCov(vCelWorld.x + celOff, uPlank.z, uPlank.y, celPx) * celBU;");
+    expect(out).toContain(`smoothstep(${SEAM_AA.fadeLo.toFixed(2)}, ${SEAM_AA.fadeHi.toFixed(2)}, lw / P)`);
+    expect(out).toContain("celMod -= uPlank.w * max(celSeam, celJoint) * celNear;");
+    expect(out).not.toMatch(/step\(fract\(celZ/); // 旧的 step() 版本
+    const cov = out.slice(out.indexOf("float celLineCov"), out.indexOf("}", out.indexOf("float celLineCov")));
+    expect(cov).not.toMatch(/(dFdx|dFdy|fwidth)\s*\(/);
+    const px = out.slice(out.indexOf("vec3 celVv"), out.indexOf("float celSeam"));
+    expect(px).not.toMatch(/(dFdx|dFdy|fwidth)\s*\(/);
+    expect(px).toContain("viewMatrix[0][0]"); // 相机的 right / up 来自 viewMatrix，不是屏幕导数
+    expect(SEAM_AA.fadeLo).toBeLessThan(SEAM_AA.fadeHi);
+    expect(SEAM_AA.fadeHi).toBeLessThanOrEqual(0.4);
+    // 覆盖率的数学（和 GLSL 同一个式子）：窄线的峰值 = 宽 / 像素，宽线 = 1，处处光滑
+    const cov1 = (t: number, lw: number, P: number) => Math.max(Math.min(t + P / 2, lw / 2) - Math.max(t - P / 2, -lw / 2), 0) / P;
+    expect(cov1(0, 0.014, 0.0035)).toBeCloseTo(1, 9); // 线宽 4 px：中心满
+    expect(cov1(0, 0.014, 0.028)).toBeCloseTo(0.5, 9); // 线宽 0.5 px：一半
+    let worst = 0;
+    for (let i = 0; i < 400; i++) worst = Math.max(worst, Math.abs(cov1(i * 1e-4, 0.014, 0.028) - cov1((i + 1) * 1e-4, 0.014, 0.028)));
+    expect(worst, "no jumps between neighbouring sample positions").toBeLessThan(0.02);
   });
   it("the vertex shader carries the wainscot board attribute only under CEL_VB_ATTR", () => {
     const out = injectVertex(VERT);
