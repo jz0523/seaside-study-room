@@ -120,6 +120,11 @@
       "date": "2026-11-25",
       "what": "NEW check type \"reproducible\": true (gate.mjs), on shots terrace and sea: after all pages are done the gate opens one more fresh page per URL, waits 1500 ms with the environment animating, calls __shot and requires the frame hash to equal the first page's. No existing check changed",
       "why": "final M2a review, mutation K: removing 'set the environment clock to STILL_T' from __shot left the gate green, because \"deterministic\" only proves the frame is frozen after __shot, not at which moment. Two pages that call __shot at different times after boot can only agree if __shot pins the time. terrace and sea were chosen because both show the sea and the sky (the sea animates fast enough that 1.5 s always changes pixels); two shots keep the extra cost to one page (gate total about 22 s). Hashes when added (GPU Intel Arc): terrace 3a937e5b, sea 3bfd2d07 on both pages, and equal to the hashes before this task's changes (library-overview f6953347, seated-window c7aadd54 likewise unchanged). Mutation proof is in the task report"
+    },
+    {
+      "date": "2026-11-25",
+      "what": "library-overview budget: trianglesMax 150000 -> 300000. callsMax (60) and every lighting check unchanged",
+      "why": "project owner's decision at the end of M2a. 150000 was a conservative guess made before any final-quality art existed; the M2a sample (one window wall at final quality: 8 sheer curtains, about 1240 ivy leaves, 8 chairs, the counter, lamps, vases, books, the merged outline hull of about 26000 triangles) already reads 55 draw calls and 116002 triangles, so the full scene cannot fit. Measured headroom at that load: steady frame time about 4.2 ms; on the integrated GPU (Intel Arc) 20 s with hovering gave 4751 frames, p99 6.4 ms, max 16 ms, no long tasks. The owner chose to keep the leaves and curtains as accepted by the critic and to raise the limit; the real criterion stays 60 fps on the integrated GPU, to be measured when M2b is furnished (cut geometry then if it is not met). callsMax is to be re-derived in the M2b plan (55 of 60 used)."
     }
   ],
   "maxProbeSd": 10,
@@ -223,7 +228,7 @@
       },
       "budget": {
         "callsMax": 60,
-        "trianglesMax": 150000
+        "trianglesMax": 300000
       },
       "perLightTable": true
     },
