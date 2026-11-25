@@ -2,7 +2,7 @@
 // 尺寸读磁盘上的 manifest（资产的真实包围盒），位置读 LAYOUT；不写死任何 x 坐标。
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { DIMS, LAYOUT, TRIM, type Decor, type Opening, type Rect, type Seat } from "../layout";
+import { DIMS, LAYOUT, TRIM, VASE_SEAT_MIN, type Decor, type Opening, type Rect, type Seat } from "../layout";
 import { projectToFrame, rayThroughFrame, sceneProbes } from "../app/probes";
 import { shotPose } from "../app/shots";
 import { buildNav } from "../nav/nav";
@@ -71,6 +71,28 @@ describe("decor (window wall)", () => {
       const atPier = piers.some(([a, b]) => d.pos.x >= a && d.pos.x <= b);
       const atEnd = d.pos.x - counter.x0 <= 0.5 || counter.x1 - d.pos.x <= 0.5;
       expect(atPier || atEnd, `${d.id} at x=${d.pos.x}`).toBe(true);
+    }
+  });
+
+  it("2b. every decor item taller than 0.25 m (the lamps, the vases, the curtains) is at least 1.0 m (horizontal) from every seat position; exactly one vase per pier, 0.36 m from that pier's lamp, none at the counter ends", () => {
+    const tooClose = (items: Decor[]) =>
+      items.flatMap((d) => (height(d) > 0.25 ? LAYOUT.seats.filter((s) => Math.hypot(d.pos.x - s.pos.x, d.pos.z - s.pos.z) < VASE_SEAT_MIN).map((s) => `${d.id} vs ${s.id}`) : []));
+    expect(VASE_SEAT_MIN).toBeGreaterThanOrEqual(1.0);
+    expect(tooClose(LAYOUT.decor)).toEqual([]);
+    // 这条规则会咬人：台面西端那个旧位置（离端头 0.19 m）离最近的座位只有约 0.9 m
+    const old: Decor = { id: "old-vase-w", asset: "vase_hydrangea", pos: { x: counter.x0 + 0.19, z: 9.55 }, y: DIMS.tableHeight, yaw: 0 };
+    expect(tooClose([old]).length).toBeGreaterThan(0);
+    // 每道窗间墙正好一瓶，离那道墙的灯 0.36 m；台面两端没有花瓶
+    const lampXs = LAYOUT.decor.filter((d) => d.asset === "lamp_brass").map((d) => d.pos.x);
+    expect(vases).toHaveLength(lampXs.length);
+    for (const x of lampXs) {
+      const mine = vases.filter((v) => Math.abs(v.pos.x - x) < 0.5);
+      expect(mine, `pier at ${x}`).toHaveLength(1);
+      expect(Math.abs(mine[0]!.pos.x - x), `pier at ${x}`).toBeCloseTo(0.36, 2);
+    }
+    for (const v of vases) {
+      expect(v.pos.x - counter.x0, v.id).toBeGreaterThan(1.5);
+      expect(counter.x1 - v.pos.x, v.id).toBeGreaterThan(1.5);
     }
   });
 

@@ -159,6 +159,20 @@ def lamp_brass():
     return [base, rim, shade, finial]
 
 
+def _smooth_profile(pts, per_seg=2):
+    """过控制点的 Catmull-Rom 样条采样（端点各复制一次）；返回 [(半径, 高度)]，含原控制点。per_seg 可以是整数或每段一个整数的列表。"""
+    p = [pts[0], *pts, pts[-1]]
+    out = []
+    for i in range(1, len(p) - 2):
+        p0, p1, p2, p3 = p[i - 1], p[i], p[i + 1], p[i + 2]
+        n = per_seg[i - 1] if isinstance(per_seg, (list, tuple)) else per_seg
+        for j in range(n):
+            t = j / n
+            out.append(tuple(0.5 * ((2 * p1[c]) + (-p0[c] + p2[c]) * t + (2 * p0[c] - 5 * p1[c] + 4 * p2[c] - p3[c]) * t * t + (-p0[c] + 3 * p1[c] - 3 * p2[c] + p3[c]) * t ** 3) for c in (0, 1)))
+    out.append(pts[-1])
+    return out
+
+
 def _floret_mesh(entries):
     """一组小花的 bmesh（一个对象里若干个互不相连的封闭实体）。entries = [(法线方向 n, 绕自身法线的转角, 核心球半径, 大小倍数)]。
     每朵小花是一个"四瓣星"：基环 8 个顶点（四个瓣尖半径 3.6 cm、四个凹口半径 2.1 cm，乘大小倍数）贴着核心球面（环上每点沿球面下沉 r²/2rc，
@@ -172,7 +186,7 @@ def _floret_mesh(entries):
             return bm.verts.new(v + n * rc)
         ring = []
         for k in range(8):
-            r = (0.036 if k % 2 == 0 else 0.021) * sc
+            r = (0.036 if k % 2 == 0 else 0.027) * sc   # 凹口 2.1 → 2.7 cm：瓣更圆、更像花瓣而不是折纸的星
             a = k * math.pi / 4
             ring.append(at(r * math.cos(a), r * math.sin(a), -(r * r) / (2 * rc)))
         top, bot = at(0, 0, 0.013 * sc), at(0, 0, -0.03)
@@ -246,9 +260,9 @@ def vase_hydrangea():
     每朵由带近邻对比的种子随机选槽，朝下的偏蓝）+ 一个"轮廓球"（带起伏的球，比小花壳的平均半径小约 0.5 cm，藏在花瓣里，
     只有它的描边外壳从花瓣之间凸出来，给花头一条凹凸不平的墨线；同花头的主色槽位，_nocast）。"""
     k = 1.2
-    vase = kit.lathe("vase", [(r * k, z * k) for r, z in [
-        (0, 0), (0.04, 0), (0.054, 0.008), (0.065, 0.05), (0.063, 0.1), (0.048, 0.134), (0.037, 0.148), (0.043, 0.16), (0, 0.16),
-    ]], "ceramic", steps=16)
+    # 瓶身：控制点（半径, 高度）过 Catmull-Rom 样条每段加 2 个点，28 个角向分段 + 平滑法线：6 倍放大时轮廓是一条圆滑的曲线，不再是折线（第 4 轮评审）
+    body = _smooth_profile([(0.04, 0), (0.054, 0.008), (0.065, 0.05), (0.063, 0.1), (0.048, 0.134), (0.037, 0.148), (0.043, 0.16)], per_seg=[1, 2, 2, 2, 1, 1])
+    vase = kit.lathe("vase", [(r * k, z * k) for r, z in [(0, 0), *body, (0, 0.16)]], "ceramic", steps=28, smooth=85.0)
     mouth = 0.17
     parts = [vase]
     # 三个花头：(中心, 主色槽位, 槽位权重)；中间最高的一团以白为主带淡紫，两侧两团以蓝为主带淡紫
@@ -276,7 +290,7 @@ def vase_hydrangea():
         for slot, ents in groups.items():
             bm = _floret_mesh(ents)
             bmesh.ops.translate(bm, verts=bm.verts, vec=c)
-            parts.append(kit.mesh_object(kit.nocast(kit.noline(f"head{hi}_florets_{slot}")), bm, slot, 40.0))
+            parts.append(kit.mesh_object(kit.nocast(kit.noline(f"head{hi}_florets_{slot}")), bm, slot, 85.0))  # 平滑法线：近看是软花瓣，不是折纸片
     # 六片大叶：长 14 cm、宽 8 cm，下垂 22–42°，两种绿；朝房间一侧（Blender −Y）的三片垂得更低、更靠前
     for i, (yaw, droop, slot) in enumerate([(165, 30, "leaf"), (215, 38, "leafOlive"), (115, 24, "leaf"), (265, 34, "leafOlive"), (20, 42, "leaf"), (320, 28, "leafOlive")]):
         parts.append(_leaf(kit.nocast(f"leaf{i}"), (0, 0, 0.262), yaw, droop, slot, length=0.14, width=0.08))

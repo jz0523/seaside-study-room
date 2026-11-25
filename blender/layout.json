@@ -1155,30 +1155,30 @@
       "yaw": 0
     },
     {
-      "id": "vase-m",
+      "id": "vase-1",
       "asset": "vase_hydrangea",
       "pos": {
-        "x": 6.64,
+        "x": 3.32,
         "z": 9.55
       },
       "y": 0.66,
       "yaw": 0
     },
     {
-      "id": "vase-w",
+      "id": "vase-2",
       "asset": "vase_hydrangea",
       "pos": {
-        "x": 0.99,
+        "x": 7.36,
         "z": 9.55
       },
       "y": 0.66,
       "yaw": 0
     },
     {
-      "id": "vase-e",
+      "id": "vase-3",
       "asset": "vase_hydrangea",
       "pos": {
-        "x": 13.01,
+        "x": 9.96,
         "z": 9.55
       },
       "y": 0.66,

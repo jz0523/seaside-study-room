@@ -547,6 +547,53 @@ describe("runtime loader (libraryFromScene on the real GLB, parsed by GLTFLoader
     }
   });
 
+  it("the vase is a smooth lathe: 28 segments round the axis, at least 10 rings along the profile, smooth normals (one normal per vertex position on the belly); the petals have smooth normals too (round, not folded paper)", async () => {
+    const lib = libraryFromScene(await parse(readFileSync(GLB)));
+    const vase = lib.get("vase_hydrangea")!.find((p) => p.slot === "ceramic")!;
+    const pos = vase.geometry.getAttribute("position");
+    const nor = vase.geometry.getAttribute("normal");
+    const key = (i: number) => [pos.getX(i), pos.getY(i), pos.getZ(i)].map((v) => v.toFixed(4)).join(",");
+    const byPos = new Map<string, Set<string>>();
+    for (let i = 0; i < pos.count; i++) {
+      const k = key(i);
+      if (!byPos.has(k)) byPos.set(k, new Set());
+      byPos.get(k)!.add([nor.getX(i), nor.getY(i), nor.getZ(i)].map((v) => v.toFixed(3)).join(","));
+    }
+    const ys = new Set<string>();
+    let rMax = 0;
+    for (const k of byPos.keys()) {
+      const [x, y, z] = k.split(",").map(Number) as [number, number, number];
+      ys.add(y.toFixed(4));
+      rMax = Math.max(rMax, Math.hypot(x, z));
+    }
+    expect(ys.size, "rings along the profile").toBeGreaterThanOrEqual(10);
+    let yBelly = "";
+    let rBest = -1;
+    for (const k of byPos.keys()) {
+      const [x, y, z] = k.split(",").map(Number) as [number, number, number];
+      if (Math.hypot(x, z) > rBest) {
+        rBest = Math.hypot(x, z);
+        yBelly = y.toFixed(4);
+      }
+    }
+    const belly = [...byPos.keys()].filter((k) => Number(k.split(",")[1]).toFixed(4) === yBelly);
+    expect(belly.length, "28 segments at the widest ring").toBe(28);
+    for (const k of belly) expect(byPos.get(k)!.size, `smooth normal at ${k}`).toBe(1);
+    // 瓣：小花的每个顶点只有一个法线（平滑）
+    for (const p of lib.get("vase_hydrangea")!.filter((q) => q.slot.startsWith("petal") && q.geometry.getAttribute("position").count > 100)) {
+      const pp = p.geometry.getAttribute("position");
+      const nn = p.geometry.getAttribute("normal");
+      const m = new Map<string, Set<string>>();
+      for (let i = 0; i < pp.count; i++) {
+        const k = [pp.getX(i), pp.getY(i), pp.getZ(i)].map((v) => v.toFixed(5)).join(",");
+        if (!m.has(k)) m.set(k, new Set());
+        m.get(k)!.add([nn.getX(i), nn.getY(i), nn.getZ(i)].map((v) => v.toFixed(3)).join(","));
+      }
+      // 平滑：每个顶点位置最多两个法线（上表面一个、下表面一个）；折叠着色时花心顶点有 8 个
+      expect(Math.max(...[...m.values()].map((v) => v.size)), `${p.slot} florets are smooth-shaded`).toBeLessThanOrEqual(2);
+    }
+  });
+
   it("curtain pleats run on into the upper half: 15-25 cm below the rod the cloth is still folded by >= 1 cm front-to-back (it used to fade to flat there), and the top 3 cm stays flat where the rod passes", async () => {
     const lib = libraryFromScene(await parse(readFileSync(GLB)));
     const cloth = lib.get("curtain_l")!.find((p) => p.slot === "fabricSheer")!;

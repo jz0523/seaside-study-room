@@ -321,7 +321,9 @@ export const BOARDS = {
 const CURTAIN = { y: 0.76, standoff: 0.1, reach: 0.3, innerHalf: 0.333 /* 窗帘包围盒内缘到本地原点的距离，略大于包围盒总宽 0.665 的一半（manifest） */, stagger: 0.005 /* 右幅比左幅向室内多挪的深度（m）：中线处两幅重叠约 1 cm，重叠的两张布面不共面 */ };
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 const COUNTER_DECOR_Z = 9.55;
-const VASE_FROM_END = 0.19; // 花瓶中心离台面端头（花头散开后包围盒半宽约 0.18，要完全落在台面矩形内）；再靠里会离座位不足 0.45 m
+const VASE_BESIDE_LAMP = 0.36; // 花瓶中心离同一道窗间墙上那盏灯的距离
+/** 高于 0.25 m 的摆件离每个座位的最小水平距离（m）：第 4 轮评审——坐着时视野里不该有离脸一米以内的花瓶。 */
+export const VASE_SEAT_MIN = 1.0;
 const BOOK_YAWS = [0.18, -0.25, 0.1, -0.15];
 const libDecor = (): Decor[] => {
   const wins = LIB_SOUTH_OPENINGS;
@@ -336,11 +338,13 @@ const libDecor = (): Decor[] => {
     out.push({ id: `books-${i + 1}`, asset: "book_stack", pos: { x: r2(c + (i % 2 === 0 ? 0.12 : -0.12)), z: COUNTER_DECOR_Z }, y: DIMS.tableHeight, yaw: BOOK_YAWS[i % BOOK_YAWS.length]! });
   });
   for (let i = 0; i + 1 < wins.length; i++) out.push({ id: `lamp-${i + 1}`, asset: "lamp_brass", pos: { x: r2((wins[i]!.to + wins[i + 1]!.from) / 2), z: COUNTER_DECOR_Z }, y: DIMS.tableHeight, yaw: 0 });
-  // 中间那道窗间墙上、中间那盏灯西侧 0.36 m 再摆一瓶（要求的 0.32 m 会让两者的包围盒重叠 3.5 cm：灯半宽 0.172 + 瓶西侧 0.183 = 0.355，东侧同理）（第 3 轮评审：台面中段缺一点颜色）
-  const midLamp = out.find((d) => d.id === "lamp-2");
-  if (midLamp) out.push({ id: "vase-m", asset: "vase_hydrangea", pos: { x: r2(midLamp.pos.x - 0.36), z: COUNTER_DECOR_Z }, y: DIMS.tableHeight, yaw: 0 });
-  out.push({ id: "vase-w", asset: "vase_hydrangea", pos: { x: r2(LIB_COUNTER.x0 + VASE_FROM_END), z: COUNTER_DECOR_Z }, y: DIMS.tableHeight, yaw: 0 });
-  out.push({ id: "vase-e", asset: "vase_hydrangea", pos: { x: r2(LIB_COUNTER.x1 - VASE_FROM_END), z: COUNTER_DECOR_Z }, y: DIMS.tableHeight, yaw: 0 });
+  // 花瓶：每道窗间墙的灯旁各一瓶（共三瓶），离灯 0.36 m（灯半宽 0.172 + 瓶半宽约 0.18：包围盒不重叠），西 / 东两侧交替（第 4 轮评审：台面两端离最近的座位只有 0.85 m，
+  // 西端那瓶几乎贴着镜头，所以台面两端不再摆花瓶）。高的东西离每个座位的水平距离 >= VASE_SEAT_MIN（decor.test.ts 逐条核对）：
+  // 窗间墙中线离相邻座位 1.11 m，瓶离灯 0.36 m → x 方向 0.75 m，台面中线偏后 0.70 m（座位 z 8.85、台面 z 9.55）→ 水平距离 1.026 m。
+  for (let i = 0; i + 1 < wins.length; i++) {
+    const lamp = out.find((d) => d.id === `lamp-${i + 1}`)!;
+    out.push({ id: `vase-${i + 1}`, asset: "vase_hydrangea", pos: { x: r2(lamp.pos.x + (i % 2 === 0 ? -VASE_BESIDE_LAMP : VASE_BESIDE_LAMP)), z: COUNTER_DECOR_Z }, y: DIMS.tableHeight, yaw: 0 });
+  }
   return out;
 };
 
