@@ -37,8 +37,9 @@ export function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boolean }
   const shell = buildShell(LAYOUT);
   scene.add(shell.group);
   const ref = refPlacement(LAYOUT);
-  const graybox = opts.refMode ? null : buildGraybox(LAYOUT);
-  if (graybox) scene.add(graybox);
+  const built = opts.refMode ? null : buildGraybox(LAYOUT);
+  const graybox = built?.mesh ?? null;
+  if (built) scene.add(built.mesh, built.outline);
   if (opts.refMode) scene.add(buildRefScene(ref));
   const avatar = createPlaceholderAvatar();
   if (!opts.refMode) scene.add(avatar.group);

@@ -76,7 +76,7 @@ describe("buildShell", () => {
 
 describe("Picker", () => {
   const shell = buildShell(LAYOUT);
-  const graybox = buildGraybox(LAYOUT);
+  const graybox = buildGraybox(LAYOUT).mesh;
   const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.05, 100);
   const picker = new Picker(camera, { floors: shell.floors, walls: [shell.walls, shell.ceilings], furniture: [graybox], seats: LAYOUT.seats });
 
@@ -306,11 +306,11 @@ describe("wallSurface (exterior faces only)", () => {
 });
 
 describe("budget guard", () => {
-  test("shell is 5 meshes, graybox 1, under 5000 triangles", () => {
+  test("shell is 5 meshes, graybox 1 plus its outline hull, under 5000 triangles", () => {
     const shell = buildShell(LAYOUT);
-    const gray = buildGraybox(LAYOUT);
+    const { mesh: gray, outline } = buildGraybox(LAYOUT);
     expect(shell.group.children).toHaveLength(5);
-    const meshes = [...(shell.group.children as THREE.Mesh[]), gray];
+    const meshes = [...(shell.group.children as THREE.Mesh[]), gray, outline];
     const tris = meshes.reduce((a, m) => a + (m.geometry.index ? m.geometry.index.count : m.geometry.getAttribute("position").count) / 3, 0);
     expect(tris).toBeLessThan(5000);
   });
@@ -349,8 +349,17 @@ describe("critic round 1: low window chairs and close shoreline", () => {
     }
   });
 
+  test("the graybox comes with an outline hull with the same triangle count, and the hull is not the solid mesh", () => {
+    const { mesh, outline } = buildGraybox(LAYOUT);
+    expect(outline).not.toBe(mesh);
+    expect(outline.name).toBe("outline");
+    // 实体是带索引的，外壳是展开的：比三角形数
+    expect(outline.geometry.getAttribute("position").count / 3).toBe(mesh.geometry.index!.count / 3);
+    expect(outline.castShadow).toBe(false);
+  });
+
   test("the graybox mesh has no window-chair vertex above the counter top", () => {
-    const pos = buildGraybox(LAYOUT).geometry.getAttribute("position");
+    const pos = buildGraybox(LAYOUT).mesh.geometry.getAttribute("position");
     const counter = LAYOUT.obstacles.find((o) => o.id === "counter-window")!;
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { type RefPlacement } from "../app/probes";
 import { celMaterial, celMaterialWithMap } from "../env/cel";
+import { outlineHull } from "../env/outline";
 
 function checker(): THREE.CanvasTexture {
   const size = 256;
@@ -33,6 +34,8 @@ export function buildRefScene(ref: RefPlacement): THREE.Group {
     m.castShadow = true;
     m.receiveShadow = true;
   }
+  // 球（曲面）和方块（硬边）各带一个外壳，用来量描边宽度、看八个角有没有缺口
+  for (const m of [sphere, cube]) m.add(outlineHull([m.geometry]));
   group.add(sphere, cube);
   return group;
 }

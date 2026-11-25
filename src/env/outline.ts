@@ -1,0 +1,111 @@
+import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { FLAT } from "./palette";
+
+/** 描边宽度：在 720 像素高的画面上是 OUTLINE_PX 像素，随画面高度等比放大；但换算到世界里不超过 OUTLINE_MAX_WORLD 米（远处的小物件不会被描成一团）。 */
+export const OUTLINE_PX = 1.6;
+export const OUTLINE_MAX_WORLD = 0.03;
+
+const uniforms = {
+  uOutlineNdc: { value: (OUTLINE_PX * 2) / 720 }, // 屏幕高度方向上的 NDC 宽度，与分辨率无关
+  uOutlineAspect: { value: 16 / 9 },
+  uOutlineMaxWorld: { value: OUTLINE_MAX_WORLD },
+};
+
+/** 窗口缩放时调用：只需要宽高比（宽度按画面高度的比例定义，换分辨率不用改）。 */
+export function setOutlineAspect(aspect: number): void {
+  uniforms.uOutlineAspect.value = aspect;
+}
+
+/**
+ * 复制一份几何体并加上 outlineNormal 属性：同一位置的所有顶点取它们面法线的平均。
+ * 硬边模型（方盒、倒角）的顶点法线在棱上是分开的，直接沿它外扩，外壳会在每条棱上裂开。
+ */
+export function withOutlineNormals(source: THREE.BufferGeometry): THREE.BufferGeometry {
+  const g = source.index ? source.toNonIndexed() : source.clone();
+  for (const name of Object.keys(g.attributes)) if (name !== "position") g.deleteAttribute(name);
+  const p = g.getAttribute("position");
+  const sums = new Map<string, THREE.Vector3>();
+  const keys: string[] = [];
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  const n = new THREE.Vector3();
+  const seenPerVertex = new Map<string, Set<string>>();
+  for (let i = 0; i < p.count; i += 3) {
+    a.fromBufferAttribute(p, i);
+    b.fromBufferAttribute(p, i + 1);
+    c.fromBufferAttribute(p, i + 2);
+    n.copy(b).sub(a).cross(c.clone().sub(a));
+    if (n.lengthSq() < 1e-16) n.set(0, 0, 0);
+    else n.normalize();
+    const face = `${n.x.toFixed(3)},${n.y.toFixed(3)},${n.z.toFixed(3)}`;
+    for (const v of [a, b, c]) {
+      const key = `${v.x.toFixed(4)},${v.y.toFixed(4)},${v.z.toFixed(4)}`;
+      keys.push(key);
+      // 同一个平面被拆成两个三角形时只算一次，否则角点法线会偏向三角形多的那个面
+      let faces = seenPerVertex.get(key);
+      if (!faces) seenPerVertex.set(key, (faces = new Set()));
+      if (faces.has(face)) continue;
+      faces.add(face);
+      const sum = sums.get(key);
+      if (sum) sum.add(n);
+      else sums.set(key, n.clone());
+    }
+  }
+  const out = new Float32Array(p.count * 3);
+  for (let i = 0; i < p.count; i++) {
+    const s = sums.get(keys[i]!)!;
+    const u = s.lengthSq() > 1e-12 ? s.clone().normalize() : new THREE.Vector3(0, 1, 0);
+    out.set([u.x, u.y, u.z], i * 3);
+  }
+  g.setAttribute("outlineNormal", new THREE.BufferAttribute(out, 3));
+  return g;
+}
+
+export function injectOutlineVertex(src: string): string {
+  if (!src.includes("#include <common>") || !src.includes("#include <project_vertex>")) throw new Error("outline: vertex shader anchors not found");
+  return src
+    .replace(
+      "#include <common>",
+      "#include <common>\nattribute vec3 outlineNormal;\nuniform float uOutlineNdc;\nuniform float uOutlineAspect;\nuniform float uOutlineMaxWorld;",
+    )
+    .replace(
+      "#include <project_vertex>",
+      /* glsl */ `#include <project_vertex>
+{
+	vec4 oClip = projectionMatrix * vec4(normalize(normalMatrix * outlineNormal), 0.0);
+	vec2 oDir = oClip.xy / max(length(oClip.xy), 1e-6);
+	float worldPerNdc = gl_Position.w / projectionMatrix[1][1];
+	float ndc = min(uOutlineNdc, uOutlineMaxWorld / max(worldPerNdc, 1e-4));
+	gl_Position.xy += oDir * vec2(1.0 / uOutlineAspect, 1.0) * ndc * gl_Position.w;
+}`,
+    );
+}
+
+let material: THREE.MeshBasicMaterial | null = null;
+export function outlineMaterial(): THREE.MeshBasicMaterial {
+  if (!material) {
+    material = new THREE.MeshBasicMaterial({ color: FLAT.outline, side: THREE.BackSide });
+    material.name = "outline";
+    material.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, uniforms);
+      shader.vertexShader = injectOutlineVertex(shader.vertexShader);
+    };
+    material.customProgramCacheKey = () => "outline-v1";
+  }
+  return material;
+}
+
+/** 把若干几何体（已在同一坐标系里）合并成一个描边外壳网格。 */
+export function outlineHull(geometries: THREE.BufferGeometry[]): THREE.Mesh {
+  const merged = mergeGeometries(geometries.map(withOutlineNormals));
+  if (!merged) throw new Error("outline: mergeGeometries failed");
+  const mesh = new THREE.Mesh(merged, outlineMaterial());
+  mesh.name = "outline";
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  // 外壳比实体大一圈，绝不能被射线选中（即使有人把它误加进拾取目标）
+  mesh.raycast = () => {};
+  return mesh;
+}

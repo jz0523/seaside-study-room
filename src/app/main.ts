@@ -11,6 +11,7 @@ import { mountUi, unmountUi } from "../ui/mount";
 import { installHooks, type Sim } from "./hooks";
 import { pixelRatio } from "../env/renderer";
 import { setPaint } from "../env/cel";
+import { setOutlineAspect } from "../env/outline";
 import { buildScene } from "./scene";
 import { createStore, type UiState } from "./store";
 
@@ -81,6 +82,7 @@ function boot(): App {
     renderer.setSize(window.innerWidth, window.innerHeight, false);
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
+    setOutlineAspect(camera.aspect); // 描边宽度按画面高度定义，只需要宽高比
     rect = canvas.getBoundingClientRect();
   };
   const pickAt = (clientX: number, clientY: number) =>

@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { type Layout, type Seat } from "../layout";
 import { celMaterial } from "../env/cel";
+import { outlineHull } from "../env/outline";
 import { FIXTURES } from "./fixtures";
 import { boxGeometry } from "./shell";
 
@@ -19,8 +20,11 @@ export function chairGeometries(seat: Seat): THREE.BufferGeometry[] {
   return [slab, back, base].map((g) => g.rotateY(seat.yaw).translate(seat.pos.x, 0, seat.pos.z));
 }
 
-/** 所有占位家具合并成一个网格、一次绘制调用。M2 会用 Blender 家具替换它。 */
-export function buildGraybox(layout: Layout): THREE.Mesh {
+/**
+ * 所有占位家具合并成一个网格、一次绘制调用，外加一个描边外壳（再一次调用）。M2 会用 Blender 家具替换它。
+ * 拾取只用 mesh：外壳比实体大一圈，不能当拾取目标。
+ */
+export function buildGraybox(layout: Layout): { mesh: THREE.Mesh; outline: THREE.Mesh } {
   const geos: THREE.BufferGeometry[] = [];
   for (const o of layout.obstacles) {
     geos.push(boxGeometry({ min: [o.rect.x0, 0, o.rect.z0], max: [o.rect.x1, o.height, o.rect.z1] }));
@@ -35,5 +39,5 @@ export function buildGraybox(layout: Layout): THREE.Mesh {
   mesh.name = "graybox";
   mesh.castShadow = true;
   mesh.receiveShadow = true;
-  return mesh;
+  return { mesh, outline: outlineHull([merged]) };
 }
