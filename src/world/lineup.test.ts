@@ -16,6 +16,18 @@ const fp = new Map<AssetId, Footprint>([
   ["table_long", box(3.6, 1.1)],
   ["armchair_reading", box(0.72, 0.72)],
   ["side_table_round", box(0.6, 0.6)],
+  ["bookshelf_bay", box(1.35, 0.45)],
+  ["book_row_a", box(1.2, 0.19)],
+  ["book_row_b", box(1.21, 0.19)],
+  ["book_row_c", box(1.23, 0.19)],
+  ["book_row_d", box(1.22, 0.19)],
+  ["book_row_e", box(0.79, 0.19)],
+  ["book_row_f", box(0.64, 0.19)],
+  ["ladder_library", box(0.5, 0.6)],
+  ["sconce_wall", { minX: -0.08, maxX: 0.08, minZ: -0.04, maxZ: 0.195 }],
+  ["picture_frame", box(0.3, 0.06)],
+  ["book_open", box(0.34, 0.24)],
+  ["plant_trailing", { minX: -0.184, maxX: 0.191, minZ: -0.072, maxZ: 0.178 }],
 ]);
 
 /** Axis-aligned world rectangle of a placement (square of the larger side so any yaw fits). */

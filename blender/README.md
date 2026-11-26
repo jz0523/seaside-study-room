@@ -26,8 +26,28 @@ node blender/inspect_glb.mjs public/assets/models/furniture.glb --nodes [--part 
 | `table_long` | 长桌 | 宽、深、高读布局的 `table-a`；桌面 `_top` 用 `woodTable`（运行时画 5 条通长的板）；牙板底 0.52（桌下净高），长边之间没有横撑 |
 | `armchair_reading` | 阅读角扶手椅 | `fabricSage` 软包 + `fabricCream` 坐垫 `_cushion`；靠背在 +Y（glTF −Z） |
 | `side_table_round` | 阅读角小圆桌 | 直径和高读布局的 `side-table` |
+| `bookshelf_bay` | 一跨书架（北墙 10 跨 + 西墙 1 跨） | 全部尺寸读 `layout.json` 的 `shelf`；`_board0` = 矮柜台口（顶面 `levels[0]`）、`_board1`–`_board4` = 层板；见下面"书架的几个平面" |
+| `book_row_a` … `book_row_f` | 一排书 | a–d 整排（宽 1.20–1.23），e / f 半排（0.79 / 0.64；e 的右端、f 的左端有一本向书堆斜靠——e 靠左放、f 靠右放）；全部零件 `_noline` + `_nocast`，同色的书合成一个零件 `_spines_<槽位>` |
+| `ladder_library` | 靠在书架上的木梯 | 贴墙家具，朝向例外（见"坐标"）；占地读布局的 `ladder` |
+| `sconce_wall` | 书架立板上的黄铜壁灯 | 原点例外（见"坐标"）；`_shade` 是唯一的 `pal.glow` 零件 |
+| `picture_frame` | 层板上的小画框 | 后倾 8°，背面朝 +Y（靠着背板） |
+| `book_open` | 桌上摊开的书 | 书脊沿 Y，读的人在 −Y 一侧 |
+| `plant_trailing` | 层板上的垂叶绿植 | 原点例外（见"坐标"）；藤和叶 `_noline` + `_nocast`，盆照常描边 |
 
 有座位的资产（`seatY`）：零件 `<id>_cushion` 的顶面 = 座高，最高的零件在 glTF −Z 一侧（资产门的通用检查）。
+
+### 书架的几个平面（摆书、摆壁灯时用）
+
+以书架的**正面平面**（包围盒的前面：Blender y = −depth / 2，摆放后 = 布局里书架矩形朝房间的那条边）为基准往里量：
+
+- 0：檐口的冠、台口（`_board0`）的前沿；
+- 2 cm：两侧立板的正面（`SHELF_PILASTER`）——壁灯的背板埋进它；
+- 3 cm：矮柜门框的正面；
+- 3.5 cm：第 1–4 层层板的前沿（`SHELF_BOARD_FRONT`）；书排的书脊再退进 `shelf.row.setback`；
+- 42.3 cm 起：背板（`woodPanel`）。
+
+层板净宽 1.27（跨宽 − 2 × 立板厚）；檐口和台口两端各比跨宽短 2 mm，所以相邻两跨之间在檐口 / 台口上有一道 4 mm 的缝（后面是立板）。
+书排：x 方向按自己的包围盒居中，书脊的前口平面恒在 glTF z = +0.095（`BOOK_ROW_FRONT`），最深的书到 −0.095，书底在 y = 0。
 
 ## 资产约定（Task 10 的资产门强制）
 
@@ -50,7 +70,14 @@ node blender/inspect_glb.mjs public/assets/models/furniture.glb --nodes [--part 
 
 Blender Z 向上、资产正面朝 −Y；导出器（`export_yup=True`）做 `(x, y, z)_blender → (x, z, −y)_gltf`：Blender −Y = glTF +Z。游戏里座位 yaw 0 面朝 +z（海），坐着的人看向 +Z，所以**椅背在 Blender +Y = glTF −Z**。证明：导出后椅子的顶梁（`chair_spindle_low_rail`）顶点范围 z ∈ [−0.220, −0.151]，整把椅子 z ∈ [−0.220, +0.200]，坐垫/正面在 +Z 侧。
 
-例外：`counter_window` 是贴墙家具，墙在海那一侧（+z），所以它的背板（靠墙）在 Blender −Y = glTF +Z，人坐的一侧是 glTF −Z；yaw 0 摆放即可。`curtain_l`：从房间里朝窗（朝 +z）看是左手边那幅，贴窗间墙的外缘在本地 +X，系带把中段束向 +X；`curtain_r` 是它在 Blender 里的镜像（外缘 −X）。窗帘（第 2 轮评审后）：包围盒宽 0.656、布只有 `fabricSheer` 一个材质槽、全部平滑着色（第 3 轮评审：褶的明暗不再逐面换色，而由运行时纱着色器按世界空间法线算，见 `src/env/cel.ts` 的 `SHEER_FOLD`），系带 `_noline` + `fabricSheerFold`、下垂 6 cm，带一个黄铜挂钩；注意 `kit.mesh_object` 里 `materials.clear()` 会复位所有面的材质序号，多材质网格要在加完槽之后再设 `material_index`。
+朝向和原点的例外：
+
+- `ladder_library`：贴墙家具。yaw 0 摆在布局的 `ladder` 矩形中心时梯顶靠向北墙（世界 −z = glTF −Z = Blender +Y）：梯脚在 glTF +Z 一侧、顶端在 −Z 一侧的 2.6 m 高处，包围盒的北沿正好是书架的正面平面。
+- `sconce_wall`：原点不在地面，而在**背板中心的安装平面上**。摆放的 y = 背板中心的高度，z = 书架的正面平面（`LIB_DECOR_M2B` 就是这么给的）；墙在 glTF −Z，灯伸向 +Z。背板在安装平面后面 0.8–4 cm（`SCONCE_EMBED`：立板正面退进 2 cm，再埋进立板 2 cm）。规格里 `origin: "wall"`，资产门改查背板。
+- `plant_trailing`：原点在**盆底中心**；藤从盆沿伸向 glTF +Z（朝房间），垂到盆底以下 0.3–0.6 m。低于盆底的东西全部在 z ≥ +0.115（`TRAILING_DROP` − 1 cm），所以盆的原点放在离层板前沿 ≤ 10 cm 处，藤就从层板外面垂下去、不蹭层板。规格里 `origin: "pot"`。
+- `counter_window`、`curtain_l` / `curtain_r`：见下。
+
+`counter_window` 是贴墙家具，墙在海那一侧（+z），所以它的背板（靠墙）在 Blender −Y = glTF +Z，人坐的一侧是 glTF −Z；yaw 0 摆放即可。`curtain_l`：从房间里朝窗（朝 +z）看是左手边那幅，贴窗间墙的外缘在本地 +X，系带把中段束向 +X；`curtain_r` 是它在 Blender 里的镜像（外缘 −X）。窗帘（第 2 轮评审后）：包围盒宽 0.656、布只有 `fabricSheer` 一个材质槽、全部平滑着色（第 3 轮评审：褶的明暗不再逐面换色，而由运行时纱着色器按世界空间法线算，见 `src/env/cel.ts` 的 `SHEER_FOLD`），系带 `_noline` + `fabricSheerFold`、下垂 6 cm，带一个黄铜挂钩；注意 `kit.mesh_object` 里 `materials.clear()` 会复位所有面的材质序号，多材质网格要在加完槽之后再设 `material_index`。
 
 ## Blender 5.2 notes
 

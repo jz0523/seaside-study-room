@@ -24,14 +24,14 @@ export type Lineup = {
  */
 export const LINEUP_GROUPS = {
   small: ["chair_spindle_low", "lamp_brass", "vase_hydrangea", "book_stack", "curtain_l", "curtain_r"],
-  furniture: ["chair_windsor", "armchair_reading", "side_table_round"],
+  furniture: ["chair_windsor", "armchair_reading", "side_table_round", "ladder_library", "sconce_wall", "picture_frame", "book_open", "plant_trailing"],
   counter: ["counter_window"],
   long: ["table_long"],
-  shelf: [],
+  shelf: ["bookshelf_bay", "book_row_a", "book_row_b", "book_row_c", "book_row_d", "book_row_e", "book_row_f"],
 } as const satisfies Record<string, readonly AssetId[]>;
 
 /** 原点不在地面上的资产（壁灯：原点在背板中心；垂叶绿植：藤垂到盆底以下）在排排站里抬高多少（m）。 */
-export const LINEUP_LIFT: Partial<Record<AssetId, number>> = {};
+export const LINEUP_LIFT: Partial<Record<AssetId, number>> = { sconce_wall: 0.4, plant_trailing: 0.7 };
 
 /**
  * 排排站：每件资产按真实尺寸、绕 y 转 0 / 90 / 180 / 270° 各摆一份。纯函数，不碰 three.js。

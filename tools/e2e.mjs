@@ -220,7 +220,7 @@ async function stepAssets(c) {
   const a = await c.page.evaluate(() => window.__assets());
   check(a.loaded === true, `the furniture GLB is loaded (loaded ${a.loaded})`);
   const missing = ASSET_IDS.filter((id) => !a.ids.includes(id));
-  check(ASSET_IDS.length === 11 && missing.length === 0, `all ${ASSET_IDS.length} assets are in the library (missing: ${missing.join(", ") || "none"})`);
+  check(ASSET_IDS.length === 23 && missing.length === 0, `all ${ASSET_IDS.length} assets are in the library (missing: ${missing.join(", ") || "none"})`);
   // 逐件降级：有真模型的座位 / 障碍物不能再画灰盒占位（否则两样东西叠在一起，画面里是淡紫色的盒子套着木椅子）。
   // covered = 被真模型取代的布局 id，graybox = 灰盒实际画了占位盒的布局 id，都由页面报告；这里不写死任何 id。
   const wins = c.world.seats.filter((s) => s.group === "win").map((s) => s.id);

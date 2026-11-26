@@ -1,4 +1,4 @@
-import { CHAIR_WINDSOR_TOP, DIMS } from "../layout";
+import { CHAIR_WINDSOR_TOP, DIMS, SHELF } from "../layout";
 
 export type AssetId =
   | "chair_spindle_low"
@@ -12,7 +12,20 @@ export type AssetId =
   | "chair_windsor"
   | "table_long"
   | "armchair_reading"
-  | "side_table_round";
+  | "side_table_round"
+  // M2b：书架和书架上的东西
+  | "bookshelf_bay"
+  | "book_row_a"
+  | "book_row_b"
+  | "book_row_c"
+  | "book_row_d"
+  | "book_row_e"
+  | "book_row_f"
+  | "ladder_library"
+  | "sconce_wall"
+  | "picture_frame"
+  | "book_open"
+  | "plant_trailing";
 export type AssetSpec = {
   /** 预期外形尺寸（米，glTF 坐标：x 宽、y 高、z 深），每项允许 ±tol。null = 不检查该项。 */
   size: [number | null, number | null, number | null];
@@ -22,7 +35,16 @@ export type AssetSpec = {
   seatY?: number;
   /** 最高点不得超过它。 */
   maxHeight?: number;
+  /**
+   * 原点在哪。缺省 "floor"：占地中心的地面上（包围盒最低点 = 0，x / z 居中）。
+   * "pot"：花盆（零件 <id>_pot）底面的中心——叶和藤可以伸到别处、垂到盆底以下；
+   * "wall"：背板（零件 <id>_plate）中心的安装平面上（壁灯：摆放的 y 是背板中心的高度，z 是它贴的那个面）。
+   */
+  origin?: "floor" | "pot" | "wall";
 };
+
+/** 一排书：宽 ≤ SHELF.row.width、深 ≤ SHELF.row.depth（资产门核对）、最高的书 ≤ 0.34（层间净高 0.445）。a–d 整排，e–f 半排（另一半留给摆件）。 */
+const BOOK_ROW: AssetSpec = { size: [null, null, null], tol: 0, maxTriangles: 400, maxHeight: 0.34 };
 
 export const ASSET_SPECS: Record<AssetId, AssetSpec> = {
   // 三角面预算 1400 → 1800：每条腿一个车削珠节（4 × ~110）、椅背顶梁两端的圆耳（2 × 320）
@@ -48,4 +70,20 @@ export const ASSET_SPECS: Record<AssetId, AssetSpec> = {
   armchair_reading: { size: [0.72, null, 0.74], tol: 0.05, maxTriangles: 1500, seatY: DIMS.seatHeight, maxHeight: 0.86 },
   // 布局里 side-table 是 0.6 × 0.6、高 0.5
   side_table_round: { size: [0.6, 0.5, 0.6], tol: 0.01, maxTriangles: 700 },
+  // 一跨书架：宽 = SHELF.bay，深 = SHELF.depth，高 = SHELF.height；层板顶面高度 = SHELF.levels（资产门逐层核对）
+  bookshelf_bay: { size: [SHELF.bay, SHELF.height, SHELF.depth], tol: 0.005, maxTriangles: 900 },
+  book_row_a: BOOK_ROW,
+  book_row_b: BOOK_ROW,
+  book_row_c: BOOK_ROW,
+  book_row_d: BOOK_ROW,
+  book_row_e: BOOK_ROW,
+  book_row_f: BOOK_ROW,
+  // 占地 = 布局的 ladder 矩形（0.5 × 0.6，资产门核对），高 2.6；梯顶靠向 −Z（北墙）
+  ladder_library: { size: [0.5, 2.6, 0.6], tol: 0.05, maxTriangles: 700 },
+  // 高 > 0.25：world/decor.test.ts 的看海规则把它算作"高的摆件"。深 0.235 里有 4 cm 在安装平面后面（立板正面比书架的正面平面退进 2 cm，再埋进立板 2 cm）
+  sconce_wall: { size: [0.16, 0.3, 0.2], tol: 0.04, maxTriangles: 400, origin: "wall" },
+  picture_frame: { size: [0.3, 0.26, 0.06], tol: 0.03, maxTriangles: 120 },
+  book_open: { size: [0.34, null, 0.24], tol: 0.03, maxTriangles: 200, maxHeight: 0.06 },
+  // 垂下来的藤在 +Z 一侧（朝房间），伸到盆底以下 0.3–0.6 m
+  plant_trailing: { size: [0.4, null, 0.3], tol: 0.08, maxTriangles: 900, origin: "pot" },
 };

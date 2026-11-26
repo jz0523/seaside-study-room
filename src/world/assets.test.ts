@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { describe, expect, it, vi } from "vitest";
-import { BOARDS, CHAIR_WINDSOR_TOP, DIMS, LAYOUT, TRIM } from "../layout";
+import { BOARDS, CHAIR_WINDSOR_TOP, DIMS, LAYOUT, SHELF, TRIM } from "../layout";
 import { SHEER_FOLD } from "../env/cel";
 import { isSlotName } from "../env/palette";
 import { sunDir } from "../env/sun";
@@ -110,9 +110,27 @@ export function gateViolations(j: Gltf, man: Manifest, size: number): string[] {
     const spec = ASSET_SPECS[a.id as AssetId];
     const m = man[a.id];
     if (!spec || !m) continue;
-    // 4 manifest 包围盒 / 规格
-    if (Math.abs(m.min[1]!) > 0.002) v.push(`4: ${a.id} min.y ${m.min[1]} is not 0 ±2 mm`);
-    for (const k of [0, 2]) if (Math.abs((m.min[k]! + m.max[k]!) / 2) > 0.01 + 1e-6) v.push(`4: ${a.id} axis ${k} is not centred (${m.min[k]}..${m.max[k]})`);
+    // 4 manifest 包围盒 / 规格。原点：缺省在占地中心的地面上；"pot" / "wall" 的资产改查它的花盆 / 背板（assetSpecs.ts 的 origin）
+    const origin = spec.origin ?? "floor";
+    if (origin === "floor") {
+      if (Math.abs(m.min[1]!) > 0.002) v.push(`4: ${a.id} min.y ${m.min[1]} is not 0 ±2 mm`);
+      for (const k of [0, 2]) if (Math.abs((m.min[k]! + m.max[k]!) / 2) > 0.01 + 1e-6) v.push(`4: ${a.id} axis ${k} is not centred (${m.min[k]}..${m.max[k]})`);
+    } else {
+      const anchor = a.parts.find((p) => p.name === `${a.id}_${origin === "pot" ? "pot" : "plate"}`);
+      if (!anchor) v.push(`4: ${a.id} has origin "${origin}" but no ${origin === "pot" ? "_pot" : "_plate"} part`);
+      else {
+        const mid = (k: number) => (anchor.min[k]! + anchor.max[k]!) / 2;
+        if (Math.abs(mid(0)) > 0.01 + 1e-6) v.push(`4: ${a.id} ${anchor.name} is not centred on x (${mid(0)})`);
+        if (origin === "pot") {
+          if (Math.abs(anchor.min[1]!) > 0.002) v.push(`4: ${a.id} pot bottom ${anchor.min[1]} is not 0 ±2 mm`);
+          if (Math.abs(mid(2)) > 0.01 + 1e-6) v.push(`4: ${a.id} pot is not centred on z (${mid(2)})`);
+        } else {
+          // 背板中心在 y = 0；整块背板在安装平面（z = 0）后面，埋进去至少 TRIM.embed
+          if (Math.abs(mid(1)) > 0.01 + 1e-6) v.push(`4: ${a.id} plate centre is not at y = 0 (${mid(1)})`);
+          if (anchor.max[2]! > 1e-6 || anchor.min[2]! > -TRIM.embed + 1e-6) v.push(`4: ${a.id} plate spans z ${anchor.min[2]}..${anchor.max[2]}, want it behind the mounting plane and embedded >= ${TRIM.embed}`);
+        }
+      }
+    }
     spec.size.forEach((want, k) => {
       if (want === null) return;
       const got = m.max[k]! - m.min[k]!;
@@ -364,6 +382,84 @@ describe("asset gate: public/assets/models/furniture.glb", () => {
     expect(slotOf(json, "armchair_reading_back")).toBe("fabricSage");
     expect(slotOf(json, "armchair_reading_cushion")).toBe("fabricCream");
     expect(arm.parts.find((q) => q.name === "armchair_reading_back")!.max[1]!).toBe(arm.max[1]!);
+  });
+
+  it("the bookshelf bay: the five board tops are SHELF.levels (board0 = the cabinet's counter), a darker back panel, both side panels run floor to top with finished outer faces, the cornice and counter end 2 mm short of the bay", () => {
+    const bay = assetsOf(json).find((a) => a.id === "bookshelf_bay")!;
+    SHELF.levels.forEach((y, k) => {
+      const b = bay.parts.find((q) => q.name === `bookshelf_bay_board${k}`)!;
+      expect(b, `board${k}`).toBeTruthy();
+      expect(Math.abs(b.max[1]! - y), `board${k} top ${b.max[1]}`).toBeLessThanOrEqual(0.003);
+    });
+    expect(bay.parts.filter((q) => /_board\d$/.test(q.name))).toHaveLength(SHELF.levels.length);
+    expect(slotOf(json, "bookshelf_bay_back")).toBe("woodPanel");
+    for (const n of ["side0", "side1"]) {
+      const s = bay.parts.find((q) => q.name === `bookshelf_bay_${n}`)!;
+      expect(s.min[1]!).toBeLessThanOrEqual(0.001);
+      expect(s.max[1]!).toBeGreaterThan(SHELF.height - 0.05);
+      expect(s.max[0]! - s.min[0]!).toBeCloseTo(SHELF.side, 3);
+    }
+    expect(Math.max(...bay.parts.map((q) => q.max[0]!))).toBeCloseTo(SHELF.bay / 2, 3); // 立板的外侧面 = 跨的边界：相邻两跨背靠背
+    for (const n of ["cornice", "board0"]) {
+      const q = bay.parts.find((x) => x.name === `bookshelf_bay_${n}`)!;
+      expect(SHELF.bay / 2 - q.max[0]!, n).toBeGreaterThanOrEqual(0.002 - 1e-6); // 不与立板的外侧面共面
+      expect(q.max[2]!, `${n} reaches the front plane`).toBeCloseTo(SHELF.depth / 2, 3);
+    }
+    // 层间净高放得下一排书（0.34）
+    const b1 = bay.parts.find((q) => q.name === "bookshelf_bay_board1")!;
+    expect(b1.min[1]! - SHELF.levels[0]).toBeGreaterThanOrEqual(0.34 + 0.05);
+  });
+
+  const ROW_IDS = ["book_row_a", "book_row_b", "book_row_c", "book_row_d", "book_row_e", "book_row_f"] as const;
+  it("the book rows fit a shelf (width <= SHELF.row.width, depth <= SHELF.row.depth, height <= 0.34), every part is both _nocast and _noline, a-d are full rows and e-f half rows, and every row's spine plane sits at the same z", () => {
+    const front = new Set<string>();
+    for (const id of ROW_IDS) {
+      const r = assetsOf(json).find((a) => a.id === id)!;
+      expect(r.max[0]! - r.min[0]!, id).toBeLessThanOrEqual(SHELF.row.width + 1e-6);
+      expect(r.max[2]! - r.min[2]!, id).toBeLessThanOrEqual(SHELF.row.depth + 1e-6);
+      expect(r.max[1]!, id).toBeLessThanOrEqual(0.34);
+      expect(r.parts.length, id).toBeLessThanOrEqual(6); // 同色的书合并成一个零件
+      for (const q of r.parts) {
+        expect(isNoCast(q), q.name).toBe(true);
+        expect(q.name.includes("_noline"), q.name).toBe(true);
+      }
+      const full = id <= "book_row_d";
+      if (full) expect(r.max[0]! - r.min[0]!, id).toBeGreaterThanOrEqual(1.15);
+      else expect(r.max[0]! - r.min[0]!, id).toBeLessThanOrEqual(SHELF.row.width * 0.7);
+      front.add(r.max[2]!.toFixed(4));
+    }
+    expect(front.size).toBe(1); // 书脊的前口平面（glTF +Z）对每一排都在同一个 z：摆放时不用逐排查包围盒
+  });
+
+  it("the sconce: exactly one pal.glow part (the shade); its back plate reaches 2 cm into the bookshelf's side panel when the origin is on the bay's front plane; the ladder's footprint is the layout's ladder rectangle and its top leans to -Z (the north wall)", () => {
+    const sconce = assetsOf(json).find((a) => a.id === "sconce_wall")!;
+    expect(sconce.parts.filter((q) => slotOf(json, q.name) === "glow").map((q) => q.name)).toEqual(["sconce_wall_shade"]);
+    const plate = sconce.parts.find((q) => q.name === "sconce_wall_plate")!;
+    const side = assetsOf(json).find((a) => a.id === "bookshelf_bay")!.parts.find((q) => q.name === "bookshelf_bay_side0")!;
+    const face = side.max[2]! - SHELF.depth / 2; // 立板正面相对书架正面平面的位置（负 = 退进）
+    expect(face).toBeLessThan(0);
+    expect(plate.min[2]!).toBeLessThanOrEqual(face - TRIM.embed + 1e-6); // 埋进立板 >= 2 cm
+    expect(plate.max[2]!).toBeGreaterThanOrEqual(face + 0.002); // 背板正面凸出立板（不共面）
+    expect(plate.max[0]! - plate.min[0]!).toBeLessThanOrEqual(2 * SHELF.side); // 放得进跨缝处两块立板拼成的 8 cm
+    const ladder = assetsOf(json).find((a) => a.id === "ladder_library")!;
+    const lr = LAYOUT.obstacles.find((o) => o.id === "ladder")!;
+    expect(Math.abs(ladder.max[0]! - ladder.min[0]! - (lr.rect.x1 - lr.rect.x0))).toBeLessThanOrEqual(0.005);
+    expect(Math.abs(ladder.max[2]! - ladder.min[2]! - (lr.rect.z1 - lr.rect.z0))).toBeLessThanOrEqual(0.005);
+    expect(Math.abs(ladder.max[1]! - lr.height)).toBeLessThanOrEqual(0.005);
+    const top = ladder.parts.reduce((b, q) => (q.max[1]! > b.max[1]! ? q : b));
+    expect((top.min[2]! + top.max[2]!) / 2).toBeLessThan(-0.2);
+  });
+
+  it("the trailing plant hangs on the +Z (room) side below its pot, and its vines and leaves neither cast nor are outlined", () => {
+    const plant = assetsOf(json).find((a) => a.id === "plant_trailing")!;
+    expect(plant.min[1]!).toBeLessThan(-0.3);
+    const hanging = plant.parts.filter((q) => q.min[1]! < -0.01);
+    expect(hanging.length).toBeGreaterThanOrEqual(2);
+    for (const q of hanging) {
+      expect(isNoCast(q), q.name).toBe(true);
+      expect(q.name.includes("_noline"), q.name).toBe(true);
+      expect(q.max[2]!, q.name).toBeGreaterThan(0.1);
+    }
   });
 
   const CURTAIN_IDS = ["curtain_l", "curtain_r"] as const;
