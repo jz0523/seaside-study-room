@@ -393,14 +393,16 @@ describe("asset gate: public/assets/models/furniture.glb", () => {
       expect(Math.abs(b.max[1]! - y), `board${k} top ${b.max[1]}`).toBeLessThanOrEqual(0.003);
     });
     expect(bay.parts.filter((q) => /_board\d$/.test(q.name))).toHaveLength(SHELF.levels.length);
-    expect(slotOf(json, "bookshelf_bay_back")).toBe("woodPanel");
+    expect(slotOf(json, "bookshelf_bay_back")).toBe("woodDark"); // M2b 第 1 轮：格子要有深处（原来是 woodPanel，只比立板暗 14 级）
     for (const n of ["side0", "side1"]) {
       const s = bay.parts.find((q) => q.name === `bookshelf_bay_${n}`)!;
       expect(s.min[1]!).toBeLessThanOrEqual(0.001);
       expect(s.max[1]!).toBeGreaterThan(SHELF.height - 0.05);
-      expect(s.max[0]! - s.min[0]!).toBeCloseTo(SHELF.side, 3);
+      expect(s.max[0]! - s.min[0]!).toBeCloseTo(SHELF.side - 0.0025, 3); // M2b 第 1 轮：外侧面比跨的边界退进 2.5 mm（相邻两跨之间一道 5 mm 的真缝，描边落在缝里），内侧面不动
+      expect(Math.min(Math.abs(s.min[0]!), Math.abs(s.max[0]!))).toBeCloseTo(SHELF.bay / 2 - SHELF.side, 3);
     }
-    expect(Math.max(...bay.parts.map((q) => q.max[0]!))).toBeCloseTo(SHELF.bay / 2, 3); // 立板的外侧面 = 跨的边界：相邻两跨背靠背
+    expect(SHELF.bay / 2 - Math.max(...bay.parts.map((q) => q.max[0]!))).toBeGreaterThanOrEqual(0.002 - 1e-6); // 没有零件够到跨的边界：最宽的是檐口和台口（各短 2 mm）
+    expect(SHELF.bay / 2 - Math.max(...bay.parts.map((q) => q.max[0]!))).toBeLessThanOrEqual(0.003);
     for (const n of ["cornice", "board0"]) {
       const q = bay.parts.find((x) => x.name === `bookshelf_bay_${n}`)!;
       expect(SHELF.bay / 2 - q.max[0]!, n).toBeGreaterThanOrEqual(0.002 - 1e-6); // 不与立板的外侧面共面

@@ -158,6 +158,13 @@ export const PLANK_BOARD = { tone: 0.315, amount: 0.6, halfMin: 0.06, halfMax: 0
  * 为了补回细纤维减掉的起伏，同时让受光台面不比以前暗：bias = 纤维 / 宽带噪声的零点 0.3 → 0.45（暗纹少一点）、band 0.6 → 1.5（宽带的低频明暗，"粗"sd）、
  * farK 0.55 → 0.75（远处少淡出一点）、grain 1.0 → 1.7（台面的纸纹，近处"细"sd；纸纹是均匀的颗粒，不是线）。受光面的亮度受 0.97 线性封顶限制，亮的一半几乎没有余量，所以均值和"粗"sd 是互相牵制的。
  */
+/**
+ * 长桌桌面（"tabletop"）相对窗边台面的幅度（M2b 第 1 轮：桌面又暗又花——板与板差 31 级、48 px 块的粗起伏 13–17，窗边台面是 6.9–8.3）：
+ * k = 逐板深浅（toneK）、木纹带 + 细纤维（celBand）、笔触（strokeK）各乘的系数，0.6 = 减 40 %。只作用于 tabletop；counter 的着色器源码和常量一个字不变。
+ * wash = 桌面的晕染倍数（台面是 COUNTER_BOARD.wash = 2.2：台面只有 0.2 m 深、要靠它撑起 48 px 块的粗起伏；桌面 1.1 m 深、离眼睛 0.5 m，
+ * 同样的倍数下 1.1 m / 0.4 m 两层软斑在同一块板上从左到右差 32 级（实测 145 … 177），最暗处比 shade 色暗 26 级）。
+ */
+export const TABLE_BOARD = { k: 0.6, wash: 1.2 } as const;
 export const COUNTER_BOARD = { boards: 3, joint: 2.5, seam: { line: 0.014, darken: 0.3 }, toneK: 0.8, strokeK: 1.25, farK: 0.75, grain: 1.7, wash: 2.2, band: 1.5, fibre: { along: 3.0, across: 95, amp: 1.1 }, fibre2: { across: 300, amp: 0.5 }, wander: 0.005, wanderAlong: 6, bias: 0.45, strokes: { min: 3, range: 3 }, halfMin: 0.014, halfMax: 0.03, widthM: 0.012 } as const;
 /**
  * 竖向板（"vboards" 柜台背板、"wainscot" 墙裙底板）：每块板按板序号向本槽位的 lit 或 deep 色混合 0–tone，再画 1–3 条竖向细笔触（板上的位置、宽度、轻微起伏由板序号哈希）。
@@ -178,7 +185,7 @@ export type CelVariant = "plain" | "wood" | "planks" | "sheer" | "counter" | "ta
 /**
  * 朝上的板面（"counter" 窗边台面、"tabletop" 长桌桌面）各自的板参数，全部来自 layout.ts 的 BOARDS：
  * z0 = 板行原点（世界 z）、row = 行宽（m）、joint = 端缝间距（m；0 = 通长的板，没有端缝：着色器走 CEL_NO_JOINT，一行就是一块板）。
- * 其余（缝宽、逐板深浅、木纹、纸纹、软阴影、藤遮罩、吸附开关）两者共用 COUNTER_BOARD 和同一段着色器。
+ * 其余（缝宽、纸纹、软阴影、藤遮罩、吸附开关）两者共用 COUNTER_BOARD 和同一段着色器；逐板深浅、木纹带、笔触的幅度桌面是台面的 TABLE_BOARD.k 倍。
  */
 export const BOARD_TOPS = {
   counter: { z0: BOARDS.counterTop.z0, row: BOARDS.counterTop.depth / COUNTER_BOARD.boards, joint: COUNTER_BOARD.joint },
@@ -695,6 +702,9 @@ const FRAG_BODY = /* glsl */ `
 	// 近处再叠一层更细的纤维（约 3 mm 一道，按屏幕上的像素宽度淡出）：离眼睛 0.5 m 时 1 cm 的纤维已经有 10 个像素宽，"细"的起伏不够
 	celFib += (${COUNTER_BOARD.bias.toFixed(2)} - smoothstep(0.2, 0.75, paintNoise(vec2(celQ.x * 7.0 + 9.0, celCy * ${COUNTER_BOARD.fibre2.across.toFixed(1)})))) * ${COUNTER_BOARD.fibre2.amp.toFixed(2)} * smoothstep(0.8, 1.8, 0.0035 / max(paintMpp(vCelWorld, celN), 1e-5));
 	float celBand = ((${COUNTER_BOARD.bias.toFixed(2)} - smoothstep(0.2, 0.75, paintNoise(vec2(celQ.x * ${WOOD_GRAIN.along.toFixed(2)}, celCy * ${WOOD_GRAIN.across.toFixed(1)})))) * ${COUNTER_BOARD.band.toFixed(2)} + celFib) * uPaintAmt.z * mix(1.0, ${WOOD_GRAIN.litScale.toFixed(2)}, celSun) * celBU * celFar;
+	#ifdef CEL_BAND_K
+	celBand *= CEL_BAND_K; // 长桌桌面：木纹带和细纤维的幅度（TABLE_BOARD.k）；窗边台面没有这个 define
+	#endif
 	vec3 celNextB = mix(mix(celCol, uDeep * diffuseColor.rgb, celAmb), uShade * diffuseColor.rgb, celSun);
 	celCol = mix(celCol, celNextB, clamp(-celBand * 1.6, 0.0, 1.0) * uPaint);
 	celMod += (max(celBand, 0.0) + min(celBand, 0.0) * (1.0 - max(celSun, celAmb))) * 0.67;
@@ -814,10 +824,11 @@ function build(slot: SlotName, variant: CelVariant, map: THREE.Texture | null): 
   };
   if (isBoardTop(variant)) {
     const top = BOARD_TOPS[variant];
-    uniforms.uWashK.value = COUNTER_BOARD.wash;
+    uniforms.uWashK.value = variant === "tabletop" ? TABLE_BOARD.wash : COUNTER_BOARD.wash;
     uniforms.uPlank.value.set(top.row, COUNTER_BOARD.seam.line, top.joint, COUNTER_BOARD.seam.darken);
     uniforms.uBoardO.value.set(top.z0, 0);
-    uniforms.uBoardK.value.set(COUNTER_BOARD.toneK, COUNTER_BOARD.strokeK, COUNTER_BOARD.grain);
+    const k = variant === "tabletop" ? TABLE_BOARD.k : 1;
+    uniforms.uBoardK.value.set(COUNTER_BOARD.toneK * k, COUNTER_BOARD.strokeK * k, COUNTER_BOARD.grain);
   }
   if (variant === "sheer") {
     const f = SLOTS.fabricSheerFold;
@@ -842,6 +853,7 @@ function build(slot: SlotName, variant: CelVariant, map: THREE.Texture | null): 
   if (isBoardTop(variant)) {
     m.defines = { CEL_PLANKS: "", CEL_FSOFT: "", CEL_EDGE_C: edgeC(uniforms), CEL_BOARD_UP: "", CEL_PLANK_V: vec(uniforms.uPlank.value), CEL_BOARD_O: vec(uniforms.uBoardO.value), CEL_BOARD_K: vec(uniforms.uBoardK.value), ...vineDefs() };
     if (BOARD_TOPS[variant].joint === 0) m.defines.CEL_NO_JOINT = "";
+    if (variant === "tabletop") m.defines.CEL_BAND_K = TABLE_BOARD.k.toFixed(6);
   }
   if (variant === "vboards") m.defines = { CEL_WOOD: "", CEL_VBOARDS: "", CEL_VB_V: vec(uniforms.uVB.value) };
   if (variant === "wainscot") m.defines = { CEL_WOOD: "", CEL_VBOARDS: "", CEL_VB_ATTR: "" };
@@ -853,7 +865,7 @@ function build(slot: SlotName, variant: CelVariant, map: THREE.Texture | null): 
     shader.fragmentShader = injectFragment(shader.fragmentShader);
   };
   // 注入的源码对所有水彩材质都一样（defines 已经在 three 自己的缓存键里）；改了注入内容要改这个版本号。
-  m.customProgramCacheKey = () => "cel-v22";
+  m.customProgramCacheKey = () => "cel-v23";
   return m;
 }
 

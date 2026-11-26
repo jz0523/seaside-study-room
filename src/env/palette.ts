@@ -23,8 +23,11 @@ export const SLOTS = {
   woodCounter: cel(0xf7c683, 0xcf8e52, 0xb97434),
   /** 墙裙底板（板条之间的竖向板）：颜色同 woodHoney，单独的槽位只为了有自己的竖向板变体（"wainscot"）。 */
   woodWainscot: cel(0xf7c683, 0xcf8e52, 0xb97434),
-  /** 长桌桌面（5 条通长的板）：颜色同 woodHoney，单独的槽位只为了有自己的板变体（env/cel.ts "tabletop"）。 */
-  woodTable: cel(0xf7c683, 0xcf8e52, 0xb97434),
+  /**
+   * 长桌桌面（5 条通长的板；板变体见 env/cel.ts "tabletop"）。受光色同 woodHoney；背光两档比 woodHoney 亮一档（M2b 第 1 轮）：
+   * 参考图里桌面是全画最亮的木头（亮度 214–224），原来与 woodHoney 同色时最暗的板只有 137，比周围的椅子和地板还暗。
+   */
+  woodTable: cel(0xf7c683, 0xdca36a, 0xc98a4e),
   woodDark: cel(0xc98a4e, 0x9c5a24, 0x7a4216),
   /** 窗边长台的背板：朝北，露出来的是 deep 带（参考图 2 在那里读到约 #b06521）。 */
   woodPanel: cel(0xd9a063, 0xbd7a3c, 0xa35e26),
@@ -51,15 +54,16 @@ export const SLOTS = {
   terracotta: cel(0xdf9a72, 0xc47f5a, 0xa96a4a),
   brass: cel(0xf4cf6a, 0xd0a044, 0xa87a2c),
   paper: cel(0xf9f3e6, 0xebe2d0, 0xdbd0ba),
-  bookBlue: cel(0xbcd4ea, 0x98b6d6, 0x7c9abc),
+  bookBlue: cel(0xbcd4ea, 0x8aa4c2, 0x7c9abc),
   bookRose: cel(0xf4c4c0, 0xdca29e, 0xc08682),
   /**
    * 书脊的另外三种颜色（已有 bookBlue、bookRose；奶油色用 fabricCream，鼠尾草绿用 fabricSage）。
    * 书在书架里永远背光（北墙晒不到），露出来的是 shade / deep 两带，所以这两带要够亮、彼此分得开（palette.test.ts：六种书脊色的 shade 两两至少差 28 级、亮度 150–215）。
+   * M2b 第 1 轮：bookBlue.shade #98b6d6 → #8aa4c2、bookTeal.shade #86b8ae → #9bb8a4（更灰；青绿偏向鼠尾草）——书架上蓝和青绿读成糖果色。
    * bookWine 的计划起点值是 #d9a09a / #bd7f7c / #a26866：shade 亮度只有 140（< 150），提亮后又和 bookRose 只差 22 级，所以提亮的同时把蓝通道压低（偏砖红）。
    */
   bookOchre: cel(0xeec98a, 0xd8ac66, 0xbe9150),
-  bookTeal: cel(0xa9d3c8, 0x86b8ae, 0x6c9c94),
+  bookTeal: cel(0xa9d3c8, 0x9bb8a4, 0x6c9c94),
   bookWine: cel(0xe4a698, 0xce8c80, 0xb2746a),
   cork: cel(0xdcb88a, 0xc4a074, 0xae8a62),
   /** 灯光参考球；参考方块的棋盘格贴图乘在它上面。 */
@@ -144,5 +148,5 @@ export const PENUMBRA: Readonly<Record<PenumbraSlot, number>> = {
   floor: penumbraOf(SLOTS.floor),
   deck: penumbraOf(SLOTS.deck),
   woodCounter: penumbraOf(SLOTS.woodCounter),
-  woodTable: penumbraOf(SLOTS.woodCounter), // 桌面与台面同色，暖半影也用同一个值
+  woodTable: penumbraOf(SLOTS.woodCounter), // 桌面的受光色与台面相同，暖半影也用同一个值
 };

@@ -314,12 +314,14 @@ def vase_hydrangea():
 
 @builder("book_stack")
 def book_stack():
-    """三本错开旋转的书：粉、蓝、奶油色封面。每本 = 厚书脊（投影）+ 略小一圈的纸页（投影）+ 上下两块薄封面板（_nocast）。"""
+    """三本错开旋转的书：粉、蓝、奶油色封面。每本 = 厚书脊（投影）+ 略小一圈的纸页（投影）+ 上下两块薄封面板（_nocast）。
+    每本只绕竖轴转，底面 = 下面各本厚度之和（一本平放在另一本上，不互相沉入：M2b 第 1 轮，原来每本沉进下一本 2 cm，转过角的封面会斜着切进上面那本的书页）；
+    三本的厚度之和仍是 0.116，长宽、转角、偏移不变，所以包围盒不变。"""
     parts = []
     books = [  # (长 x, 宽 y, 厚, 绕 Z 角度, (dx, dy), 封面槽位)
-        (0.24, 0.18, 0.058, 0.0, (0.0, 0.0), "bookRose"),
-        (0.205, 0.16, 0.052, 12.0, (0.014, 0.008), "bookBlue"),
-        (0.17, 0.13, 0.046, -10.0, (-0.012, -0.006), "fabricCream"),
+        (0.24, 0.18, 0.042, 0.0, (0.0, 0.0), "bookRose"),
+        (0.205, 0.16, 0.039, 12.0, (0.014, 0.008), "bookBlue"),
+        (0.17, 0.13, 0.035, -10.0, (-0.012, -0.006), "fabricCream"),
     ]
     z0 = 0.0
     tb = 0.008
@@ -330,12 +332,13 @@ def book_stack():
         # 书脊在 -Y 一侧（朝坐着的人），厚 3 cm，纸页插进它 2.2 cm
         sx, sy = rot(0, -W / 2 + 0.015)
         parts.append(kit.rbox(f"spine{i}", (L, 0.03, T), (sx, sy, z0 + T / 2), cover, bevel=0.012, segments=1, rot=yaw))
-        # 纸页：左右和前口各缩进 8 mm（露出封面板之间的纸边），后端插进书脊 2.2 cm
-        parts.append(kit.rbox(f"pages{i}", (L - 0.016, W - 0.016, T - 2 * tb + 0.006), (*rot(0, 0), z0 + T / 2), "paper", bevel=0, rot=yaw))
+        # 纸页：左右和前口各缩进 3 mm（封面只比书页外伸 3 mm），后端插进书脊；上下各插进封面板 3 mm
+        px, py = rot(0, 0.0015)
+        parts.append(kit.rbox(f"pages{i}", (L - 0.006, W - 0.009, T - 2 * tb + 0.006), (px, py, z0 + T / 2), "paper", bevel=0, rot=yaw))
         for name, zc in ((f"coverTop{i}", z0 + T - tb / 2), (f"coverBottom{i}", z0 + tb / 2)):
             cx, cy = rot(0, 0)
             parts.append(kit.rbox(kit.nocast(name), (L, W, tb), (cx, cy, zc), cover, bevel=0, rot=yaw))
-        z0 += T - 0.02  # 上一本沉进下一本 2 cm
+        z0 += T  # 下一本平放在这一本上
     return parts
 
 
@@ -562,16 +565,18 @@ def table_long():
 @builder("armchair_reading", seat_y=kit.DIMS["seatHeight"])
 def armchair_reading():
     """阅读角的扶手椅（参考图里没有，按同一位画师的手法：矮胖、圆润、软）：鼠尾草绿的软包座 / 靠背 / 两个卷边扶手 + 一块奶油色坐垫 + 四只短木脚。
-    坐垫顶 = DIMS.seatHeight，靠背顶 0.84，扶手顶 0.58；坐的人面朝 -Y，靠背在 +Y（背面是一整块，不是空壳）。"""
+    坐垫顶 = DIMS.seatHeight，靠背顶 0.84，扶手顶 0.58；坐的人面朝 -Y，靠背在 +Y（背面是一整块，不是空壳）。
+    M2b 第 1 轮：扶手一直落到座的底面、比座的前脸靠前 2.5 cm，座夹在两个扶手之间（两侧各埋进扶手 8 cm）——原来扶手的圆角下沿在侧面与座的侧面几乎相切，
+    描边外壳在那条切线上时隐时现，读成裙边上一行点状的缝线；卷边比扶手的外侧面凸出 2 cm（原来两者相切，同样的一行点）。"""
     h = kit.DIMS["seatHeight"]
     parts = [kit.rbox("back", (0.70, 0.17, 0.60), (0, 0.253, 0.533), "fabricSage", bevel=0.05, segments=3, rot=(-6, 0, 0))]  # 向后仰 6°：约 0.226–0.84
     parts.append(kit.rbox("cushion", (0.48, 0.54, 0.13), (0, -0.075, h - 0.065), "fabricCream", bevel=0.045, segments=3))     # 0.27–0.40
-    parts.append(kit.rbox("base", (0.70, 0.70, 0.22), (0, 0, 0.19), "fabricSage", bevel=0.04, segments=3))                    # 0.08–0.30
+    parts.append(kit.rbox("base", (0.60, 0.67, 0.22), (0, 0.015, 0.19), "fabricSage", bevel=0.04, segments=3))                # 0.08–0.30；y -0.32–0.35
     for i, sx in enumerate((-1, 1)):
-        parts.append(kit.rbox(f"arm{i}", (0.14, 0.62, 0.30), (sx * 0.29, -0.02, 0.37), "fabricSage", bevel=0.04, segments=2))  # 0.22–0.52
-        parts.append(kit.cyl(f"armRoll{i}", 0.08, 0.61, (sx * 0.28, -0.03, 0.50), "fabricSage", verts=12, bevel=0.028, rot=(90, 0, 0)))  # 卷边：顶 0.58
+        parts.append(kit.rbox(f"arm{i}", (0.12, 0.635, 0.44), (sx * 0.28, -0.0275, 0.30), "fabricSage", bevel=0.04, segments=2))  # x 0.22–0.34，y -0.345–0.29，z 0.08–0.52
+        parts.append(kit.cyl(f"armRoll{i}", 0.08, 0.625, (sx * 0.28, -0.0375, 0.50), "fabricSage", verts=12, bevel=0.028, rot=(90, 0, 0)))  # 卷边：顶 0.58，外侧 0.36，y -0.35–0.275
     for i, (sx, sy) in enumerate([(-1, -1), (1, -1), (-1, 1), (1, 1)]):
-        parts.append(kit.rod(f"foot{i}", (sx * 0.27, sy * 0.27, 0), (sx * 0.27, sy * 0.27, 0.12), 0.02, "woodHoney", verts=8, radius_top=0.032))  # 0–0.12：插进座 4 cm
+        parts.append(kit.rod(f"foot{i}", (sx * 0.27, sy * 0.27, 0), (sx * 0.27, sy * 0.27, 0.12), 0.02, "woodHoney", verts=8, radius_top=0.032))  # 0–0.12：插进座 / 扶手 4 cm
     return kit.centre(parts, x=False)
 
 
@@ -598,16 +603,17 @@ def side_table_round():
 # ── M2b：书架和书架上的东西 ──
 
 SHELF_PILASTER = 0.02     # 立板正面比书架的正面平面（檐口、台口的前沿）退进多少
+SHELF_SEAM = 0.005        # 相邻两跨立板之间的缝（每块立板的外侧面比跨的边界退进一半）
 SHELF_BOARD_FRONT = 0.035  # 第 1–4 层层板的前沿比正面平面退进多少（比立板正面再退 1.5 cm）；第 0 层（台口）的前沿就在正面平面上
 
 
 @builder("bookshelf_bay")
 def bookshelf_bay():
     """一跨书架（模数、进深、总高、层板高度全部读 layout.json 的 shelf）。正面朝 -Y（朝房间），背板贴 +Y。
-    两侧立板从地面到顶（外侧面是完成面：西墙那一跨转 90° 后东侧立板露在外面）；深一档的背板（woodPanel：书才读得出来）；
+    两侧立板从地面到顶（外侧面是完成面：西墙那一跨转 90° 后东侧立板露在外面）；深色的背板（woodDark：格子有深处，书才读得出来）；
     board0 = 矮柜的台口（顶面 = levels[0]），board1–4 = 层板（顶面 = levels[1..4]）；下部矮柜两扇门（框 + 退进 8 mm 的芯板）+ 黄铜钮 + 退进的踢脚；顶上的檐口。
     正面平面（y = -depth / 2）上只有檐口的冠和台口的前沿；立板正面退进 2 cm，门框再退 1 cm。
-    檐口和台口两端各比跨宽短 2 mm（不与立板的外侧面共面）；相邻两跨的立板背靠背（北墙不在阳光里），拼起来读成一整面书架。"""
+    檐口和台口两端各比跨宽短 2 mm（不与立板的外侧面共面）；相邻两跨的立板之间留 SHELF_SEAM 的缝（北墙不在阳光里），拼起来读成一整面书架。"""
     S = kit.SHELF
     W, D, H = S["bay"], S["depth"], S["height"]
     side, back_t, bt, lv = S["side"], S["back"], S["board"], S["levels"]
@@ -617,14 +623,27 @@ def bookshelf_bay():
     y_side = F + SHELF_PILASTER                # 立板正面
     parts = []
     for i, sx in enumerate((-1, 1)):
-        parts.append(kit.rbox(f"side{i}", (side, B - y_side, H - E), (sx * (W / 2 - side / 2), (y_side + B) / 2, (H - E) / 2), "woodHoney", bevel=0.004, segments=1))
+        # 外侧面比跨的边界退进 SHELF_SEAM / 2、不倒角（M2b 第 1 轮：跨缝上的竖线是虚线）：原来相邻两跨的立板背靠背、正面共面，
+        # 一块立板的描边外壳（屏幕空间外扩）盖到邻板的正面上，深度几乎相等，时隐时现成一行点。现在两板之间有一道 5 mm 的真缝，墨线落在缝里，是一条实线。
+        # 内侧面的位置不变（层板净宽、门框、书排都照旧）；包围盒的宽由檐口和台口撑着（各比跨宽短 2 mm）。
+        st = side - SHELF_SEAM / 2
+        parts.append(kit.rbox(f"side{i}", (st, B - y_side, H - E), (sx * (W / 2 - side + st / 2), (y_side + B) / 2, (H - E) / 2), "woodHoney", bevel=0))
     # 背板：比立板的背面靠前 2 mm（不共面），两侧各插进立板 2 cm，上端插进檐口
     y_back = B - 0.002 - back_t
-    parts.append(kit.rbox("back", (inner + 2 * E, back_t, H - 0.10), (0, y_back + back_t / 2, 0.02 + (H - 0.10) / 2), "woodPanel", bevel=0))
+    # woodDark（M2b 第 1 轮）：格子要有"深处"——背板比立板暗约 50 级，书脊才从暗处读出来
+    parts.append(kit.rbox("back", (inner + 2 * E, back_t, H - 0.10), (0, y_back + back_t / 2, 0.02 + (H - 0.10) / 2), "woodDark", bevel=0))
     y_b = y_back + E                           # 层板后沿：插进背板 2 cm
     for k in range(1, len(lv)):
         y0 = F + SHELF_BOARD_FRONT
         parts.append(kit.rbox(f"board{k}", (inner + 2 * E, y_b - y0, bt), (0, (y0 + y_b) / 2, lv[k] - bt / 2), "woodHoney", bevel=0.004, segments=1))
+    # 层板底面的深色衬板（一个零件、四块）：比层板底面低 3 mm、前沿退进 4 mm，不描边、不投影——从下往上看到的层板底是 woodDark
+    bm = bmesh.new()
+    for k in range(1, len(lv)):
+        y0 = F + SHELF_BOARD_FRONT + 0.004
+        zb = lv[k] - bt
+        bmesh.ops.create_cube(bm, size=1.0, matrix=Matrix.Translation((0, (y0 + y_b) / 2, zb + 0.0045)) @ Matrix.Diagonal((inner + 2 * E, y_b - y0, 0.015, 1.0)))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    parts.append(kit.mesh_object(kit.nocast(kit.noline("shelfUnder")), bm, "woodDark", 0))
     # 台口：cabinetTop – levels[0]，前沿在正面平面上（比门框挑出 3 cm）
     ct = S["cabinetTop"]
     parts.append(kit.rbox("board0", (W - 0.004, y_b - F, lv[0] - ct), (0, (F + y_b) / 2, (lv[0] + ct) / 2), "woodHoney", bevel=0.006, segments=1))
@@ -635,8 +654,27 @@ def bookshelf_bay():
     dw = inner / 2 - 0.0045                    # 门框外廓宽：离立板 2.5 mm，两扇之间 4 mm
     for i, sx in enumerate((-1, 1)):
         cx = sx * (0.002 + dw / 2)
-        parts.append(kit.frame(f"doorFrame{i}", dw, ct - 0.11, 0.07, 0.028, (cx, y_frame + 0.014, 0.10 + (ct - 0.11) / 2), "woodHoney"))
+        parts.append(kit.frame(kit.noline(f"doorFrame{i}"), dw, ct - 0.11, 0.07, 0.028, (cx, y_frame + 0.014, 0.10 + (ct - 0.11) / 2), "woodHoney"))
         parts.append(kit.blob(kit.nocast(f"knob{i}"), 0.014, (sx * 0.037, y_frame - 0.004, 0.52), "brass", subdiv=1))
+    # 门缝和嵌板线是实体（M2b 第 1 轮）：门框只比芯板凸出 8 mm，描边外壳在这么浅的台阶上只露出零星几段，读成虚线。
+    # 所以门框不描边（_noline），在门框后面垫一层 woodDark 的条（比门框正面退 4 mm、比芯板凸 4 mm、埋进芯板 1.2 cm）：
+    # 门洞里沿门框内缘露出 7 mm，两扇门之间 4 mm、门与立板之间 2.5 mm、台口下 1 cm、门下 1.5 cm。一个零件、五个盒子，不描边、不投影。
+    reveal = 0.007
+    z_lo, z_hi = 0.085, ct + 0.01
+    x_out = inner / 2 + 0.01
+    x_in = 0.002 + dw - 0.07 - reveal
+    yl0, yl1 = y_frame + 0.004, y_panel + 0.012
+    bm = bmesh.new()
+    for (x0, x1, z0, z1) in (
+        (-(0.002 + 0.07 + reveal), 0.002 + 0.07 + reveal, z_lo, z_hi),
+        (-x_out, -x_in, z_lo, z_hi),
+        (x_in, x_out, z_lo, z_hi),
+        (-x_out, x_out, ct - 0.01 - 0.07 - reveal, z_hi),
+        (-x_out, x_out, z_lo, 0.10 + 0.07 + reveal),
+    ):
+        bmesh.ops.create_cube(bm, size=1.0, matrix=Matrix.Translation(((x0 + x1) / 2, (yl0 + yl1) / 2, (z0 + z1) / 2)) @ Matrix.Diagonal((x1 - x0, yl1 - yl0, z1 - z0, 1.0)))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    parts.append(kit.mesh_object(kit.nocast(kit.noline("doorLines")), bm, "woodDark", 0))
     parts.append(kit.rbox("kick", (inner + 2 * E, 0.10, 0.10), (0, y_panel + E + 0.05, 0.05), "woodDark", bevel=0))
     # 檐口：(y, z) 截面沿 X 挤出——上面一条挑到正面平面的冠，下面一道凹线脚，再下面是比立板正面凸出 7 mm 的横饰；后面一直到背板（书架的顶板）
     zc = H - S["cornice"]
@@ -646,6 +684,11 @@ def bookshelf_bay():
 
 
 SPINES = ["bookBlue", "bookRose", "bookOchre", "bookTeal", "bookWine", "fabricCream"]
+# 书脊色的抽取权重（M2b 第 1 轮：原来六色等权，蓝 + 粉占六成，读成糖果色；参考图里奶油 / 象牙约占一半，灰蓝和砖红是点缀）。
+# "相邻两本不同色"下，颜色 i 的实际占比 ∝ w(1 − w)：下面的权重给出 奶油约 40 %、蓝 / 粉各约 15 %、赭 / 酒红各约 10 %、青绿约 8 %。
+SPINE_WEIGHTS = {"fabricCream": 0.62, "bookBlue": 0.10, "bookRose": 0.10, "bookOchre": 0.065, "bookWine": 0.065, "bookTeal": 0.05}
+SPINE_TARGET = {"fabricCream": 0.43, "bookBlue": 0.15, "bookRose": 0.15, "bookOchre": 0.10, "bookWine": 0.10, "bookTeal": 0.07}
+SPINE_TRIES = 200
 BOOK_ROW_FRONT = 0.095    # 每一排书的书脊前口平面：y = -BOOK_ROW_FRONT（glTF z = +0.095）；最深的那本的后口在 +0.095
 
 
@@ -655,111 +698,126 @@ def _book_row(seed, fill, open_end=None):
     fill = 这一排占 shelf.row.width 的比例；open_end = "right" / "left"：半排，空着的那一头最后一本向书堆斜靠。书之间留 1.5 mm 的缝，书底在 z = 0。
     返回零件列表（全部 _noline + _nocast：书架在背阴里，逐本描边太密）。相邻不同色在这里断言，失败则构建中止。"""
     R = kit.SHELF["row"]
-    rnd = random.Random(seed)
-    W = R["width"] * fill - 0.008
-    yF, depth_max = -BOOK_ROW_FRONT, 2 * BOOK_ROW_FRONT
-    assert depth_max <= R["depth"] + 1e-9
-    GAP = 0.0015
-    boxes = []   # (槽位, 4×4 矩阵)：单位立方体 → 这本书
-    seq = []     # 沿排的颜色顺序（断言相邻不同色用）
+    yF = -BOOK_ROW_FRONT
 
-    def pick(avoid):
-        return rnd.choice([s for s in SPINES if s not in avoid])
+    def gen(cseed):
+        """用颜色种子 cseed 生成一遍：几何只由 seed 决定（每次相同），颜色由 cseed 决定。返回 (boxes, seq)。"""
+        rnd = random.Random(seed)
+        W = R["width"] * fill - 0.008
+        yF, depth_max = -BOOK_ROW_FRONT, 2 * BOOK_ROW_FRONT
+        assert depth_max <= R["depth"] + 1e-9
+        GAP = 0.0015
+        boxes = []   # (槽位, 4×4 矩阵)：单位立方体 → 这本书
+        seq = []     # 沿排的颜色顺序（断言相邻不同色用）
 
-    def dims():
-        t = rnd.triangular(0.024, 0.055, 0.038)
-        hgt = rnd.uniform(0.20, 0.32)
-        sb = rnd.uniform(0.0, 0.015)
-        dp = min(rnd.uniform(0.14, 0.19), depth_max - sb)
-        return t, hgt, sb, dp
+        crnd = random.Random(cseed)   # 颜色用自己的随机流：几何（每本的厚、高、深、斜靠）仍由 rnd 决定，和改权重之前逐本相同
 
-    def add(slot, cx, cz, t, hgt, sb, dp, angle=0.0, pivot=None):
-        """angle = 绕 Y 的倾角（弧度，正 = 书顶倒向 +x）；pivot = 倾斜时着地的那条底边的 x。"""
-        yc = yF + sb + dp / 2
-        if pivot is None:
-            m = Matrix.Translation((cx, yc, cz)) @ Matrix.Diagonal((t, dp, hgt, 1.0))
-        else:
-            local = Matrix.Translation((-math.copysign(t / 2, angle), 0, hgt / 2))   # 着地的底边在本地原点
-            m = Matrix.Translation((pivot, yc, 0)) @ Matrix.Rotation(angle, 4, "Y") @ local @ Matrix.Diagonal((t, dp, hgt, 1.0))
-        boxes.append((slot, m))
-        seq.append(slot)
+        def pick(avoid):
+            pool = [s for s in SPINES if s not in avoid]
+            rnd.choice(pool)                     # 只为了让 rnd 的随机流和原来一样往前走
+            return crnd.choices(pool, weights=[SPINE_WEIGHTS[s] for s in pool])[0]
 
-    lean_at = sorted([rnd.uniform(0.12, 0.42) * W] + ([rnd.uniform(0.58, 0.85) * W] if rnd.random() < 0.6 and not open_end else []))
-    flat_at = rnd.uniform(0.3, 0.7) * W if (not open_end and rnd.random() < 0.7) else None
-    x = 0.0
-    first = True
-    deepest_done = False
-    while True:
-        prev = seq[-1:]
-        t, hgt, sb, dp = dims()
-        if x + t > W:
-            break
-        if first and open_end == "left":
-            # 左端空着：第一本向右斜靠在第二本上
+        def dims():
+            t = rnd.triangular(0.024, 0.055, 0.038)
+            hgt = rnd.uniform(0.20, 0.32)
+            sb = rnd.uniform(0.0, 0.015)
+            dp = min(rnd.uniform(0.14, 0.19), depth_max - sb)
+            return t, hgt, sb, dp
+
+        def add(slot, cx, cz, t, hgt, sb, dp, angle=0.0, pivot=None):
+            """angle = 绕 Y 的倾角（弧度，正 = 书顶倒向 +x）；pivot = 倾斜时着地的那条底边的 x。"""
+            yc = yF + sb + dp / 2
+            if pivot is None:
+                m = Matrix.Translation((cx, yc, cz)) @ Matrix.Diagonal((t, dp, hgt, 1.0))
+            else:
+                local = Matrix.Translation((-math.copysign(t / 2, angle), 0, hgt / 2))   # 着地的底边在本地原点
+                m = Matrix.Translation((pivot, yc, 0)) @ Matrix.Rotation(angle, 4, "Y") @ local @ Matrix.Diagonal((t, dp, hgt, 1.0))
+            boxes.append((slot, m))
+            seq.append(slot)
+
+        lean_at = sorted([rnd.uniform(0.12, 0.42) * W] + ([rnd.uniform(0.58, 0.85) * W] if rnd.random() < 0.6 and not open_end else []))
+        flat_at = rnd.uniform(0.3, 0.7) * W if (not open_end and rnd.random() < 0.7) else None
+        x = 0.0
+        first = True
+        deepest_done = False
+        while True:
+            prev = seq[-1:]
+            t, hgt, sb, dp = dims()
+            if x + t > W:
+                break
+            if first and open_end == "left":
+                # 左端空着：第一本向右斜靠在第二本上
+                a = math.radians(rnd.uniform(9, 13))
+                hgt = rnd.uniform(0.24, 0.29)
+                pivot = x + t * math.cos(a)
+                add(pick(prev), 0, 0, t, hgt, sb, dp, angle=a, pivot=pivot)
+                t2, _, sb2, dp2 = dims()
+                h2 = rnd.uniform(0.27, 0.32)
+                x = pivot + min(hgt * math.sin(a), h2 * math.tan(a)) + 0.001
+                add(pick(seq[-1:]), x + t2 / 2, h2 / 2, t2, h2, sb2, dp2)
+                x += t2 + GAP
+                first = False
+                continue
+            first = False
+            if lean_at and x >= lean_at[0] and x + 0.2 < W:
+                # 一本向右斜靠在下一本（够高的）上
+                lean_at.pop(0)
+                a = math.radians(rnd.uniform(8, 14))
+                hgt = rnd.uniform(0.23, 0.29)
+                pivot = x + t * math.cos(a)
+                add(pick(prev), 0, 0, t, hgt, sb, dp, angle=a, pivot=pivot)
+                t2, _, sb2, dp2 = dims()
+                h2 = rnd.uniform(0.27, 0.32)
+                x = pivot + min(hgt * math.sin(a), h2 * math.tan(a)) + 0.001
+                add(pick(seq[-1:]), x + t2 / 2, h2 / 2, t2, h2, sb2, dp2)
+                x += t2 + GAP
+                continue
+            if flat_at is not None and x >= flat_at and x + 0.30 < W:
+                # 平放的一摞：两三本，长边沿 x，一本比一本短
+                flat_at = None
+                n = rnd.choice((2, 3))
+                length = rnd.uniform(0.21, 0.24)
+                z = 0.0
+                left = seq[-1:]
+                stack = []
+                for k in range(n):
+                    tk = rnd.uniform(0.028, 0.045)
+                    lk = length - 0.015 * k - rnd.uniform(0, 0.01)
+                    slot = pick(seq[-1:] + left)   # 不同于下面那本，也不同于摞左边那本
+                    stack.append(slot)
+                    add(slot, x + length / 2 + rnd.uniform(-0.004, 0.004), z + tk / 2, lk, tk, rnd.uniform(0.0, 0.012), rnd.uniform(0.15, 0.175))
+                    z += tk + 0.0005
+                x += length + GAP + 0.004
+                # 摞右边那本不同于摞里的任何一本
+                t2, h2, sb2, dp2 = dims()
+                add(pick(stack), x + t2 / 2, h2 / 2, t2, h2, sb2, dp2)
+                x += t2 + GAP
+                continue
+            if not deepest_done:   # 每排有一本书脊贴着前口平面、顶到最深：包围盒的进深恒为 0.19，前口平面的位置对每一排都一样
+                sb, dp, deepest_done = 0.0, depth_max, True
+            add(pick(prev), x + t / 2, hgt / 2, t, hgt, sb, dp)
+            x += t + GAP
+        if open_end == "right":
+            # 右端空着：先一本够高的，再一本向左斜靠在它上面的
+            t2, _, sb2, dp2 = dims()
+            prev_h = rnd.uniform(0.27, 0.32)
+            add(pick(seq[-1:]), x + t2 / 2, prev_h / 2, t2, prev_h, sb2, dp2)
+            x += t2 + GAP
+            t, _, sb, dp = dims()
             a = math.radians(rnd.uniform(9, 13))
             hgt = rnd.uniform(0.24, 0.29)
-            pivot = x + t * math.cos(a)
-            add(pick(prev), 0, 0, t, hgt, sb, dp, angle=a, pivot=pivot)
-            t2, _, sb2, dp2 = dims()
-            h2 = rnd.uniform(0.27, 0.32)
-            x = pivot + min(hgt * math.sin(a), h2 * math.tan(a)) + 0.001
-            add(pick(seq[-1:]), x + t2 / 2, h2 / 2, t2, h2, sb2, dp2)
-            x += t2 + GAP
-            first = False
-            continue
-        first = False
-        if lean_at and x >= lean_at[0] and x + 0.2 < W:
-            # 一本向右斜靠在下一本（够高的）上
-            lean_at.pop(0)
-            a = math.radians(rnd.uniform(8, 14))
-            hgt = rnd.uniform(0.23, 0.29)
-            pivot = x + t * math.cos(a)
-            add(pick(prev), 0, 0, t, hgt, sb, dp, angle=a, pivot=pivot)
-            t2, _, sb2, dp2 = dims()
-            h2 = rnd.uniform(0.27, 0.32)
-            x = pivot + min(hgt * math.sin(a), h2 * math.tan(a)) + 0.001
-            add(pick(seq[-1:]), x + t2 / 2, h2 / 2, t2, h2, sb2, dp2)
-            x += t2 + GAP
-            continue
-        if flat_at is not None and x >= flat_at and x + 0.30 < W:
-            # 平放的一摞：两三本，长边沿 x，一本比一本短
-            flat_at = None
-            n = rnd.choice((2, 3))
-            length = rnd.uniform(0.21, 0.24)
-            z = 0.0
-            left = seq[-1:]
-            stack = []
-            for k in range(n):
-                tk = rnd.uniform(0.028, 0.045)
-                lk = length - 0.015 * k - rnd.uniform(0, 0.01)
-                slot = pick(seq[-1:] + left)   # 不同于下面那本，也不同于摞左边那本
-                stack.append(slot)
-                add(slot, x + length / 2 + rnd.uniform(-0.004, 0.004), z + tk / 2, lk, tk, rnd.uniform(0.0, 0.012), rnd.uniform(0.15, 0.175))
-                z += tk + 0.0005
-            x += length + GAP + 0.004
-            # 摞右边那本不同于摞里的任何一本
-            t2, h2, sb2, dp2 = dims()
-            add(pick(stack), x + t2 / 2, h2 / 2, t2, h2, sb2, dp2)
-            x += t2 + GAP
-            continue
-        if not deepest_done:   # 每排有一本书脊贴着前口平面、顶到最深：包围盒的进深恒为 0.19，前口平面的位置对每一排都一样
-            sb, dp, deepest_done = 0.0, depth_max, True
-        add(pick(prev), x + t / 2, hgt / 2, t, hgt, sb, dp)
-        x += t + GAP
-    if open_end == "right":
-        # 右端空着：先一本够高的，再一本向左斜靠在它上面的
-        t2, _, sb2, dp2 = dims()
-        prev_h = rnd.uniform(0.27, 0.32)
-        add(pick(seq[-1:]), x + t2 / 2, prev_h / 2, t2, prev_h, sb2, dp2)
-        x += t2 + GAP
-        t, _, sb, dp = dims()
-        a = math.radians(rnd.uniform(9, 13))
-        hgt = rnd.uniform(0.24, 0.29)
-        pivot = (x - GAP) + min(hgt * math.sin(a), prev_h * math.tan(a)) + 0.001
-        add(pick(seq[-1:]), 0, 0, t, hgt, sb, dp, angle=-a, pivot=pivot)
+            pivot = (x - GAP) + min(hgt * math.sin(a), prev_h * math.tan(a)) + 0.001
+            add(pick(seq[-1:]), 0, 0, t, hgt, sb, dp, angle=-a, pivot=pivot)
+        return boxes, seq
+
+    # 一排只有二十来本，单次抽样的占比离目标可以差很远（一排里 0 本赭、6 本酒红）：试 SPINE_TRIES 个颜色种子，取各色占比离 SPINE_TARGET 最近的那一次（确定性的）
+    def score(seq_):
+        return sum(abs(seq_.count(s_) / len(seq_) - SPINE_TARGET[s_]) for s_ in SPINES)
+    boxes, seq = min((gen(seed * 7919 + k) for k in range(SPINE_TRIES)), key=lambda bs: score(bs[1]))
     for a_, b_ in zip(seq, seq[1:]):
         assert a_ != b_, f"book row seed {seed}: two neighbouring spines share {a_}"
     assert len(boxes) <= 33, f"book row seed {seed}: {len(boxes)} books is over the 400-triangle budget"
+    print(f"book row seed {seed}: " + ", ".join(f"{s_} {seq.count(s_)}" for s_ in SPINES))
     parts = []
     for slot in SPINES:
         ms = [m for s, m in boxes if s == slot]

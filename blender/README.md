@@ -20,14 +20,14 @@ node blender/inspect_glb.mjs public/assets/models/furniture.glb --nodes [--part 
 |---|---|---|
 | `chair_spindle_low` | 窗边矮背细杆椅 | 椅背顶 ≤ 台面高；腿和横档用 `_chair_legs` / `_chair_stretchers`（与长桌椅共用） |
 | `counter_window` | 窗边长台 | 贴墙家具，朝向例外（见"坐标"） |
-| `lamp_brass`、`vase_hydrangea`、`book_stack` | 台面摆件 | `lamp_brass_shade` 是 `pal.glow` |
+| `lamp_brass`、`vase_hydrangea`、`book_stack` | 台面摆件 | `lamp_brass_shade` 是 `pal.glow`；`book_stack` 的三本各自平放（只绕竖轴转，底面 = 下面各本厚度之和，不互相沉入） |
 | `curtain_l` / `curtain_r` | 白纱窗帘 | 原点在下边缘中心 |
 | `chair_windsor` | 长桌边的高背 Windsor 椅 | 弓形背框 `_bow` + 7 根 `_spindle<i>`；椅背顶 ≤ `chairWindsorTop`（0.86，看海规则）；坐垫 `_cushion` 顶 = 座高 |
 | `table_long` | 长桌 | 宽、深、高读布局的 `table-a`；桌面 `_top` 用 `woodTable`（运行时画 5 条通长的板）；牙板底 0.52（桌下净高），长边之间没有横撑 |
-| `armchair_reading` | 阅读角扶手椅 | `fabricSage` 软包 + `fabricCream` 坐垫 `_cushion`；靠背在 +Y（glTF −Z） |
+| `armchair_reading` | 阅读角扶手椅 | `fabricSage` 软包 + `fabricCream` 坐垫 `_cushion`；靠背在 +Y（glTF −Z）；扶手落到座的底面，座夹在两个扶手之间（零件之间不留相切的面：描边会在切线上断成点） |
 | `side_table_round` | 阅读角小圆桌 | 直径和高读布局的 `side-table` |
-| `bookshelf_bay` | 一跨书架（北墙 10 跨 + 西墙 1 跨） | 全部尺寸读 `layout.json` 的 `shelf`；`_board0` = 矮柜台口（顶面 `levels[0]`）、`_board1`–`_board4` = 层板；见下面"书架的几个平面" |
-| `book_row_a` … `book_row_f` | 一排书 | a–d 整排（宽 1.20–1.23），e / f 半排（0.79 / 0.64；e 的右端、f 的左端有一本向书堆斜靠——e 靠左放、f 靠右放）；全部零件 `_noline` + `_nocast`，同色的书合成一个零件 `_spines_<槽位>` |
+| `bookshelf_bay` | 一跨书架（北墙 10 跨 + 西墙 1 跨） | 全部尺寸读 `layout.json` 的 `shelf`；`_board0` = 矮柜台口（顶面 `levels[0]`）、`_board1`–`_board4` = 层板；`_shelfUnder` = 层板底面的深色衬板、`_doorLines` = 门缝和嵌板线（都是 `woodDark` 实体条，`_noline` + `_nocast`；门框 `_doorFrame<i>_noline` 不描边）；立板不倒角，外侧面比跨的边界退进 2.5 mm（相邻两跨之间一道 5 mm 的真缝：描边落在缝里是实线，背靠背共面时是一行点）；见下面"书架的几个平面" |
+| `book_row_a` … `book_row_f` | 一排书 | a–d 整排（宽 1.20–1.23），e / f 半排（0.79 / 0.64；e 的右端、f 的左端有一本向书堆斜靠——e 靠左放、f 靠右放）；全部零件 `_noline` + `_nocast`，同色的书合成一个零件 `_spines_<槽位>`；书脊色按 `SPINE_WEIGHTS` 抽（奶油约 43 %、蓝 / 粉各约 15 %、赭 / 酒红各约 10 %、青绿约 7 %），每排试 200 个颜色种子取最接近 `SPINE_TARGET` 的一次，几何不随颜色变 |
 | `ladder_library` | 靠在书架上的木梯 | 贴墙家具，朝向例外（见"坐标"）；占地读布局的 `ladder` |
 | `sconce_wall` | 书架立板上的黄铜壁灯 | 原点例外（见"坐标"）；`_shade` 是唯一的 `pal.glow` 零件 |
 | `picture_frame` | 层板上的小画框 | 后倾 8°，背面朝 +Y（靠着背板） |
@@ -45,9 +45,9 @@ node blender/inspect_glb.mjs public/assets/models/furniture.glb --nodes [--part 
 - 2 cm：两侧立板的正面（`SHELF_PILASTER`）——壁灯的背板埋进它；
 - 3 cm：矮柜门框的正面；
 - 3.5 cm：第 1–4 层层板的前沿（`SHELF_BOARD_FRONT`）；书排的书脊再退进 `shelf.row.setback`；
-- 42.3 cm 起：背板（`woodPanel`）。
+- 42.3 cm 起：背板（`woodDark`：格子的"深处"；M2b 第 1 轮前是 `woodPanel`）。
 
-层板净宽 1.27（跨宽 − 2 × 立板厚）；檐口和台口两端各比跨宽短 2 mm，所以相邻两跨之间在檐口 / 台口上有一道 4 mm 的缝（后面是立板）。
+层板净宽 1.27（跨宽 − 2 × `shelf.side`；立板实厚 3.75 cm，内侧面在 `bay / 2 − side`）；檐口和台口两端各比跨宽短 2 mm，所以相邻两跨之间在檐口 / 台口上有一道 4 mm 的缝，立板之间是 5 mm 的缝。
 书排：x 方向按自己的包围盒居中，书脊的前口平面恒在 glTF z = +0.095（`BOOK_ROW_FRONT`），最深的书到 −0.095，书底在 y = 0。
 
 ## 资产约定（Task 10 的资产门强制）

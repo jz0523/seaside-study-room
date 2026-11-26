@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { BOARD_TOPS, SNAP_NEAR, FLOOR_SOFT, VINE_MASK, SHEER_PANEL, WALL_LIGHT, WINDOW_GLOW, glowTable, CEL_AMBIENT, COUNTER_BOARD, SEAM_AA, PAINT_GLSL, PLANK_BOARD, SHEER_FOLD, SHEER_SOFT, VBOARD, VBOARD_BACK, PAINT_UNIFORMS, PLASTER_SLOTS, PLASTER_WASH_CUT, WOOD_GRAIN, celFor, celMaterial, injectFragment, injectVertex, setPaint } from "./cel";
+import { BOARD_TOPS, TABLE_BOARD, SNAP_NEAR, FLOOR_SOFT, VINE_MASK, SHEER_PANEL, WALL_LIGHT, WINDOW_GLOW, glowTable, CEL_AMBIENT, COUNTER_BOARD, SEAM_AA, PAINT_GLSL, PLANK_BOARD, SHEER_FOLD, SHEER_SOFT, VBOARD, VBOARD_BACK, PAINT_UNIFORMS, PLASTER_SLOTS, PLASTER_WASH_CUT, WOOD_GRAIN, celFor, celMaterial, injectFragment, injectVertex, setPaint } from "./cel";
 import { BOARDS, LAYOUT } from "../layout";
 import { PENUMBRA, SLOTS } from "./palette";
 import { sunDir } from "./sun";
@@ -142,8 +142,8 @@ describe("cel material", () => {
     expect(PLANK_BOARD.tone).toBeGreaterThanOrEqual(0.12);
     expect(PLANK_BOARD.halfMax).toBeLessThan(0.2);
   });
-  it("the program cache key was bumped for the injected source (cel-v22: the CEL_NO_JOINT branch of the tabletop variant)", () => {
-    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v22");
+  it("the program cache key was bumped for the injected source (cel-v23: the CEL_BAND_K scale of the tabletop variant)", () => {
+    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v23");
   });
   it("tabletop (M2b): woodTable gets the counter's shader with its own board rows from the layout (origin = the tables' z0, row width = depth / 5), compiled in as constants, and no end joints; the counter's own numbers are unchanged", () => {
     const t = celFor("woodTable");
@@ -156,9 +156,15 @@ describe("cel material", () => {
     expect(d.CEL_PLANK_V).toBe(`vec4(${row.toFixed(6)}, ${COUNTER_BOARD.seam.line.toFixed(6)}, 0.000000, ${COUNTER_BOARD.seam.darken.toFixed(6)})`);
     expect(d.CEL_BOARD_O).toBe(`vec2(${BOARDS.tableTop.z0.toFixed(6)}, 0.000000)`);
     expect(BOARDS.tableTop.z0).toBe(LAYOUT.obstacles.find((o) => o.id === "table-a")!.rect.z0);
-    // 逐板深浅、木纹强度、纸纹与台面相同
+    // M2b 第 1 轮：逐板深浅、笔触、木纹带是台面的 TABLE_BOARD.k 倍（桌面又暗又花），纸纹相同；台面自己的常量不变、也没有 CEL_BAND_K
     const c = celFor("woodCounter").defines as Record<string, string>;
-    expect(d.CEL_BOARD_K).toBe(c.CEL_BOARD_K);
+    expect(TABLE_BOARD).toEqual({ k: 0.6, wash: 1.2 });
+    expect(t.userData.cel.uniforms.uWashK.value).toBe(TABLE_BOARD.wash);
+    expect(celFor("woodCounter").userData.cel.uniforms.uWashK.value).toBe(COUNTER_BOARD.wash);
+    expect(c.CEL_BOARD_K).toBe(`vec3(${COUNTER_BOARD.toneK.toFixed(6)}, ${COUNTER_BOARD.strokeK.toFixed(6)}, ${COUNTER_BOARD.grain.toFixed(6)})`);
+    expect(d.CEL_BOARD_K).toBe(`vec3(${(COUNTER_BOARD.toneK * TABLE_BOARD.k).toFixed(6)}, ${(COUNTER_BOARD.strokeK * TABLE_BOARD.k).toFixed(6)}, ${COUNTER_BOARD.grain.toFixed(6)})`);
+    expect(d.CEL_BAND_K).toBe(TABLE_BOARD.k.toFixed(6));
+    expect(c).not.toHaveProperty("CEL_BAND_K");
     expect(c).not.toHaveProperty("CEL_NO_JOINT");
     expect(c.CEL_PLANK_V).toBe(`vec4(${(BOARDS.counterTop.depth / COUNTER_BOARD.boards).toFixed(6)}, ${COUNTER_BOARD.seam.line.toFixed(6)}, ${COUNTER_BOARD.joint.toFixed(6)}, ${COUNTER_BOARD.seam.darken.toFixed(6)})`);
     expect(c.CEL_BOARD_O).toBe(`vec2(${BOARDS.counterTop.z0.toFixed(6)}, 0.000000)`);

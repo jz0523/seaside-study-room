@@ -62,8 +62,13 @@ describe("acceptance round 6: whites stay white in back-light, the rail is white
 });
 
 describe("M2b: table top and book spines", () => {
-  it("woodTable is a wood slot with the counter's warm penumbra (the table top catches leaf shadows like the counter does)", () => {
-    expect(SLOTS.woodTable).toEqual(SLOTS.woodHoney);
+  it("woodTable is a wood slot with the counter's warm penumbra (the table top catches leaf shadows like the counter does); sunlit it is woodHoney, out of the sun it is the lightest wood in the room (M2b round 1: the reference's table tops are its brightest wood)", () => {
+    expect(SLOTS.woodTable.lit).toBe(SLOTS.woodHoney.lit);
+    for (const band of ["shade", "deep"] as const) {
+      expect(luma(SLOTS.woodTable[band]) - luma(SLOTS.woodHoney[band]), band).toBeGreaterThanOrEqual(15);
+      expect(luma(SLOTS.woodTable[band]) - luma(SLOTS.woodHoney[band]), band).toBeLessThanOrEqual(30);
+    }
+    expect(luma(SLOTS.woodTable.deep)).toBeGreaterThanOrEqual(luma(SLOTS.woodHoney.shade) - 6); // 桌面最暗的一档也和别的木头的 shade 差不多亮
     expect(WOOD_SLOTS.has("woodTable")).toBe(true);
     expect([...PENUMBRA_SLOTS]).toContain("woodTable");
     expect(PENUMBRA.woodTable).toBe(PENUMBRA.woodCounter);
@@ -163,8 +168,9 @@ describe("palette contract", () => {
   });
   it("the outline is dark and no two slots are the same triple, except the board-variant aliases of woodHoney", () => {
     expect(luma(FLAT.outline)).toBeLessThanOrEqual(80);
-    // woodCounter（台面）、woodWainscot（墙裙底板）、woodTable（长桌桌面）与 woodHoney 同色：单独的槽位只为了有自己的板变体（env/cel.ts）。别名必须与 woodHoney 逐值相等，其余槽位互不相同。
-    const ALIASES: SlotName[] = ["woodCounter", "woodWainscot", "woodTable"];
+    // woodCounter（台面）、woodWainscot（墙裙底板）与 woodHoney 同色：单独的槽位只为了有自己的板变体（env/cel.ts）。别名必须与 woodHoney 逐值相等，其余槽位互不相同。
+    // woodTable（长桌桌面）在 M2b 第 1 轮之后有自己的背光色（更亮），不再是别名。
+    const ALIASES: SlotName[] = ["woodCounter", "woodWainscot"];
     for (const a of ALIASES) expect(SLOTS[a], a).toEqual(SLOTS.woodHoney);
     const rest = entries.filter(([n]) => !ALIASES.includes(n));
     const seen = new Set(rest.map(([, c]) => `${c.lit}/${c.shade}/${c.deep}`));
