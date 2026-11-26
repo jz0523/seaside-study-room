@@ -1,9 +1,10 @@
 import * as THREE from "three";
 import { describe, expect, it, vi } from "vitest";
-import { buildStaticBatch } from "./batch";
+import { GLOW_FRAG, buildStaticBatch, glowHeights, glowMaterial } from "./batch";
 import { type AssetLibrary, type AssetPart } from "./assets";
 import { type Placement } from "./placements";
-import { celFor } from "../env/cel";
+import { PAINT_UNIFORMS, celFor } from "../env/cel";
+import { FLAT } from "../env/palette";
 import { pickFurniture } from "./pick";
 
 const box = (w: number, h: number, d: number, x = 0, y = h / 2, z = 0) => {
@@ -121,6 +122,47 @@ describe("buildStaticBatch", () => {
     expect(g.castShadow).toBe(false);
     expect(g.material).toBeInstanceOf(THREE.MeshBasicMaterial);
     expect((g.material as THREE.MeshBasicMaterial).color.getHex()).toBe(new THREE.Color(0xfae8a8).getHex());
+  });
+
+  it("the glow group carries a faint vertical gradient: glowT runs 0 (bottom) to 1 (top) over each shade, the colour goes from FLAT.lampGlow at the top to the slightly deeper, more orange FLAT.lampGlowLow at the bottom, and it is part of the watercolour layer (x uPaint: flat colour with the layer off)", () => {
+    const b = buildStaticBatch(lib(), [pl("lamp_brass", 0, 0), { asset: "lamp_brass", x: 3, y: 0.66, z: 2, yaw: 1, replaces: null }]);
+    const g = b.meshes.find((m) => m.name === "batch.glow")!;
+    expect(g.material).toBe(glowMaterial());
+    const t = g.geometry.getAttribute("glowT");
+    const pos = g.geometry.getAttribute("position");
+    expect(t.count).toBe(pos.count);
+    // 每盏灯各自从 0 到 1：两盏灯在不同高度，最低点都是 0、最高点都是 1
+    for (const [lo, hi] of [[-1, 1.5], [1.5, 5]] as const) {
+      const idx = Array.from({ length: pos.count }, (_, i) => i).filter((i) => pos.getX(i) >= lo && pos.getX(i) < hi);
+      const ys = idx.map((i) => pos.getY(i));
+      const ts = idx.map((i) => t.getX(i));
+      expect(Math.min(...ts)).toBe(0);
+      expect(Math.max(...ts)).toBeCloseTo(1, 6);
+      expect(ts[ys.indexOf(Math.max(...ys))]).toBeCloseTo(1, 6);
+      expect(ts[ys.indexOf(Math.min(...ys))]).toBe(0);
+    }
+    // 其它组没有这个属性（合并要求同组属性一致；描边外壳只有 position + outlineNormal）
+    for (const m of b.meshes.filter((x) => x.name !== "batch.glow")) expect(m.geometry.getAttribute("glowT")).toBeUndefined();
+    expect(b.outline!.geometry.getAttribute("glowT")).toBeUndefined();
+    // 颜色：下沿比上沿略深、略橙，差得很轻（亮度差 5–20）
+    const c = (hex: number) => ({ r: (hex >> 16) & 255, g: (hex >> 8) & 255, b: hex & 255 });
+    const luma = (hex: number) => 0.299 * c(hex).r + 0.587 * c(hex).g + 0.114 * c(hex).b;
+    expect(luma(FLAT.lampGlow) - luma(FLAT.lampGlowLow)).toBeGreaterThanOrEqual(5);
+    expect(luma(FLAT.lampGlow) - luma(FLAT.lampGlowLow)).toBeLessThanOrEqual(20);
+    expect(c(FLAT.lampGlowLow).r - c(FLAT.lampGlowLow).b, "more orange at the bottom").toBeGreaterThan(c(FLAT.lampGlow).r - c(FLAT.lampGlow).b);
+    // 着色器：在两色之间按 glowT 插值，乘 uPaint；编译时确实注入了
+    expect(GLOW_FRAG).toBe("diffuseColor.rgb = mix(diffuseColor.rgb, uGlowLow, (1.0 - clamp(vGlowT, 0.0, 1.0)) * uPaint);");
+    const shader = { uniforms: {} as Record<string, { value: unknown }>, vertexShader: "#include <common>\nvoid main() {\n#include <begin_vertex>\n}", fragmentShader: "#include <common>\nvoid main() {\n#include <color_fragment>\n}" };
+    glowMaterial().onBeforeCompile(shader as never, null as never);
+    expect(shader.vertexShader).toContain("attribute float glowT;");
+    expect(shader.vertexShader).toContain("vGlowT = glowT;");
+    expect(shader.fragmentShader).toContain(GLOW_FRAG);
+    expect(shader.uniforms.uPaint).toBe(PAINT_UNIFORMS.uPaint);
+    expect((shader.uniforms.uGlowLow!.value as THREE.Color).getHex()).toBe(FLAT.lampGlowLow);
+    // glowHeights 对一个盒子：底面 0、顶面 1
+    const box = glowHeights(new THREE.BoxGeometry(1, 2, 1).translate(0, 5, 0));
+    const bt = box.getAttribute("glowT");
+    for (let i = 0; i < bt.count; i++) expect(bt.getX(i)).toBeCloseTo(box.getAttribute("position").getY(i) > 5 ? 1 : 0, 6);
   });
 
   it("the outline hull never casts, never receives, is never picked, and has the triangles of everything", () => {

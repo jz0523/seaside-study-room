@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { celFor } from "../env/cel";
+import { PAINT_UNIFORMS, celFor } from "../env/cel";
 import { outlineHull } from "../env/outline";
 import { FLAT, NO_CAST_SLOTS, NO_OUTLINE_SLOTS } from "../env/palette";
 import { type AssetLibrary, type AssetPart } from "./assets";
@@ -19,6 +19,46 @@ export type StaticBatch = {
    */
   pick: PickIndex;
 };
+
+/**
+ * 亮着的灯罩（pal.glow）：不受光的 FLAT.lampGlow，外加一个很轻的竖向渐变——上沿是 lampGlow，往下沿过渡到 FLAT.lampGlowLow（略深、略橙），
+ * 纯平的一块奶黄色读不出灯罩的形。渐变属于水彩层（乘 uPaint：关掉水彩层就是纯色），不用贴图：每个顶点带 glowT（零件自己的包围盒里 0 = 最低、1 = 最高，
+ * 见 glowHeights），片元里按它在两色之间插值。共享一份实例。
+ */
+export const GLOW_VERT_DECL = "attribute float glowT;\nvarying float vGlowT;";
+export const GLOW_FRAG_DECL = "varying float vGlowT;\nuniform vec3 uGlowLow;\nuniform float uPaint;";
+export const GLOW_FRAG = "diffuseColor.rgb = mix(diffuseColor.rgb, uGlowLow, (1.0 - clamp(vGlowT, 0.0, 1.0)) * uPaint);";
+let glowMat: THREE.MeshBasicMaterial | null = null;
+export function glowMaterial(): THREE.MeshBasicMaterial {
+  if (!glowMat) {
+    glowMat = new THREE.MeshBasicMaterial({ color: FLAT.lampGlow, name: "flat.lampGlow" });
+    const uGlowLow = { value: new THREE.Color(FLAT.lampGlowLow) };
+    glowMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uGlowLow = uGlowLow;
+      shader.uniforms.uPaint = PAINT_UNIFORMS.uPaint;
+      shader.vertexShader = shader.vertexShader.replace("#include <common>", `#include <common>\n${GLOW_VERT_DECL}`).replace("#include <begin_vertex>", "#include <begin_vertex>\nvGlowT = glowT;");
+      shader.fragmentShader = shader.fragmentShader.replace("#include <common>", `#include <common>\n${GLOW_FRAG_DECL}`).replace("#include <color_fragment>", `#include <color_fragment>\n${GLOW_FRAG}`);
+    };
+    glowMat.customProgramCacheKey = () => "glow-v1";
+  }
+  return glowMat;
+}
+
+/** 给发光零件的几何体加 glowT：顶点在零件包围盒里的相对高度（0 = 最低点，1 = 最高点）。在摆放（平移 / 绕 Y 转）之后算也一样：相对高度不变。 */
+export function glowHeights(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  const pos = g.getAttribute("position");
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (let i = 0; i < pos.count; i++) {
+    lo = Math.min(lo, pos.getY(i));
+    hi = Math.max(hi, pos.getY(i));
+  }
+  const t = new Float32Array(pos.count);
+  const span = Math.max(hi - lo, 1e-6);
+  for (let i = 0; i < pos.count; i++) t[i] = (pos.getY(i) - lo) / span;
+  g.setAttribute("glowT", new THREE.BufferAttribute(t, 1));
+  return g;
+}
 
 /** 只留 position / normal 的非索引副本：合并要求所有几何体属性一致。 */
 function plain(g: THREE.BufferGeometry): THREE.BufferGeometry {
@@ -50,7 +90,8 @@ export function buildStaticBatch(lib: AssetLibrary, placements: Placement[]): St
       const key = `${part.slot}|${cast}`;
       let grp = groups.get(key);
       if (!grp) groups.set(key, (grp = { slot: part.slot, cast, geos: [] }));
-      grp.geos.push(g);
+      // 发光零件多带一个 glowT（竖向渐变用）；描边外壳只取 position，不受影响
+      grp.geos.push(part.slot === "glow" ? glowHeights(g.clone()) : g);
       // 纱没有墨线（参考图的窗帘不描边）；对象名带 _noline 的零件也不进外壳（它仍然渲染、按 cast 投影）
       if (!(NO_OUTLINE_SLOTS as ReadonlySet<string>).has(part.slot) && part.line !== false) all.push(g);
     }
@@ -61,7 +102,7 @@ export function buildStaticBatch(lib: AssetLibrary, placements: Placement[]): St
   for (const { slot, cast, geos } of groups.values()) {
     const merged = mergeGeometries(geos);
     if (!merged) throw new Error(`batch: mergeGeometries failed for ${slot}`);
-    const material = slot === "glow" ? new THREE.MeshBasicMaterial({ color: FLAT.lampGlow, name: "flat.lampGlow" }) : celFor(slot);
+    const material = slot === "glow" ? glowMaterial() : celFor(slot);
     const mesh = new THREE.Mesh(merged, material);
     mesh.name = `batch.${slot}`;
     mesh.castShadow = cast;
