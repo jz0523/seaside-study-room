@@ -1,6 +1,6 @@
 # 海景自习室（单人版）
 
-三维 Q 版海景自习室的网页游戏，three.js + Preact + Vite。当前进度：M1（灰盒场景、灯光、相机、入座与寻路）完成；M2a（水彩绘本画风、海与天空、建筑细部、无贴图资产管线、图书馆窗边这面墙做到最终品质）完成。其余家具仍是淡紫色占位盒，留给 M2b。
+三维 Q 版海景自习室的网页游戏，three.js + Preact + Vite。当前进度：M1（灰盒场景、灯光、相机、入座与寻路）完成；M2a（水彩绘本画风、海与天空、建筑细部、无贴图资产管线、图书馆窗边这面墙做到最终品质）完成；M2b（图书馆铺满：长桌、高背椅、阅读角、整面书架和书、梯子、壁灯、龟背竹；不透明物体从前往后画、像素比封顶 1.25）完成。休息室、露台的家具和小人仍是淡紫色占位盒，留给 M2c / M3。
 
 ## 命令
 
@@ -56,7 +56,7 @@ URL 参数：
 - 设计文档：`docs/superpowers/specs/2026-11-23-seaside-study-room-singleplayer-design.md`
 - 实施计划：`docs/superpowers/plans/`
 - critic 简报与评审中定下的布局决定：`docs/critic-brief.md`（第 3 节）
-- M2 美术的 critic 简报、每一轮定下的美术结论和留给 M2b 的打磨项：`docs/critic-brief-m2.md`（第 3 节）
+- M2 美术的 critic 简报、每一轮定下的美术结论和留下的打磨项：`docs/critic-brief-m2.md`（第 3 节）
 - 画风参考图：`docs/reference/`
 - Blender 资产工具链与资产约定：`blender/README.md`
 
