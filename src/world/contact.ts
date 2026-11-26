@@ -130,7 +130,7 @@ export const LAMP_POOL_RADIUS: Partial<Record<AssetId, number>> = { lamp_brass: 
  * 半径 radius，圆心比灯（背板中心）低 drop，浮在安装平面前 lift（不写深度；书架的檐口、台口前沿就在安装平面上，立板、层板、书都在它后面）；圆心不透明度 alpha。
  * 纸纹按竖直面取（世界 xy、法线 +z）：壁灯都在北墙书架上、朝南。
  */
-export const WALL_GLOW = { radius: 0.55, drop: 0.15, lift: 0.0025, alpha: 0.45 } as const;
+export const WALL_GLOW = { radius: 0.55, drop: 0.15, lift: 0.0025, alpha: 0.65 } as const;
 
 const POOL_VERT = /* glsl */ `
 attribute vec2 aLocal;

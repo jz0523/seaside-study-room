@@ -200,7 +200,7 @@ describe("lampPools", () => {
     const q = m.geometry.getAttribute("position");
     const w = m.geometry.getAttribute("aWall");
     expect(q.count / 3).toBe(2 * POOL.sides);
-    expect(WALL_GLOW).toEqual({ radius: 0.55, drop: 0.15, lift: 0.0025, alpha: 0.45 });
+    expect(WALL_GLOW).toEqual({ radius: 0.55, drop: 0.15, lift: 0.0025, alpha: 0.65 });
     let n = 0;
     let rmax = 0;
     for (let i = 0; i < q.count; i++) {

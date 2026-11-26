@@ -185,7 +185,8 @@
       "date": "2026-11-26",
       "what": "No check and no limit changed (M2c batch B: terrace and outdoors). Readings on library-overview: 72 draw calls (limit 74), 254718 triangles (limit 300000); frame cost median 6.90, 6.90, 6.10 ms at 1280x720 (three gate runs; limit 8); at the 2133x1333 buffer library-overview 10.80, 8.95, 10.90 ms and third-person 8.60, 8.80, 9.15 ms (limit 12); hover pick worst cell 0.228 / 0.271 / 0.220 ms (library-overview) and 0.235 / 0.253 / 0.240 ms (third-person) (limit 0.5). Frame hashes now: library-overview 45a0e15b, terrace e33c7835, seated-window 29e8194f, sea 7872a669",
       "why": "The terrace is furnished (three loungers, a patio table, a parasol, a hydrangea planter), two palms stand on the sand, a sailboat crosses the far sea and four gulls circle over it; every hash moved because the picture changed (the boat is in the seated-window and sea frames, the palms and the parasol in terrace). Draw calls 68 -> 72: the graybox mesh and its outline are gone (-2: every obstacle and seat now has a model), and there are six new calls: furniture groups palmTrunk|nocast (the palms), woodWhite|cast (planter box) and petalLilac|cast (the core sphere of one planter flower head; giving that core the blue slot would save this call), the sand contact patches under the palms, the boat (one vertex-colour mesh) and the gulls (one mesh, 16 triangles). Triangles 240444 -> 254718. The machine was slower today than when batch A was measured: the batch A commit (33f3f5e) built from a temporary copy and run through the same gate in the same session read 6.60 ms at 1280x720, 10.30 ms (library-overview) and 8.75 ms (third-person) at 2133x1333 - its commit message says 4.85 / 6.80 / 6.65 - so batch B itself costs about +0.3 ms at 1280x720 at most and nothing measurable at the high resolution. The high-resolution library-overview reading (up to 10.90) is close to its limit of 12 on a day like this. The boat and the gulls are pure functions of the environment time (src/env/boat.ts, src/env/gulls.ts) and the shots freeze it at STILL_T = 12, so the frozen and fresh-page hashes agree. Depends on: number of (slot x cast) groups in the furniture batch = 42 (39 after batch A); STILL_T = 12, BOAT.xAtStill = 14, GULLS.stillAngle = -77. callsMax is left for batch C to re-fix from this reading"
-    }
+    },
+    {"date": "2026-11-26", "what": "New checks, no limit changed: frameCostHiResMaxMs 12 on terrace and on a new shot entry lounge-window (the same 12 ms limit library-overview and third-person already have). callsMax stays 74 (reading 72 after M2c), trianglesMax stays 300000 (reading 254718).", "why": "M2c furnished the lounge and the terrace; these two views put the most sea, sky and new furniture on screen, and frame cost is per megapixel, so the hi-res limit should hold there too. Readings when added are in the next gate run recorded in docs/critic-brief-m2.md. Depends on: PIXEL_RATIO_CAP = 1.25, hiRes buffer 2133x1333."}
   ],
   "maxProbeSd": 10,
   "minBackgroundDistance": 30,
@@ -302,8 +303,13 @@
       "frameCostHiResMaxMs": 12,
       "perLightTable": true
     },
+    "lounge-window": {
+      "url": "/",
+      "frameCostHiResMaxMs": 12
+    },
     "terrace": {
       "url": "/",
+      "frameCostHiResMaxMs": 12,
       "deterministic": true,
       "reproducible": true
     },

@@ -15,6 +15,7 @@ export const SHOT_NAMES = [
   "lounge-window",
   "lounge-tea",
   "terrace",
+  "terrace-wide",
   "sea",
   "wall",
   "third-person",
@@ -72,6 +73,11 @@ export function shotPose(name: ShotName, layout: Layout, wallNav: Nav): Pose {
     case "terrace": {
       const r = room("terrace");
       return { pos: { x: r.x0 + 0.6, y: 1.5, z: r.z0 + 1.0 }, target: { x: r.x1 - 1.5, y: 0.6, z: r.z1 + 2.0 } };
+    }
+    case "terrace-wide": {
+      // 站在露台西南角（1 号躺椅和中墙之间）朝东偏北看：落地玻璃的立面、三张躺椅、阳伞（在画面左上角，不切画面）、栏杆外的椰子树，右边是海
+      const r = room("terrace");
+      return { pos: { x: r.x0 + 0.5, y: 1.6, z: r.z1 - 0.5 }, target: { x: r.x1 - 1.0, y: 0.8, z: r.z0 + 1.6 } };
     }
     case "sea": {
       // 站在露台中间朝正南看海：干沙、水线、白沫、近岸浅青、远处天蓝都在画面里
