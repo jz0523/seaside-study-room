@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { describe, expect, it, vi } from "vitest";
-import { BOARDS, DIMS, LAYOUT, TRIM } from "../layout";
+import { BOARDS, CHAIR_WINDSOR_TOP, DIMS, LAYOUT, TRIM } from "../layout";
 import { SHEER_FOLD } from "../env/cel";
 import { isSlotName } from "../env/palette";
 import { sunDir } from "../env/sun";
@@ -134,6 +134,9 @@ export function gateViolations(j: Gltf, man: Manifest, size: number): string[] {
     if (spec.seatY !== undefined) {
       const top = a.parts.reduce((b, p) => (p.max[1]! > b.max[1]! ? p : b));
       if ((top.min[2]! + top.max[2]!) / 2 >= -0.1) v.push(`orient: ${a.id} highest part ${top.name} is not on the -Z side`);
+      // 坐垫顶 = 座面高（小人坐下时的 y）：零件 <id>_cushion
+      const cushion = a.parts.find((p) => p.name === `${a.id}_cushion`);
+      if (!cushion || Math.abs(cushion.max[1]! - spec.seatY) > 0.005) v.push(`seat: ${a.id} cushion top ${cushion?.max[1]} is not seatY ${spec.seatY} ±5 mm`);
     }
   }
   // 6 台面尺寸 = 布局障碍物矩形；背板（apron）在 +Z 一侧（贴海那一侧的墙）
@@ -327,6 +330,40 @@ describe("asset gate: public/assets/models/furniture.glb", () => {
   it("the lamp shade is ribbed: 32 segments (8 ribs x 4), still R 16 cm", () => {
     const shade = assetsOf(json).find((a) => a.id === "lamp_brass")!.parts.find((q) => q.name === "lamp_brass_shade")!;
     expect(shade.triangles).toBeGreaterThanOrEqual(400);
+  });
+
+  it("the long table: plan size = the layout's table-a rectangle (table-b is the same size), top at tableHeight in the woodTable slot, >= 0.52 m of knee room under the apron, no stretcher between the long sides", () => {
+    const t = assetsOf(json).find((a) => a.id === "table_long")!;
+    const [ta, tb] = ["table-a", "table-b"].map((id) => LAYOUT.obstacles.find((o) => o.id === id)!.rect);
+    expect(tb!.x1 - tb!.x0).toBeCloseTo(ta!.x1 - ta!.x0, 9);
+    expect(tb!.z1 - tb!.z0).toBeCloseTo(ta!.z1 - ta!.z0, 9);
+    expect(Math.abs(t.max[0]! - t.min[0]! - (ta!.x1 - ta!.x0))).toBeLessThanOrEqual(0.005);
+    expect(Math.abs(t.max[2]! - t.min[2]! - (ta!.z1 - ta!.z0))).toBeLessThanOrEqual(0.005);
+    const top = t.parts.find((q) => q.name === "table_long_top")!;
+    expect(slotOf(json, top.name)).toBe("woodTable"); // 桌面板的着色变体只认这个槽位
+    expect(Math.abs(top.max[1]! - DIMS.tableHeight)).toBeLessThanOrEqual(0.005);
+    expect(BOARDS.tableTop.depth).toBeCloseTo(top.max[2]! - top.min[2]!, 3); // 板行从桌面的北沿起量、铺满整个进深
+    // 桌下净高：腿伸得进去（座高 0.40 + 0.12）。除了四条腿（和腿上段的方块），没有任何零件低于它
+    const low = t.parts.filter((q) => !/_leg(Block)?\d$/.test(q.name) && q.min[1]! < DIMS.seatHeight + 0.12 - 1e-6);
+    expect(low.map((q) => q.name)).toEqual([]);
+    expect(t.parts.filter((q) => /_leg\d$/.test(q.name))).toHaveLength(4);
+  });
+
+  it("the windsor chair: a bow back (no top rail, no ears) with 7 casting spindles, a cream cushion, back no higher than CHAIR_WINDSOR_TOP; the armchair: sage upholstery, cream cushion, back on -Z", () => {
+    const chair = assetsOf(json).find((a) => a.id === "chair_windsor")!;
+    const sp = chair.parts.filter((q) => /_spindle\d$/.test(q.name));
+    expect(sp).toHaveLength(7);
+    for (const q of sp) expect(isNoCast(q), q.name).toBe(false);
+    expect(chair.parts.some((q) => /_rail$|_ear\d$/.test(q.name))).toBe(false);
+    const bow = chair.parts.find((q) => q.name === "chair_windsor_bow")!;
+    expect(bow.max[1]!).toBe(chair.max[1]!); // 最高的零件是弓
+    expect(chair.max[1]!).toBeLessThanOrEqual(CHAIR_WINDSOR_TOP);
+    expect(chair.max[1]!).toBeGreaterThan(CHAIR_WINDSOR_TOP - 0.03); // 高背：不是又一把矮椅
+    expect(slotOf(json, "chair_windsor_cushion")).toBe("fabricCream");
+    const arm = assetsOf(json).find((a) => a.id === "armchair_reading")!;
+    expect(slotOf(json, "armchair_reading_back")).toBe("fabricSage");
+    expect(slotOf(json, "armchair_reading_cushion")).toBe("fabricCream");
+    expect(arm.parts.find((q) => q.name === "armchair_reading_back")!.max[1]!).toBe(arm.max[1]!);
   });
 
   const CURTAIN_IDS = ["curtain_l", "curtain_r"] as const;
@@ -564,7 +601,7 @@ describe("runtime loader (libraryFromScene on the real GLB, parsed by GLTFLoader
       new GLTFLoader().parse(ab, "", (g) => res(g.scene), rej);
     });
 
-  it("returns all seven assets with position + normal only, non-indexed, and the glTF triangle counts", async () => {
+  it("returns every asset with position + normal only, non-indexed, and the glTF triangle counts", async () => {
     const lib = libraryFromScene(await parse(readFileSync(GLB)));
     expect([...lib.keys()].sort()).toEqual(Object.keys(ASSET_SPECS).sort());
     for (const a of assetsOf(json)) {

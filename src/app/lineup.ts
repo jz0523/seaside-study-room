@@ -11,10 +11,10 @@ import { contactPatches, lampPools } from "../world/contact";
 import { lineupPlacements } from "../world/lineup";
 import { FURNITURE_URL } from "./scene";
 
-const SHOTS = ["lineup", "lineup-detail"] as const;
+const SHOTS = ["lineup", "lineup-detail", "lineup-furniture", "lineup-shelf"] as const;
 
 /**
- * ?lineup=1：只有一块地面、一个 1 m 参考立方、一把 10 cm 刻度的尺，和全部七件资产（各转 4 个朝向）按真实尺寸排开。
+ * ?lineup=1：只有一块地面、一个 1 m 参考立方、一把 10 cm 刻度的尺，和全部资产（各转 4 个朝向）按真实尺寸排开（分组见 world/lineup.ts）。
  * 光照和水彩层都是正常页面的那一套（不是参考模式）。相机在资产加载完之后按包围球取景。
  * 钩子只装 __shot / __shotNames / __info / __assets（正常页面的其余钩子依赖布局和玩家，这里没有）。
  */
@@ -26,7 +26,7 @@ export async function bootLineup(canvas: HTMLCanvasElement): Promise<void> {
 
   const lib = await loadFurniture(FURNITURE_URL); // 失败就让页面报错：这个视图是检查资产用的，不降级
   const fp = footprints(lib);
-  const { placements, small } = lineupPlacements(fp);
+  const { placements, small, groups } = lineupPlacements(fp);
   const batch = buildStaticBatch(lib, placements);
   scene.add(batch.group);
   const patches = contactPatches(placements, fp);
@@ -63,7 +63,8 @@ export async function bootLineup(canvas: HTMLCanvasElement): Promise<void> {
   void lights;
   renderer.shadowMap.needsUpdate = true; // 静态内容全部加完之后
 
-  // 取景：按包围球。lineup = 全部；lineup-detail = 只有六件小资产（窗边台面 12.4 m 长，全景里小件会很小）。
+  // 取景：按包围球。lineup = 全部；lineup-detail = 只有 M2a 的六件小资产（窗边台面 12.4 m 长，全景里小件会很小）；
+  // lineup-furniture = M2b 接在同一排右边的小件；lineup-shelf = 长桌、书架和书排（排在最后面）。
   const fit = (b: THREE.Box3, zoom = 1) => {
     const s = b.getBoundingSphere(new THREE.Sphere());
     const dir = new THREE.Vector3(0.28, 0.5, 1).normalize();
@@ -74,7 +75,11 @@ export async function bootLineup(canvas: HTMLCanvasElement): Promise<void> {
   };
   const allBox = new THREE.Box3().setFromObject(content).union(new THREE.Box3().setFromObject(batch.group));
   const smallBox = new THREE.Box3(new THREE.Vector3(small.minX - 1.6, 0, small.minZ), new THREE.Vector3(small.maxX, 2.4, small.maxZ + 1.2));
-  const poses: Record<(typeof SHOTS)[number], [THREE.Box3, number]> = { lineup: [allBox, 1], "lineup-detail": [smallBox, 0.62] }; // 细节图：包围球只是上界，再拉近一点
+  const boxOf = (r: { minX: number; maxX: number; minZ: number; maxZ: number }, top: number) => new THREE.Box3(new THREE.Vector3(r.minX, 0, r.minZ), new THREE.Vector3(Math.max(r.maxX, r.minX + 1), top, r.maxZ + 0.6));
+  const furnitureBox = boxOf(groups.furniture, 2.6);
+  const shelfBox = boxOf(groups.long, 0.7).union(boxOf(groups.shelf, 3.4));
+  // 细节图：包围球只是上界，再拉近一点
+  const poses: Record<(typeof SHOTS)[number], [THREE.Box3, number]> = { lineup: [allBox, 1], "lineup-detail": [smallBox, 0.62], "lineup-furniture": [furnitureBox, 0.85], "lineup-shelf": [shelfBox, 0.8] };
 
   const render = () => {
     renderer.info.reset();

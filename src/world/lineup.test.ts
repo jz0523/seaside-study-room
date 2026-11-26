@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { ASSET_SPECS, type AssetId } from "./assetSpecs";
 import { type Footprint } from "./assets";
-import { LINEUP, lineupPlacements } from "./lineup";
+import { LINEUP, LINEUP_GROUPS, LINEUP_LIFT, lineupPlacements } from "./lineup";
 
+const box = (w: number, d: number): Footprint => ({ minX: -w / 2, maxX: w / 2, minZ: -d / 2, maxZ: d / 2 });
 const fp = new Map<AssetId, Footprint>([
   ["chair_spindle_low", { minX: -0.21, maxX: 0.21, minZ: -0.22, maxZ: 0.2 }],
   ["counter_window", { minX: -6.2, maxX: 6.2, minZ: -0.325, maxZ: 0.325 }],
@@ -11,6 +12,10 @@ const fp = new Map<AssetId, Footprint>([
   ["book_stack", { minX: -0.12, maxX: 0.131, minZ: -0.108, maxZ: 0.092 }],
   ["curtain_l", { minX: -0.316, maxX: 0.325, minZ: -0.072, maxZ: 0.072 }],
   ["curtain_r", { minX: -0.325, maxX: 0.316, minZ: -0.072, maxZ: 0.072 }],
+  ["chair_windsor", box(0.45, 0.46)],
+  ["table_long", box(3.6, 1.1)],
+  ["armchair_reading", box(0.72, 0.72)],
+  ["side_table_round", box(0.6, 0.6)],
 ]);
 
 /** Axis-aligned world rectangle of a placement (square of the larger side so any yaw fits). */
@@ -23,13 +28,22 @@ const rect = (p: { asset: AssetId; x: number; z: number; yaw: number }) => {
   return { x0: p.x - hx, x1: p.x + hx, z0: p.z - hz, z1: p.z + hz };
 };
 const overlap = (a: ReturnType<typeof rect>, b: ReturnType<typeof rect>, margin = 0) => a.x0 < b.x1 + margin && b.x0 < a.x1 + margin && a.z0 < b.z1 + margin && b.z0 < a.z1 + margin;
+const IDS = Object.keys(ASSET_SPECS) as AssetId[];
+const FRONT_ROW: readonly AssetId[] = [...LINEUP_GROUPS.small, ...LINEUP_GROUPS.furniture];
 
 describe("lineupPlacements", () => {
-  const { placements } = lineupPlacements(fp);
+  const { placements, small, groups } = lineupPlacements(fp);
 
-  it("all seven assets appear at four yaws each", () => {
-    expect(placements).toHaveLength(28);
-    for (const id of Object.keys(ASSET_SPECS) as AssetId[]) {
+  it("every asset is in exactly one group, and the test footprints cover all of them", () => {
+    const grouped = Object.values(LINEUP_GROUPS).flat() as AssetId[];
+    expect([...grouped].sort()).toEqual([...IDS].sort());
+    expect(new Set(grouped).size).toBe(grouped.length);
+    expect([...fp.keys()].sort()).toEqual([...IDS].sort());
+  });
+
+  it("all assets appear at four yaws each", () => {
+    expect(placements).toHaveLength(4 * IDS.length);
+    for (const id of IDS) {
       const yaws = placements.filter((p) => p.asset === id).map((p) => +p.yaw.toFixed(4)).sort((a, b) => a - b);
       expect(yaws, id).toEqual(LINEUP.yaws.map((y) => +y.toFixed(4)).sort((a, b) => a - b));
     }
@@ -37,28 +51,37 @@ describe("lineupPlacements", () => {
 
   it("nothing stands within the gap of anything else (rotated copies included)", () => {
     for (let i = 0; i < placements.length; i++)
-      for (let j = i + 1; j < placements.length; j++) expect(overlap(rect(placements[i]!), rect(placements[j]!), 0.15), `${i} vs ${j}`).toBe(false);
+      for (let j = i + 1; j < placements.length; j++) expect(overlap(rect(placements[i]!), rect(placements[j]!), 0.15), `${placements[i]!.asset} #${i} vs ${placements[j]!.asset} #${j}`).toBe(false);
   });
 
   it("the first row (yaw 0, front facing +Z toward the camera) is the nearest one", () => {
-    const small = placements.filter((p) => p.asset !== "counter_window");
-    const front = small.filter((p) => p.yaw === 0);
-    expect(front).toHaveLength(6);
-    const zMax = Math.max(...small.map((p) => p.z));
+    const row = placements.filter((p) => FRONT_ROW.includes(p.asset));
+    const front = row.filter((p) => p.yaw === 0);
+    expect(front).toHaveLength(FRONT_ROW.length);
+    const zMax = Math.max(...placements.map((p) => p.z));
     for (const p of front) expect(p.z).toBe(zMax);
   });
 
-  it("left to right order is chair, lamp, vase, books, curtain_l, curtain_r", () => {
-    const front = placements.filter((p) => p.yaw === 0 && p.asset !== "counter_window").sort((a, b) => a.x - b.x);
-    expect(front.map((p) => p.asset)).toEqual(["chair_spindle_low", "lamp_brass", "vase_hydrangea", "book_stack", "curtain_l", "curtain_r"]);
+  it("left to right the front row starts chair, lamp, vase, books, curtain_l, curtain_r (the lineup-detail shot), then the M2b pieces", () => {
+    const front = placements.filter((p) => p.yaw === 0 && FRONT_ROW.includes(p.asset)).sort((a, b) => a.x - b.x);
+    expect(front.map((p) => p.asset)).toEqual(FRONT_ROW);
+    expect(front.slice(0, 6).map((p) => p.asset)).toEqual(["chair_spindle_low", "lamp_brass", "vase_hydrangea", "book_stack", "curtain_l", "curtain_r"]);
+    // 细节图的取景框只包住前六件
+    for (const p of front.slice(0, 6)) expect(p.x).toBeLessThan(small.maxX);
+    for (const p of front.slice(6)) expect(p.x).toBeGreaterThan(small.maxX);
+    expect(groups.furniture.minX).toBeGreaterThan(small.maxX);
   });
 
   it("adjacent columns keep at least the gap between their footprints", () => {
-    const front = placements.filter((p) => p.yaw === 0 && p.asset !== "counter_window").sort((a, b) => a.x - b.x);
+    const front = placements.filter((p) => p.yaw === 0 && FRONT_ROW.includes(p.asset)).sort((a, b) => a.x - b.x);
     for (let i = 1; i < front.length; i++) {
       const a = rect(front[i - 1]!);
       const b = rect(front[i]!);
       expect(b.x0 - a.x1).toBeGreaterThanOrEqual(LINEUP.gap - 0.2);
     }
+  });
+
+  it("assets whose origin is not on the floor are lifted; everything else stands at y = 0", () => {
+    for (const p of placements) expect(p.y, p.asset).toBe(LINEUP_LIFT[p.asset] ?? 0);
   });
 });

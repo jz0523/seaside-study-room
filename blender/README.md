@@ -10,7 +10,24 @@ npm run assets -- -- --preview  # Workbench 预览图 → blender/out/preview/<i
 node blender/inspect_glb.mjs public/assets/models/furniture.glb --nodes [--part <名字片段>]   # 检查 GLB 的 JSON/节点/包围盒
 ```
 
-文件：`lib/kit.py`（建模工具）、`build_furniture.py`（七件资产 + 构建/预览入口）、`palette.json` / `layout.json`（生成物，`src/exports.test.ts` 校验它们与源码一致）。
+文件：`lib/kit.py`（建模工具；读 `layout.json` 的 `dims` / `obstacles` / `shelf` / `chairWindsorTop`）、`build_furniture.py`（全部资产 + 构建/预览入口）、`palette.json` / `layout.json`（生成物，`src/exports.test.ts` 校验它们与源码一致）。
+
+## 资产清单
+
+规格（尺寸、三角面上限、座高、最高点）在 `src/world/assetSpecs.ts`，资产门 `src/world/assets.test.ts` 逐件核对。
+
+| id | 说明 | 备注 |
+|---|---|---|
+| `chair_spindle_low` | 窗边矮背细杆椅 | 椅背顶 ≤ 台面高；腿和横档用 `_chair_legs` / `_chair_stretchers`（与长桌椅共用） |
+| `counter_window` | 窗边长台 | 贴墙家具，朝向例外（见"坐标"） |
+| `lamp_brass`、`vase_hydrangea`、`book_stack` | 台面摆件 | `lamp_brass_shade` 是 `pal.glow` |
+| `curtain_l` / `curtain_r` | 白纱窗帘 | 原点在下边缘中心 |
+| `chair_windsor` | 长桌边的高背 Windsor 椅 | 弓形背框 `_bow` + 7 根 `_spindle<i>`；椅背顶 ≤ `chairWindsorTop`（0.86，看海规则）；坐垫 `_cushion` 顶 = 座高 |
+| `table_long` | 长桌 | 宽、深、高读布局的 `table-a`；桌面 `_top` 用 `woodTable`（运行时画 5 条通长的板）；牙板底 0.52（桌下净高），长边之间没有横撑 |
+| `armchair_reading` | 阅读角扶手椅 | `fabricSage` 软包 + `fabricCream` 坐垫 `_cushion`；靠背在 +Y（glTF −Z） |
+| `side_table_round` | 阅读角小圆桌 | 直径和高读布局的 `side-table` |
+
+有座位的资产（`seatY`）：零件 `<id>_cushion` 的顶面 = 座高，最高的零件在 glTF −Z 一侧（资产门的通用检查）。
 
 ## 资产约定（Task 10 的资产门强制）
 

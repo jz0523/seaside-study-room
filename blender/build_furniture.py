@@ -1,4 +1,4 @@
-"""构建全部家具资产 → public/assets/models/furniture.glb 和 furniture.manifest.json。
+"""构建全部家具资产 → public/assets/models/furniture.glb 和 furniture.manifest.json。（资产清单和各自的例外见 blender/README.md）
 用法：
   blender -b -P blender/build_furniture.py [-- --only id1,id2]      构建并导出（--only 时不写 GLB，只打印数字）
   blender -b -P blender/build_furniture.py -- --preview [--only ..]  只渲染预览图到 blender/out/preview/（不导出）
@@ -30,6 +30,33 @@ def builder(asset_id, seat_y=None):
 
 # ── 资产 ──（每个函数返回零件列表；坐标是 Blender 的：Z 向上，正面朝 -Y，原点在底面中心）
 
+def _chair_legs(top_x, top_y, length, splay, verts=10, r_bot=0.02, r_top=0.026, bevel=0.004, bead_z=0.19, bead=None, bead_steps=10, slot="woodHoney"):
+    """Windsor 椅的四条外撇锥形腿 + 每条腿上一个车削珠节（车床体，腿心位置按外撇推算，两端埋在腿里）。
+    腿顶端的轴心在 (±top_x, ±top_y)，向下各外撇 splay 度；外撇后最低的边沿刚好落在 z = 0。零件名 leg0–3 / bead0–3。"""
+    parts = []
+    sn, cs, tn = (f(math.radians(splay)) for f in (math.sin, math.cos, math.tan))
+    for i, (sx, sy) in enumerate([(-1, -1), (1, -1), (-1, 1), (1, 1)]):
+        run = length / 2 * sn
+        cx, cy = sx * (top_x + run), sy * (top_y + run)
+        cz = length / 2 * cs + r_bot * sn
+        parts.append(kit.cyl(f"leg{i}", r_bot, length, (cx, cy, cz), slot, verts=verts, bevel=bevel, radius_top=r_top, rot=(splay * sy, -splay * sx, 0)))
+        if bead:
+            bx = sx * (top_x + (length - bead_z) * tn)
+            by = sy * (top_y + (length - bead_z) * tn)
+            parts.append(kit.lathe(f"bead{i}", bead, slot, steps=bead_steps, offset=(bx, by, bead_z)))
+    return parts
+
+
+def _chair_stretchers(top_x, top_y, length, splay, z, radius=0.011, verts=8, slot="woodHoney"):
+    """腿之间的横档：两侧各一根前后向、中间一根左右向的圆杆，两头插进腿里。零件名 stretcherSide0/1、stretcherMid。"""
+    tn = math.tan(math.radians(splay))
+    lx = top_x + (length - z) * tn
+    ly = top_y + (length - z) * tn
+    parts = [kit.cyl(f"stretcherSide{i}", radius, 2 * ly + 0.03, (sx * lx, 0, z), slot, verts=verts, bevel=0, rot=(90, 0, 0)) for i, sx in enumerate((-1, 1))]
+    parts.append(kit.cyl("stretcherMid", radius, 2 * lx + 0.02, (0, 0, z), slot, verts=verts, bevel=0, rot=(0, 90, 0)))
+    return parts
+
+
 @builder("chair_spindle_low", seat_y=kit.DIMS["seatHeight"])
 def chair_spindle_low():
     """窗边矮背细杆椅（参考图 2 里那一排）。椅背顶不得高过窗边台面（DIMS.tableHeight），否则切掉后排看海的视线。
@@ -38,26 +65,11 @@ def chair_spindle_low():
     top = kit.DIMS["tableHeight"] - 0.02  # 椅背顶 0.64
     parts = [kit.rbox("cushion", (0.36, 0.34, 0.04), (0, -0.01, h - 0.02), "fabricCream", bevel=0.018, segments=3)]  # 0.36–0.40
     parts.append(kit.rbox("seat", (0.42, 0.40, 0.07), (0, 0, h - 0.055), "woodHoney", bevel=0.022, segments=3))      # 0.31–0.38：坐垫插进它 2 cm
-    # 四条略外撇的锥形腿：顶端 (±0.15, ±0.14)，向下各外撇 6°；顶端插进座板 ≥ 2.5 cm
-    splay = 6.0
-    for i, (sx, sy) in enumerate([(-1, -1), (1, -1), (-1, 1), (1, 1)]):
-        length = 0.34
-        run = length / 2 * math.sin(math.radians(splay))
-        cx, cy = sx * (0.15 + run), sy * (0.14 + run)
-        cz = length / 2 * math.cos(math.radians(splay)) + 0.02 * math.sin(math.radians(splay))  # 外撇后最低的边沿刚好落在 z = 0
-        parts.append(kit.cyl(f"leg{i}", 0.02, length, (cx, cy, cz), "woodHoney", verts=10, bevel=0.004, radius_top=0.026, rot=(splay * sy, -splay * sx, 0)))
-        # 车削的珠节（参考图里 Windsor 椅腿上的那一圈）：车床体，半径 3.1 cm，腿心位置按外撇推算，两端埋在腿里
-        zb = 0.19
-        bx = sx * (0.15 + (0.34 - zb) * math.tan(math.radians(splay)))
-        by = sy * (0.14 + (0.34 - zb) * math.tan(math.radians(splay)))
-        parts.append(kit.lathe(f"bead{i}", [(0, -0.026), (0.022, -0.026), (0.031, -0.012), (0.031, 0.012), (0.022, 0.026), (0, 0.026)], "woodHoney", steps=10, offset=(bx, by, zb)))
+    # 四条略外撇的锥形腿：顶端 (±0.15, ±0.14)，向下各外撇 6°；顶端插进座板 ≥ 2.5 cm。每条腿一个车削的珠节（参考图里 Windsor 椅腿上的那一圈）
+    parts += _chair_legs(0.15, 0.14, 0.34, 6.0, verts=10, bead_z=0.19, bead_steps=10,
+                         bead=[(0, -0.026), (0.022, -0.026), (0.031, -0.012), (0.031, 0.012), (0.022, 0.026), (0, 0.026)])
     # 横档：两侧各一根前后向、中间一根左右向，圆杆直径 2.2 cm，两头插进腿里
-    zs = 0.13
-    lx = 0.15 + (0.34 - zs) * math.tan(math.radians(splay))
-    ly = 0.14 + (0.34 - zs) * math.tan(math.radians(splay))
-    for i, sx in enumerate((-1, 1)):
-        parts.append(kit.cyl(f"stretcherSide{i}", 0.011, 2 * ly + 0.03, (sx * lx, 0, zs), "woodHoney", verts=8, bevel=0, rot=(90, 0, 0)))
-    parts.append(kit.cyl("stretcherMid", 0.011, 2 * lx + 0.02, (0, 0, zs), "woodHoney", verts=8, bevel=0, rot=(0, 90, 0)))
+    parts += _chair_stretchers(0.15, 0.14, 0.34, 6.0, 0.13)
     # 椅背在 +Y 一侧：一根向后弓出的顶梁（两端是圆润的"耳朵"）+ 两根边柱 + 五根粗杆（Windsor 的弓形背）
     def arc_y(x):
         return 0.17 + 0.03 * (1 - (x / 0.19) ** 2)
@@ -481,6 +493,108 @@ def curtain_r():
     return _curtain(-1)
 
 
+# ── M2b：图书馆的家具 ──
+
+@builder("chair_windsor", seat_y=kit.DIMS["seatHeight"])
+def chair_windsor():
+    """长桌边的高背 Windsor 椅（参考图 1）：座板 + 外撇的车削腿 + 一道连续的弓形背框，框里 7 根细杆从座板呈扇形散到弓上；奶油色坐垫。
+    没有顶梁和圆耳（那是窗边矮椅的特征）。椅背顶 ≤ CHAIR_WINDSOR_TOP：对面座位看海的视线从它上面过。坐的人面朝 -Y，椅背在 +Y。"""
+    h = kit.DIMS["seatHeight"]             # 0.40：坐垫顶
+    top = kit.CHAIR_WINDSOR_TOP - 0.003    # 弓顶留 3 mm（float32 的包围盒不许越过上限）
+    parts = [kit.rbox("cushion", (0.38, 0.36, 0.05), (0, -0.02, h - 0.025), "fabricCream", bevel=0.022, segments=3)]  # 0.35–0.40，四角更圆
+    parts.append(kit.rbox("seat", (0.45, 0.42, 0.07), (0, 0, h - 0.065), "woodHoney", bevel=0.022, segments=2))       # 0.30–0.37：坐垫插进它 2 cm
+    parts += _chair_legs(0.16, 0.145, 0.335, 7.0, verts=8, bead_z=0.18, bead_steps=8,
+                         bead=[(0, -0.026), (0.024, -0.021), (0.031, 0), (0.024, 0.021), (0, 0.026)])
+    parts += _chair_stretchers(0.16, 0.145, 0.335, 7.0, 0.12, verts=6, radius=0.012)
+    # 弓形背框：从座板后缘两侧（埋在座板里）升起，在顶上合拢；整体向后仰 6.5 cm，俯视略向后弓 2 cm
+    a, z0, y0 = 0.19, 0.33, 0.15
+    rb = 0.013
+    H = top - rb - z0
+    def bow(t):
+        c, sn = math.cos(t), math.sin(t)
+        x = -a * math.copysign(abs(c) ** 0.75, c)
+        u = sn ** 0.75
+        return Vector((x, y0 + 0.065 * u + 0.02 * u * (1 - (x / a) ** 2), z0 + H * u))
+    n = 14
+    parts.append(kit.tube("bow", [bow(math.pi * i / n) for i in range(n + 1)], rb, 0.014, "woodHoney", seg=6, ref=(0, 1, 0)))
+    # 7 根细杆：六棱柱，对边 2.1 cm（会投影）；下端埋进座板，上端伸到弓的中心线再过 4 mm
+    for i in range(7):
+        x0 = (i - 3) * 0.045
+        xt = x0 * 1.3
+        t = math.acos(max(-1.0, min(1.0, -math.copysign((abs(xt) / a) ** (1 / 0.75), xt))))
+        p0, p1 = Vector((x0, 0.165, 0.33)), bow(t)
+        p1 = p1 + (p1 - p0).normalized() * 0.004
+        parts.append(kit.rod(f"spindle{i}", p0, p1, 0.0125, "woodHoney", verts=6))
+    return kit.centre(parts, x=False)
+
+
+@builder("table_long")
+def table_long():
+    """图书馆的长桌（3.6 × 1.1 × 0.66，尺寸读布局的 table-a）：5 cm 厚的桌面（woodTable：运行时画 5 条通长的板）+ 一圈退进的牙板 +
+    四条车削腿（上段方、中段鼓、下段收细、小球脚）；长边牙板正中各一个抽屉面和黄铜钮。两条长边之间没有横撑（坐的人腿要伸进去）。"""
+    w, d, h = kit.obstacle("table-a")
+    th = 0.05
+    # 桌面：棱边 2 cm 的单段 45° 倒角（5 cm 厚的板，倒角宽要 < 厚度的一半），长边每 0.5 m 一刀
+    parts = [kit.chamfer_box("top", (w, d, th), (0, 0, h - th / 2), "woodTable", 0.02)]
+    E = 0.02
+    ah, at, inset = 0.09, 0.025, 0.06      # 牙板：高 9 cm、厚 2.5 cm，退进桌沿 6 cm
+    z_a = h - th - ah                       # 牙板底 0.52：桌下净高
+    blk, leg_in = 0.085, 0.10               # 腿上段的方块边长；腿心退进桌角 10 cm
+    lx, ly = w / 2 - leg_in, d / 2 - leg_in
+    leg = [(0, 0), (0.020, 0), (0.031, 0.010), (0.034, 0.026), (0.027, 0.045), (0.022, 0.058), (0.026, 0.075), (0.033, 0.20),
+           (0.040, 0.36), (0.043, 0.42), (0.036, 0.455), (0.030, 0.47), (0.040, 0.482), (0.040, 0.51), (0, 0.51)]
+    for i, (sx, sy) in enumerate([(-1, -1), (1, -1), (-1, 1), (1, 1)]):
+        # 方块 0.49–0.63：上端插进桌面 2 cm，比牙板底低 3 cm；车削段 0–0.51 插进方块 2 cm
+        parts.append(kit.rbox(f"legBlock{i}", (blk, blk, 0.14), (sx * lx, sy * ly, 0.56), "woodHoney", bevel=0.008, segments=1))
+        parts.append(kit.lathe(f"leg{i}", leg, "woodHoney", steps=8, smooth=50.0, offset=(sx * lx, sy * ly, 0)))
+    # 牙板在腿与腿之间，两头各插进方块 2 cm，上沿插进桌面 2 cm；外表面比方块外表面退进 2.5 mm（不共面）
+    for i, sy in enumerate((-1, 1)):
+        parts.append(kit.rbox(f"apronLong{i}", (2 * lx - blk + 2 * E, at, ah + E), (0, sy * (d / 2 - inset - at / 2), z_a + (ah + E) / 2), "woodHoney", bevel=0.004, segments=1))
+        # 抽屉面：凸出牙板 8 mm 的板 + 黄铜圆钮
+        yf = sy * (d / 2 - inset + 0.008)
+        parts.append(kit.rbox(kit.nocast(f"drawer{i}"), (0.62, 0.02, 0.062), (0, yf - sy * 0.01, z_a + 0.045), "woodHoney", bevel=0.004, segments=1))
+        parts.append(kit.blob(kit.nocast(f"knob{i}"), 0.013, (0, yf + sy * 0.004, z_a + 0.045), "brass", subdiv=1))
+    for i, sx in enumerate((-1, 1)):
+        parts.append(kit.rbox(f"apronShort{i}", (at, 2 * ly - blk + 2 * E, ah + E), (sx * (w / 2 - inset - at / 2), 0, z_a + (ah + E) / 2), "woodHoney", bevel=0.004, segments=1))
+    return parts
+
+
+@builder("armchair_reading", seat_y=kit.DIMS["seatHeight"])
+def armchair_reading():
+    """阅读角的扶手椅（参考图里没有，按同一位画师的手法：矮胖、圆润、软）：鼠尾草绿的软包座 / 靠背 / 两个卷边扶手 + 一块奶油色坐垫 + 四只短木脚。
+    坐垫顶 = DIMS.seatHeight，靠背顶 0.84，扶手顶 0.58；坐的人面朝 -Y，靠背在 +Y（背面是一整块，不是空壳）。"""
+    h = kit.DIMS["seatHeight"]
+    parts = [kit.rbox("back", (0.70, 0.17, 0.60), (0, 0.253, 0.533), "fabricSage", bevel=0.05, segments=3, rot=(-6, 0, 0))]  # 向后仰 6°：约 0.226–0.84
+    parts.append(kit.rbox("cushion", (0.48, 0.54, 0.13), (0, -0.075, h - 0.065), "fabricCream", bevel=0.045, segments=3))     # 0.27–0.40
+    parts.append(kit.rbox("base", (0.70, 0.70, 0.22), (0, 0, 0.19), "fabricSage", bevel=0.04, segments=3))                    # 0.08–0.30
+    for i, sx in enumerate((-1, 1)):
+        parts.append(kit.rbox(f"arm{i}", (0.14, 0.62, 0.30), (sx * 0.29, -0.02, 0.37), "fabricSage", bevel=0.04, segments=2))  # 0.22–0.52
+        parts.append(kit.cyl(f"armRoll{i}", 0.08, 0.61, (sx * 0.28, -0.03, 0.50), "fabricSage", verts=12, bevel=0.028, rot=(90, 0, 0)))  # 卷边：顶 0.58
+    for i, (sx, sy) in enumerate([(-1, -1), (1, -1), (-1, 1), (1, 1)]):
+        parts.append(kit.rod(f"foot{i}", (sx * 0.27, sy * 0.27, 0), (sx * 0.27, sy * 0.27, 0.12), 0.02, "woodHoney", verts=8, radius_top=0.032))  # 0–0.12：插进座 4 cm
+    return kit.centre(parts, x=False)
+
+
+@builder("side_table_round")
+def side_table_round():
+    """阅读角的小圆桌：圆桌面（直径和高读布局的 side-table）+ 一根车削的独柱 + 三只外撇的弯脚。"""
+    w, _, h = kit.obstacle("side-table")
+    R = w / 2
+    # 桌面：上下沿的倒角比 40° 陡（与顶面 / 底面之间是硬边），否则顶面的法线会被边缘拉歪，整块桌面带一圈径向的明暗
+    parts = [kit.lathe("top", [(0, h - 0.035), (R - 0.010, h - 0.035), (R, h - 0.022), (R, h - 0.010), (R - 0.006, h), (0, h)], "woodHoney", steps=24)]
+    parts.append(kit.lathe("column", [
+        (0, 0.13), (0.045, 0.13), (0.05, 0.15), (0.045, 0.17), (0.03, 0.20), (0.024, 0.26), (0.03, 0.33), (0.036, 0.37),
+        (0.028, 0.40), (0.024, 0.42), (0.05, 0.455), (0.05, 0.485), (0, 0.485),
+    ], "woodHoney", steps=10))  # 上端插进桌面 2 cm
+    for i, deg in enumerate((-90, 30, 150)):
+        c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+        path = [(0.0, 0.165), (0.06, 0.17), (0.12, 0.15), (0.18, 0.10), (0.235, 0.048), (0.262, 0.018)]
+        foot = kit.tube(f"foot{i}", [(r * c, r * s, z) for r, z in path], 0.016, 0.02, "woodHoney", seg=6, ref=(-s, c, 0))
+        kit.centre([foot], x=False, y=False, floor=True)   # 弯脚末端的最低点落到地面
+        parts.append(foot)
+    return parts
+
+
 # ── 构建与预览 ──
 
 def build(only=None):
@@ -566,20 +680,19 @@ def preview(roots):
 
 
 def lineup():
-    """七件资产并排、真实相对尺寸：正交相机，前方三象限视角。counter_window 用截短到 2.4 m 的版本。"""
+    """全部资产并排、真实相对尺寸：正交相机，前方三象限视角。counter_window 用截短到 2.4 m 的版本；原点不在最低点的（壁灯、垂叶绿植）抬到地面上。"""
     out = os.path.join(kit.ROOT, "blender", "out", "preview")
     os.makedirs(out, exist_ok=True)
     kit.reset()
-    order = ["chair_spindle_low", "lamp_brass", "vase_hydrangea", "book_stack", "curtain_l", "curtain_r", "counter_window"]
     roots, x = [], 0.0
-    for aid in order:
+    for aid in BUILDERS:
         fn = BUILDERS[aid][0]
         kit.begin(aid)
         parts = fn(width=2.4) if aid == "counter_window" else fn()
         root = kit.asset(aid, parts)
         m = kit.measure(root)
         w = m["max"][0] - m["min"][0]
-        root.location = (x - m["min"][0] + 0.0, 0, 0)
+        root.location = (x - m["min"][0] + 0.0, 0, max(0.0, -m["min"][2]))
         x += w + 0.3
         roots.append(root)
     sc, cam = _setup_render(2400, 1000)
@@ -600,7 +713,8 @@ def main():
     only = set(argv[argv.index("--only") + 1].split(",")) if "--only" in argv else None
     roots, manifest, issues = build(only)
     for k, v in manifest.items():
-        print(f"asset {k}: {v['triangles']} tris, slots {v['slots']}")
+        size = [round(v["max"][i] - v["min"][i], 3) for i in range(3)]
+        print(f"asset {k}: {v['triangles']} tris, size {size}, min {[round(x, 3) for x in v['min']]}, max {[round(x, 3) for x in v['max']]}, slots {v['slots']}")
     for s in issues:
         print("ISSUE", s)
     if "--preview" in argv:

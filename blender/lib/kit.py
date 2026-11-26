@@ -26,6 +26,8 @@ def _load(name):
 PALETTE = _load("palette.json")
 LAYOUT = _load("layout.json")
 DIMS = LAYOUT["dims"]
+SHELF = LAYOUT["shelf"]                        # 书架模数（layout.ts 的 SHELF）：bay / depth / height / side / back / board / cabinetTop / levels / cornice / row
+CHAIR_WINDSOR_TOP = LAYOUT["chairWindsorTop"]  # 长桌椅椅背顶的上限（看海规则）
 TRIM_EMBED = 0.02  # 与 layout.ts 的 TRIM.embed 相同（贴墙的东西插进墙里的深度）；资产门 src/world/assets.test.ts 断言台面后沿插进墙正好这么深，改一边忘了另一边会失败
 
 _scope = ""  # 当前资产 id：零件名都以它开头，避免多件资产同名零件被 Blender 加上 ".001"（点号会被运行时吃掉）
@@ -178,9 +180,10 @@ def cyl(name, radius, height, center, slot, verts=20, bevel=0.01, radius_top=Non
     return _name_only(o, name, slot)
 
 
-def lathe(name, profile, slot, steps=20, smooth=40.0, offset=(0.0, 0.0, 0.0), ribs=None):
+def lathe(name, profile, slot, steps=20, smooth=40.0, offset=(0.0, 0.0, 0.0), ribs=None, loop=False):
     """旋转体。profile 是 (半径, 高度) 的点列，从下到上；首尾半径为 0 时自动封口。offset 平移整个旋转体（轴仍沿 Z）。
-    ribs = (条数, 深度)：沿圆周的浅棱（只向内收，θ = 0 处半径不变，所以包围盒半径等于 profile 的最大半径）；steps 要是条数的整数倍。"""
+    ribs = (条数, 深度)：沿圆周的浅棱（只向内收，θ = 0 处半径不变，所以包围盒半径等于 profile 的最大半径）；steps 要是条数的整数倍。
+    loop = True：截面是一个闭合的环（所有半径 > 0），最后一圈接回第一圈——一个圆环（灯罩下沿的黄铜圈：中间是空的，从下面看得见发光的灯罩）。"""
     bm = bmesh.new()
     rings = []
     for r, z in profile:
@@ -192,7 +195,7 @@ def lathe(name, profile, slot, steps=20, smooth=40.0, offset=(0.0, 0.0, 0.0), ri
                     return r
                 return r * (1 - ribs[1] * (1 - math.cos(ribs[0] * 2 * math.pi * i / steps)) / 2)
             rings.append([bm.verts.new((rr(i) * math.cos(2 * math.pi * i / steps), rr(i) * math.sin(2 * math.pi * i / steps), z)) for i in range(steps)])
-    for a, b in zip(rings, rings[1:]):
+    for a, b in zip(rings, rings[1:] + (rings[:1] if loop else [])):
         for i in range(steps):
             j = (i + 1) % steps
             if len(a) == 1 and len(b) == 1:
@@ -234,10 +237,8 @@ def blob(name, radius, center, slot, scale=(1, 1, 1), subdiv=2, bump=0.0, seed=0
     return o
 
 
-def tube(name, pts, rx, ry, slot, seg=8, smooth=50.0, caps=True, ref=(0, 0, 1)):
-    """沿折线 pts 扫出的圆（椭圆）截面管，用于弯的细长零件（椅背横梁、托架）。
-    n = 切线 × ref，b = n × 切线；rx 沿 n，ry 沿 b。ref 要选成永远不与路径平行的方向，否则截面会翻转。"""
-    bm = bmesh.new()
+def tube_bm(bm, pts, rx, ry, seg=8, caps=True, ref=(0, 0, 1)):
+    """往一个 bmesh 里加一根管（见 tube）；一个对象里放很多根互不相连的管时用（藤、叶柄）。"""
     pts = [Vector(p) for p in pts]
     rings = []
     for i, p in enumerate(pts):
@@ -251,8 +252,94 @@ def tube(name, pts, rx, ry, slot, seg=8, smooth=50.0, caps=True, ref=(0, 0, 1)):
     if caps:
         bm.faces.new(rings[0][::-1])
         bm.faces.new(rings[-1])
+
+
+def tube(name, pts, rx, ry, slot, seg=8, smooth=50.0, caps=True, ref=(0, 0, 1)):
+    """沿折线 pts 扫出的圆（椭圆）截面管，用于弯的细长零件（椅背横梁、托架）。
+    n = 切线 × ref，b = n × 切线；rx 沿 n，ry 沿 b。ref 要选成永远不与路径平行的方向，否则截面会翻转。"""
+    bm = bmesh.new()
+    tube_bm(bm, pts, rx, ry, seg, caps, ref)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
     return mesh_object(name, bm, slot, smooth)
+
+
+def rod(name, a, b, radius, slot, verts=8, radius_top=None, smooth=60.0):
+    """两点之间的直杆（圆柱 / 圆台，a 端半径 radius，b 端 radius_top），侧面平滑、端面是硬边。"""
+    a, b = Vector(a), Vector(b)
+    d = b - a
+    bm = bmesh.new()
+    m = Matrix.Translation((a + b) / 2) @ Vector((0, 0, 1)).rotation_difference(d.normalized()).to_matrix().to_4x4()
+    bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=verts, radius1=radius, radius2=radius if radius_top is None else radius_top, depth=d.length, matrix=m)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return mesh_object(name, bm, slot, smooth)
+
+
+def frame(name, w, h, bar, thick, center, slot):
+    """x–z 平面里的矩形框（外廓 w × h，边条宽 bar，沿 Y 厚 thick），一个封闭实体：门框、画框。平直着色。"""
+    bm = bmesh.new()
+    cx, cy, cz = center
+    def ring(hw, hh, y):
+        return [bm.verts.new((cx + sx * hw, cy + y, cz + sz * hh)) for sx, sz in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    of, ob = ring(w / 2, h / 2, -thick / 2), ring(w / 2, h / 2, thick / 2)
+    nf, nb = ring(w / 2 - bar, h / 2 - bar, -thick / 2), ring(w / 2 - bar, h / 2 - bar, thick / 2)
+    for i in range(4):
+        j = (i + 1) % 4
+        bm.faces.new((of[i], of[j], nf[j], nf[i]))   # 正面的一条边
+        bm.faces.new((ob[j], ob[i], nb[i], nb[j]))   # 背面
+        bm.faces.new((of[j], of[i], ob[i], ob[j]))   # 外侧
+        bm.faces.new((nf[i], nf[j], nb[j], nb[i]))   # 内侧
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return mesh_object(name, bm, slot, 0)
+
+
+def prism_y(name, poly, y0, y1, slot, smooth=40.0):
+    """把 (x, z) 平面里的多边形沿 Y 从 y0 挤到 y1 的实体（摊开的书的纸页）。"""
+    bm = bmesh.new()
+    a = [bm.verts.new((x, y0, z)) for x, z in poly]
+    b = [bm.verts.new((x, y1, z)) for x, z in poly]
+    n = len(poly)
+    bm.faces.new(a)
+    bm.faces.new(b[::-1])
+    for i in range(n):
+        j = (i + 1) % n
+        bm.faces.new((a[j], a[i], b[i], b[j]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    return mesh_object(name, bm, slot, smooth)
+
+
+def bounds(parts):
+    """一组零件的包围盒 (min, max)（Blender 坐标；变换都已烘进顶点）。"""
+    lo = Vector((1e9, 1e9, 1e9))
+    hi = Vector((-1e9, -1e9, -1e9))
+    for o in parts:
+        for v in o.data.vertices:
+            lo = Vector((min(lo.x, v.co.x), min(lo.y, v.co.y), min(lo.z, v.co.z)))
+            hi = Vector((max(hi.x, v.co.x), max(hi.y, v.co.y), max(hi.z, v.co.z)))
+    return lo, hi
+
+
+def move(parts, vec):
+    """整组零件平移（烘进顶点）。"""
+    m = Matrix.Translation(vec)
+    for o in parts:
+        o.data.transform(m)
+        o.data.update()
+    return parts
+
+
+def rotate(parts, axis, degrees):
+    """整组零件绕过原点的轴旋转（烘进顶点）。只给没有自定义法线的零件用（bmesh 建的、不带倒角修改器的）。"""
+    m = Matrix.Rotation(math.radians(degrees), 4, axis)
+    for o in parts:
+        o.data.transform(m)
+        o.data.update()
+    return parts
+
+
+def centre(parts, x=True, y=True, floor=False):
+    """把整组零件的包围盒在 x / y 上居中到原点（资产门要求占地中心在原点 ±1 cm）；floor = True 时最低点落到 z = 0。"""
+    lo, hi = bounds(parts)
+    return move(parts, (-(lo.x + hi.x) / 2 if x else 0.0, -(lo.y + hi.y) / 2 if y else 0.0, -lo.z if floor else 0.0))
 
 
 def extrude_profile(name, poly, thickness, slot, center=0.0, bevel=0.008):
