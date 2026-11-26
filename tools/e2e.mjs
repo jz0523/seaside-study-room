@@ -123,7 +123,7 @@ function makeContext(page, world) {
       const tick = () => {
         if (!on) return;
         const st = window.__state();
-        log.push({ phase: st.phase, mode: st.mode, hint: !!document.querySelector('[data-testid="hint"]') });
+        log.push({ phase: st.phase, mode: st.mode, hint: !!document.querySelector('[data-testid="hint"]'), clip: window.__avatar().clip });
         requestAnimationFrame(tick);
       };
       requestAnimationFrame(tick);
@@ -133,6 +133,8 @@ function makeContext(page, world) {
       };
     });
   c.stopHintWatch = () => page.evaluate(() => window.__hintWatch());
+  // 玩家的小人：是不是真角色、正在播哪个片段（M3 批次 B）
+  c.avatar = () => page.evaluate(() => window.__avatar());
   // 真实的鼠标拖拽（按下、分段移动、抬起）。
   c.drag = async (x1, y1, x2, y2) => {
     await page.mouse.move(x1, y1);
@@ -216,6 +218,17 @@ async function stepStart(c) {
   check(s.phase === "free" && s.mode === "third" && s.seatId === null, `start: free, third person, no seat (phase ${s.phase}, mode ${s.mode}, seat ${s.seatId})`);
   check(Math.hypot(s.x - sp.x, s.z - sp.z) < 0.05, `start: at the spawn (${f2(s.x)}, ${f2(s.z)}) vs (${f2(sp.x)}, ${f2(sp.z)})`);
   check(Math.abs(adiff(s.yaw, sp.yaw)) < 0.02 && Math.abs(adiff(s.camYaw, sp.yaw)) < 0.02, `start: player yaw ${f2(s.yaw)} and camera yaw ${f2(s.camYaw)} equal the spawn yaw ${f2(sp.yaw)}`);
+  const a = await c.avatar();
+  check(a.real === true && a.clip === "idle" && a.look !== null && s.avatarVisible === true, `start: the player is the real avatar, visible, playing idle (real ${a.real}, clip ${a.clip}, visible ${s.avatarVisible})`);
+}
+
+// 坐到每一类家具上播的片段（src/avatar/clips.ts 的 SEAT_FIT；单测核对那张表，这里核对页面上真的播了它）
+const SEAT_CLIP = { chair: "write", chairLow: "write", armchair: "reclineSofa", stool: "sitIdle", sofa: "reclineSofa", bean: "reclineBean", lounger: "recline" };
+// 入座后等交叉淡入过去，再读片段名
+async function checkSeatedClip(c, seat) {
+  await c.frames(3);
+  const a = await c.avatar();
+  check(a.clip === SEAT_CLIP[seat.fixture], `seated on a "${seat.fixture}" (${seat.id}) the avatar plays ${SEAT_CLIP[seat.fixture]} (clip ${a.clip})`);
 }
 
 // 家具库的资产 id 以 manifest 为准（src/world/assets.test.ts 保证它与 ASSET_SPECS 的键集合相同）
@@ -257,7 +270,14 @@ async function stepAssets(c) {
 async function stepKeyboardWalk(c) {
   const fwd = (yaw) => ({ x: Math.sin(yaw), z: Math.cos(yaw) });
   const right = (yaw) => ({ x: -Math.cos(yaw), z: Math.sin(yaw) });
+  await c.watchHint();
   const w = await c.holdUntilMoved("KeyW", fwd, 0.8);
+  const walkLog = await c.stopHintWatch();
+  const walking = walkLog.filter((x) => x.clip === "walk").length;
+  check(walking >= 5 && walkLog.every((x) => x.clip === "walk" || x.clip === "idle"), `while W is held the avatar plays walk (${walking} of ${walkLog.length} frames; clips ${dedupe(walkLog.map((x) => x.clip)).join(" > ")})`);
+  await c.page.waitForTimeout(300);
+  const stopped = await c.avatar();
+  check(stopped.clip === "idle", `after the key is released the avatar is back in idle (clip ${stopped.clip})`);
   check(w.proj > 0.8, w.proj > 0.8 ? `W walks along the camera's forward direction: ${f2(w.proj)} m` : `W moved only ${f2(w.proj)} m along the camera's forward direction in 2 s (blocked near ${f2(w.from.x)}, ${f2(w.from.z)}?)`);
   const d = await c.holdUntilMoved("KeyD", right, 0.4);
   check(d.proj > 0.4, d.proj > 0.4 ? `D walks along the camera's right direction: ${f2(d.proj)} m` : `D moved only ${f2(d.proj)} m along the camera's right direction in 2 s (blocked near ${f2(d.from.x)}, ${f2(d.from.z)}?)`);
@@ -348,6 +368,12 @@ async function stepSit(c) {
   const leaked = hintLog.filter((x) => (x.phase === "path" || x.phase === "sitting") && x.hint);
   const walking = hintLog.filter((x) => x.phase === "path" || x.phase === "sitting").length;
   check(walking >= 10 && leaked.length === 0, `no hint while walking to / sitting down (${leaked.length} offending of ${walking} frames in path / sitting)`);
+  // 动作跟着阶段走：走过去的每一帧是 walk（起步和拐弯的头一两帧可以还是 idle），入座的每一帧是 sit
+  const pathClips = hintLog.filter((x) => x.phase === "path").map((x) => x.clip);
+  const sitClips = hintLog.filter((x) => x.phase === "sitting").map((x) => x.clip);
+  check(pathClips.filter((x) => x === "walk").length >= pathClips.length - 3 && pathClips.every((x) => x === "walk" || x === "idle"), `walking to the seat plays walk (${pathClips.filter((x) => x === "walk").length} of ${pathClips.length} path frames)`);
+  check(sitClips.length >= 10 && sitClips.every((x) => x === "sit"), `sitting down plays sit on every frame (${sitClips.filter((x) => x === "sit").length} of ${sitClips.length} sitting frames)`);
+  await checkSeatedClip(c, seat);
   const s = await c.state();
   check(s.phase === "seated" && s.seatId === seat.id, `seated at ${seat.id} after ${samples.at(-1).t} ms (phase ${s.phase}, seat ${s.seatId})`);
   check(await c.standBtn.isVisible(), "the stand button is visible");
@@ -457,6 +483,7 @@ async function stepSeatClass(c, fixture, what, { walkFirst = false, group = null
   await c.sampleUntil((x) => x.phase === "seated", { t0 });
   const s = await c.state();
   check(s.phase === "seated" && s.seatId === seat.id, `the "${fixture}" seat ${seat.id} (${what}) is clickable and sit-able (phase ${s.phase}, seat ${s.seatId})`);
+  if (c.realAvatar !== false) await checkSeatedClip(c, seat);
   await checkSeatedView(c, seat);
 }
 
@@ -503,6 +530,7 @@ async function stepLounger(c) {
     await c.sampleUntil((x) => x.phase === "seated", { t0 });
     const s = await c.state();
     check(s.phase === "seated" && s.seatId === hit.s.id, `clicking the ${spot.what} of the lounger ${hit.s.id} (real model) sits down on it (phase ${s.phase}, seat ${s.seatId})`);
+    await checkSeatedClip(c, hit.s);
     if (i === 0) await checkSeatedView(c, hit.s);
   }
 }
@@ -598,6 +626,10 @@ async function stepStand(c) {
   const leaked = standLog.filter((x) => x.phase === "standing" && x.hint);
   const standingFrames = standing.length;
   check(standingFrames >= 10 && leaked.length === 0, `no hint while standing up (${leaked.length} offending of ${standingFrames} frames in standing)`);
+  check(standing.every((x) => x.clip === "stand"), `standing up plays stand on every frame (${standing.filter((x) => x.clip === "stand").length} of ${standingFrames} standing frames)`);
+  await c.frames(3);
+  const upright = await c.avatar();
+  check(upright.clip === "idle", `after standing up the avatar is back in idle (clip ${upright.clip})`);
   const free = stand.at(-1);
   check(free.seatId === null, `standing up frees the seat (seat ${free.seatId})`);
   check(!(await c.standBtn.isVisible()), "the stand button is hidden again");
@@ -768,16 +800,55 @@ try {
         check(a.covered.length === 0 && a.graybox.length > 0, `with the furniture failed nothing is covered by a real model and the graybox draws everything (${a.covered.length} covered, ${a.graybox.length} graybox)`);
         const warns = p.errors.filter((m) => m.startsWith("[console.warning]"));
         const others = p.errors.filter((m) => !m.startsWith("[console.warning]"));
-        check(warns.length === 1 && /furniture/i.test(warns[0]), `exactly one fallback warning (${warns.length}: ${warns.map((w) => w.slice(0, 80)).join(" | ")})`);
+        // M3 批次 B：?assets=fail 现在让两个 GLB 都失败（家具 → 灰盒，小人 → 占位小人），各报一条警告：恰好两条，一条说家具、一条说小人
+        check(warns.length === 2 && warns.filter((w) => /furniture/i.test(w)).length === 1 && warns.filter((w) => /avatar/i.test(w)).length === 1, `exactly two fallback warnings, one for the furniture and one for the avatar (${warns.length}: ${warns.map((w) => w.slice(0, 80)).join(" | ")})`);
         check(others.length === 0, `no other errors (${others.join(" | ")})`);
+        const av = await p.page.evaluate(() => ({ ...window.__avatar(), visible: window.__state().avatarVisible }));
+        check(av.real === false && av.clip === null && av.visible === true, `with the models failed the player is the placeholder figure, visible (real ${av.real}, clip ${av.clip}, visible ${av.visible})`);
         const world = await p.page.evaluate(() => window.__world());
         const c = makeContext(p.page, world);
+        c.realAvatar = false;
         await runStep(c, "Fallback: window seat", (c) => stepSeatClass(c, "chairLow", "graybox chair on the fallback page"));
-        check(p.errors.filter((m) => m.startsWith("[console.warning]")).length === 1, "still exactly one warning after playing on the fallback page");
+        check(p.errors.filter((m) => m.startsWith("[console.warning]")).length === 2, "still exactly two warnings after playing on the fallback page");
       } finally {
         await p.browser.close();
       }
     }
+    // 只有小人的 GLB 失败（?avatar=fail）：家具照常是真模型，玩家是占位小人；恰好一条说小人的警告，照样能走、能坐、能起身
+    {
+      console.log("\nFallback (?avatar=fail)");
+      const p = await openPage(server.url + "/?avatar=fail");
+      try {
+        const a = await p.page.evaluate(() => window.__assets());
+        const av = await p.page.evaluate(() => ({ ...window.__avatar(), visible: window.__state().avatarVisible }));
+        check(a.loaded === true && av.real === false && av.visible === true, `the furniture is loaded and the player is the placeholder figure (furniture loaded ${a.loaded}, avatar real ${av.real}, visible ${av.visible})`);
+        const world = await p.page.evaluate(() => window.__world());
+        const c = makeContext(p.page, world);
+        c.realAvatar = false;
+        await runStep(c, "Avatar fallback: window seat", (c) => stepSeatClass(c, "chairLow", "real chair, placeholder avatar"));
+        await standIfSeated(c);
+        const warns = p.errors.filter((m) => m.startsWith("[console.warning]"));
+        const others = p.errors.filter((m) => !m.startsWith("[console.warning]"));
+        check(warns.length === 1 && /avatar/i.test(warns[0]), `exactly one fallback warning, for the avatar (${warns.length}: ${warns.map((w) => w.slice(0, 80)).join(" | ")})`);
+        check(others.length === 0, `no other errors (${others.join(" | ")})`);
+      } finally {
+        await p.browser.close();
+      }
+    }
+    // 调试入口 ?pose=<片段名>：玩家的小人原地循环播这个片段；__shot 把它冻结在代表帧，连取两次帧哈希相同
+    await withPage(server.url + "/?pose=write", async ({ page }) => {
+      console.log("\nDebug pose (?pose=write)");
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const a = await page.evaluate(() => window.__avatar());
+      check(a.real === true && a.clip === "write", `?pose=write: the avatar plays write (real ${a.real}, clip ${a.clip})`);
+      const frozen = await page.evaluate(async () => {
+        window.__shot("third-person");
+        const h1 = window.__frameHash();
+        await new Promise((r) => setTimeout(r, 300));
+        return { h1, h2: window.__frameHash(), a: window.__avatar() };
+      });
+      check(frozen.a.clip === "write" && frozen.h1 === frozen.h2, `?pose=write: __shot freezes the clip (clip ${frozen.a.clip} at ${frozen.a.time} s, hashes ${frozen.h1} / ${frozen.h2})`);
+    });
     // 没有错误：withPage 在 fn 之后若收集到页面错误会抛出
     check(true, "no page errors or console errors/warnings");
   } catch (e) {

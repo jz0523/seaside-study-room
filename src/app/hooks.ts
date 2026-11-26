@@ -11,10 +11,12 @@ import { FLAT, SLOTS } from "../env/palette";
 import { setPaint } from "../env/cel";
 import { type Pick } from "../world/picking";
 import { t, type StringKey } from "../i18n/strings";
-import { type PlaceholderAvatar } from "../avatar/placeholder";
+import { type RuntimeClip } from "../avatar/assets";
+import { type AvatarLook } from "../avatar/material";
+import { type PlayerAvatar, type PoseStage } from "../avatar/player";
 import { sceneProbes, seaProbes, sphereProbes, type RefPlacement } from "./probes";
 import { type Store, type UiState } from "./store";
-import { SHOT_NAMES, isShotName, shotPose } from "./shots";
+import { POSE_SHOTS, SHOT_NAMES, isPoseShot, isShotName, shotPose } from "./shots";
 import { FRAME_COST, PICK_GRID, frameSync, measurePickCost, median, p95, pickGridPoints, type FrameSync, type PickCost } from "./cost";
 
 type Sample = { r: number; g: number; b: number; luma: number; sd: number; onScreen: boolean };
@@ -46,9 +48,11 @@ declare global {
       camYaw: number;
       /** 真实 THREE 相机的世界坐标，以及镜头当前的 pitch。 */
       cam: { x: number; y: number; z: number; pitch: number };
-      /** 占位小人当前是否可见（第一人称入座时应为 false）。 */
+      /** 玩家的小人当前是否可见（第一人称入座时应为 false）。 */
       avatarVisible: boolean;
     };
+    /** 玩家的小人：real = 真角色（false = 模型没加载出来，是占位小人）；clip / time = 正在播的片段和它的时刻；look = 外观（占位小人为 null）。 */
+    __avatar(): { real: boolean; clip: RuntimeClip | null; time: number; look: AvatarLook | null };
     __setLight(name: LightName, k: number): void;
     /** 调色板（sRGB 字节，直接从十六进制拆出来）：每个槽位的 lit / shade / deep，以及不受光的 FLAT 颜色。灯光门据此精确匹配探针读数。 */
     __palette(): { slots: Record<string, { lit: [number, number, number]; shade: [number, number, number]; deep: [number, number, number] }>; flat: Record<string, [number, number, number]> };
@@ -120,7 +124,8 @@ export type HookContext = {
   lights: Lights;
   player: PlayerController;
   rig: CameraRig;
-  avatar: PlaceholderAvatar;
+  avatar: PlayerAvatar;
+  stage: PoseStage | null;
   ring: THREE.Mesh;
   /** 天空和云；__shot 把它冻结在 STILL_T。 */
   outdoor: Animated;
@@ -145,6 +150,7 @@ const HOOK_NAMES = [
   "__info",
   "__shotNames",
   "__state",
+  "__avatar",
   "__setLight",
   "__palette",
   "__frameHash",
@@ -190,7 +196,11 @@ export function installHooks(ctx: HookContext): () => void {
     sim.frozen = true;
     ctx.uiRoot.style.display = "none";
     ctx.ring.visible = false;
-    ctx.avatar.update(player.state, ctx.eyeY(), !name.startsWith("seated-")); // 第一人称里自己的小人是隐藏的
+    // 小人的动画冻结在当前状态对应片段的固定时刻（和环境冻结在 STILL_T 是一回事）。第一人称里自己的小人是隐藏的；
+    // avatar-pose-* 机位里场上换成摆好姿势的那几个，玩家自己的也隐藏
+    const posing = isShotName(name) && isPoseShot(name);
+    ctx.avatar.freeze(player.state, ctx.eyeY(), !name.startsWith("seated-") && !posing);
+    ctx.stage?.show(posing ? POSE_SHOTS[name].figures : null);
     ctx.applyPose(pose);
     ctx.outdoor.update(STILL_T); // 云冻结在固定时刻：截图和确定性检查都依赖它
     ctx.render();
@@ -272,6 +282,7 @@ export function installHooks(ctx: HookContext): () => void {
     cam: { x: camera.position.x, y: camera.position.y, z: camera.position.z, pitch: rig.pitch },
     avatarVisible: ctx.avatar.group.visible,
   });
+  window.__avatar = () => ctx.avatar.info();
   window.__setLight = (name, k) => ctx.lights.scale(name, k);
   window.__palette = () => ({
     slots: Object.fromEntries(Object.entries(SLOTS).map(([k, c]) => [k, { lit: bytes(c.lit), shade: bytes(c.shade), deep: bytes(c.deep) }])),

@@ -18,7 +18,9 @@ import { buildRefScene } from "../world/refscene";
 import { buildArchitecture } from "../world/architecture";
 import { buildShell, type Shell } from "../world/shell";
 import { buildVines, vinesBounds } from "../world/vines";
-import { createPlaceholderAvatar, type PlaceholderAvatar } from "../avatar/placeholder";
+import { loadAvatarAssets, type AvatarAssets } from "../avatar/assets";
+import { type ClipName } from "../avatar/clips";
+import { createPlayerAvatar, createPoseStage, type PlayerAvatar, type PoseStage } from "../avatar/player";
 import { refPlacement, type RefPlacement } from "./probes";
 
 export type SceneHandles = {
@@ -31,7 +33,10 @@ export type SceneHandles = {
   architecture: THREE.Mesh[];
   /** 参考模式下为 null（只有参考物，没有家具）。 */
   graybox: THREE.Mesh | null;
-  avatar: PlaceholderAvatar;
+  /** 玩家的小人：真角色（avatar.glb）；模型没加载出来（或参考模式）时是淡紫色的占位小人。 */
+  avatar: PlayerAvatar;
+  /** avatar-pose-* 机位里摆姿势的小人们（平时是空的）；没有真角色时为 null。 */
+  stage: PoseStage | null;
   ring: THREE.Mesh;
   ref: RefPlacement;
   /** 天空、云、沙滩和海，加上会动的小帆船和海鸥（update(t) 一起走）；参考模式下是空环境。 */
@@ -49,15 +54,16 @@ export type SceneHandles = {
 };
 
 export const FURNITURE_URL = import.meta.env.BASE_URL + "assets/models/furniture.glb";
-/** 小人自己的 GLB（骨架 + 蒙皮）和它的清单（批次 A：只有排排站的 avatar-* 机位用；默认页面的小人还是占位物）。 */
+/** 小人自己的 GLB（骨架、蒙皮、动作片段）和它的清单（清单只有排排站的弯曲姿势图和测试读）。 */
 export const AVATAR_URL = import.meta.env.BASE_URL + "assets/models/avatar.glb";
 export const AVATAR_MANIFEST_URL = import.meta.env.BASE_URL + "assets/models/avatar.manifest.json";
 
 /**
  * 创建渲染器、场景、相机、灯光和全部内容。静态场景（含异步加载的家具）全部加完之后才触发一次阴影渲染。
- * forceAssetFail：?assets=fail，只供降级路径的端到端测试。
+ * forceAssetFail：?assets=fail（家具和小人都加载失败），forceAvatarFail：?avatar=fail（只有小人失败）——只供降级路径的端到端测试。
+ * avatarPose：?pose=<片段名>，玩家的小人原地循环播这个片段（调试 / 截图用）。
  */
-export async function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boolean; forceAssetFail?: boolean }): Promise<SceneHandles> {
+export async function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boolean; forceAssetFail?: boolean; forceAvatarFail?: boolean; avatarPose?: ClipName | null }): Promise<SceneHandles> {
   // ── 环境层 ──
   const renderer = createRenderer(canvas);
   const scene = new THREE.Scene();
@@ -84,6 +90,13 @@ export async function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boo
   const architecture = archGroup ? (archGroup.children as THREE.Mesh[]) : [];
   // 家具：参考模式不加载。加载失败（重试一次后）→ 一条警告，整个场景退回灰盒，和没有 GLB 时完全一样。
   let lib: AssetLibrary | null = null;
+  // 小人的 GLB 和家具的同时下载；失败（重试一次后）→ 一条警告，玩家的小人退回淡紫色的占位物
+  const avatarLoad: Promise<AvatarAssets | null> = opts.refMode
+    ? Promise.resolve(null)
+    : loadAvatarAssets(AVATAR_URL, { forceFail: opts.forceAssetFail || opts.forceAvatarFail }).catch((e: unknown) => {
+        console.warn("avatar failed to load; falling back to the placeholder figure:", e instanceof Error ? e.message : e);
+        return null;
+      });
   if (!opts.refMode) {
     try {
       lib = await loadFurniture(FURNITURE_URL, { forceFail: opts.forceAssetFail });
@@ -146,8 +159,11 @@ export async function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boo
   const built = all && all.ids.length > 0 ? all : null;
   const graybox = built?.mesh ?? null;
   if (built) scene.add(built.mesh, built.outline);
-  const avatar = createPlaceholderAvatar();
+  const avatarAssets = await avatarLoad;
+  const avatar = createPlayerAvatar(avatarAssets, { pose: opts.avatarPose });
   if (!opts.refMode) scene.add(avatar.group);
+  const stage = avatarAssets ? createPoseStage(avatarAssets) : null;
+  if (stage) scene.add(stage.group);
   const ring = createHoverRing();
   scene.add(ring);
   renderer.shadowMap.needsUpdate = true; // 静态场景：阴影只算这一次（整个静态场景都加完之后）
@@ -155,5 +171,5 @@ export async function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boo
   const assetIds = lib ? [...lib.keys()].sort() : [];
   const coveredIds = batch ? [...batch.covered].sort() : [];
   const grayboxIds = built ? [...built.ids].sort() : [];
-  return { renderer, scene, camera, lights, shell, architecture, graybox, avatar, ring, ref, outdoor, batch, assetsLoaded: lib !== null, assetIds, coveredIds, grayboxIds };
+  return { renderer, scene, camera, lights, shell, architecture, graybox, avatar, stage, ring, ref, outdoor, batch, assetsLoaded: lib !== null, assetIds, coveredIds, grayboxIds };
 }

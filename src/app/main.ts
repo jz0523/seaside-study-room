@@ -14,6 +14,7 @@ import { setPaint } from "../env/cel";
 import { setOutlineAspect } from "../env/outline";
 import { buildScene } from "./scene";
 import { bootLineup } from "./lineup";
+import { isClipName } from "../avatar/clips";
 import { createStore, type UiState } from "./store";
 
 let resolveReady!: () => void;
@@ -39,10 +40,13 @@ async function boot(): Promise<App> {
   loading.dataset.testid = "loading";
   loading.textContent = t(detectLang(navigator.language), "loading");
   if (!refMode) uiRoot.append(loading);
-  // ?assets=fail：强制家具加载失败，只供降级路径的端到端测试
-  const { renderer, scene, camera, lights, shell, architecture, graybox, avatar, ring, ref, outdoor, batch, assetsLoaded, assetIds, coveredIds, grayboxIds } = await buildScene(canvas, {
+  // ?assets=fail：强制家具和小人加载失败；?avatar=fail：只有小人失败——只供降级路径的端到端测试。?pose=<片段名>：玩家的小人原地循环播这个片段（调试 / 截图）
+  const pose = params.get("pose");
+  const { renderer, scene, camera, lights, shell, architecture, graybox, avatar, stage, ring, ref, outdoor, batch, assetsLoaded, assetIds, coveredIds, grayboxIds } = await buildScene(canvas, {
     refMode,
     forceAssetFail: params.get("assets") === "fail",
+    forceAvatarFail: params.get("avatar") === "fail",
+    avatarPose: pose && isClipName(pose) ? pose : null,
   });
   loading.remove();
 
@@ -192,7 +196,7 @@ async function boot(): Promise<App> {
     const y = eyeY();
     const cam = rig.update(dt, { pos: player.state.pos, eyeY: y }, wallNav);
     applyPose(cam.pose);
-    avatar.update(player.state, y, !cam.hideAvatar);
+    avatar.update(player.state, y, !cam.hideAvatar, dt);
     store.set({ mode: rig.mode, phase });
   };
 
@@ -205,6 +209,7 @@ async function boot(): Promise<App> {
     player,
     rig,
     avatar,
+    stage,
     ring,
     outdoor,
     uiRoot,

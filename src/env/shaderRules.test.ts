@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { PAINT_GLSL, injectFragment, injectVertex } from "./cel";
 import { CLOUD_FRAG, CLOUD_VERT, SAND_FRAG, SEA_FRAG, SKY_FRAG, SKY_VERT } from "./outdoor";
 import { injectOutlineVertex } from "./outline";
+import { injectAvatarFragment, injectAvatarVertex } from "../avatar/material";
 
 /**
  * 着色器的硬规则（README 的约定）：不用屏幕导数（dFdx / dFdy / fwidth）、不用 sin 哈希（fract(sin(x) * 43758.5453) 那种）、
@@ -64,6 +65,8 @@ describe("shader rules: no screen-space derivatives, no sin hashes, gl_FragCoord
       "cel fragment": injectFragment(lambert.fragmentShader),
       "cel vertex": injectVertex(lambert.vertexShader),
       "outline vertex": injectOutlineVertex(THREE.ShaderLib.basic.vertexShader),
+      "avatar fragment": injectAvatarFragment(lambert.fragmentShader),
+      "avatar vertex": injectAvatarVertex(lambert.vertexShader),
       PAINT_GLSL,
       SKY_VERT,
       SKY_FRAG,

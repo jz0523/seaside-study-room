@@ -1,0 +1,140 @@
+import * as THREE from "three";
+import { seatById, type Vec2 } from "../layout";
+import { type AvatarAssets, type RuntimeClip } from "./assets";
+import { createAvatar, type Avatar } from "./avatar";
+import { CLIPS, avatarClip, seatPlacementById, seatWeight, type AvatarDrive, type AvatarPhase, type ClipChoice, type ClipName } from "./clips";
+import { type AvatarLook } from "./material";
+import { createPlaceholderAvatar } from "./placeholder";
+
+/** 玩家状态里小人要读的那几项（player/controller.ts 的 PlayerState 满足它）。 */
+export type PlayerPose = { pos: Vec2; yaw: number; sit: number; phase: AvatarPhase; seatId: string | null; moving: boolean };
+
+/**
+ * 玩家的小人：把控制器的状态翻译成"站在哪、朝哪、播哪个片段"。
+ *   update   每帧调一次（dt = 这一帧的秒数）。visible = false（第一人称）时整个小人隐藏。
+ *   freeze   截图 / gate 冻结画面时调：动画定在当前状态对应片段的固定时刻（站着 = idle 的代表帧，坐着 = 该座位片段的代表帧……），没有淡入。
+ *   info     给 window.__avatar() 用：是不是真角色、当前片段和时刻、外观。
+ * 模型没加载出来（assets = null）时是 M1 的淡紫色占位小人：照旧跟着走、坐下时下沉，没有动画。
+ */
+export type PlayerAvatar = {
+  group: THREE.Group;
+  real: boolean;
+  update(state: PlayerPose, eyeY: number, visible: boolean, dt: number): void;
+  freeze(state: PlayerPose, eyeY: number, visible: boolean): void;
+  info(): { real: boolean; clip: RuntimeClip | null; time: number; look: AvatarLook | null };
+};
+
+/** pose：调试入口 ?pose=<片段名>——不管玩家在干什么，小人原地循环播这个片段（截图、看动作用）。 */
+export function createPlayerAvatar(assets: AvatarAssets | null, opts: { pose?: ClipName | null } = {}): PlayerAvatar {
+  if (!assets) {
+    const p = createPlaceholderAvatar();
+    return {
+      group: p.group,
+      real: false,
+      update: (state, eyeY, visible) => p.update(state, eyeY, visible),
+      freeze: (state, eyeY, visible) => p.update(state, eyeY, visible),
+      info: () => ({ real: false, clip: null, time: 0, look: null }),
+    };
+  }
+  const avatar = createAvatar(assets);
+  const group = avatar.group;
+  const drive: AvatarDrive = { phase: "free", seatId: null, moving: false, speed: 0, sit: 0 };
+  const choice: ClipChoice = { clip: "idle", rate: 1, at: null };
+  const forced = opts.pose ?? null;
+  let lastX = NaN;
+  let lastZ = NaN;
+  let forcedAge = 0;
+
+  const place = (state: PlayerPose, visible: boolean) => {
+    group.visible = visible;
+    group.position.set(state.pos.x, 0, state.pos.z);
+    group.rotation.y = state.yaw;
+    if (state.seatId) {
+      const fit = seatPlacementById(state.seatId);
+      avatar.setSeat(fit.forward, fit.y, seatWeight(state.phase, state.sit));
+    } else {
+      avatar.setSeat(0, 0, 0);
+    }
+  };
+  const choose = (state: PlayerPose, speed: number) => {
+    drive.phase = state.phase;
+    drive.seatId = state.seatId;
+    drive.moving = state.moving;
+    drive.speed = speed;
+    drive.sit = state.sit;
+    return avatarClip(drive, choice);
+  };
+
+  return {
+    group,
+    real: true,
+    update(state, _eyeY, visible, dt) {
+      place(state, visible);
+      const moved = Number.isNaN(lastX) ? 0 : Math.hypot(state.pos.x - lastX, state.pos.z - lastZ);
+      lastX = state.pos.x;
+      lastZ = state.pos.z;
+      if (forced) {
+        // 调试：循环片段一直播；一次性的片段播完停半秒再来一遍
+        forcedAge += dt;
+        const again = !CLIPS[forced].loop && forcedAge > CLIPS[forced].duration + 0.5;
+        if (again) forcedAge = 0;
+        avatar.play(forced, { restart: again });
+      } else {
+        const c = choose(state, dt > 0 ? moved / dt : 0);
+        avatar.play(c.clip, c);
+      }
+      avatar.update(dt);
+    },
+    freeze(state, _eyeY, visible) {
+      place(state, visible);
+      if (forced) {
+        avatar.still(forced);
+        return;
+      }
+      const c = choose(state, 0); // 冻结的画面里不算"在走"：站着就是 idle 的代表帧
+      avatar.still(c.clip, c.at ?? CLIPS[c.clip].still);
+    },
+    info: () => ({ real: true, clip: avatar.clip(), time: avatar.time(), look: avatar.look() }),
+  };
+}
+
+/** avatar-pose-* 机位里的一个小人：坐在某个座位上，或站在某一点；定在某个片段的某个时刻（缺省 = 代表帧）。 */
+export type StageFigure = { clip: ClipName; time?: number } & ({ seatId: string } | { pos: Vec2; yaw: number });
+
+/**
+ * 摆姿势的小人们（avatar-pose-* 机位用；不走玩家逻辑，平时不在场景里）。show(figures) 把场上换成这一组（null = 清空）。
+ * 坐着的那些和玩家用同一张表摆（clips.ts 的 seatPlacement）：这些机位看到的就是玩家坐上去的样子。
+ */
+export type PoseStage = { group: THREE.Group; show(figures: readonly StageFigure[] | null): void };
+export function createPoseStage(assets: AvatarAssets): PoseStage {
+  const group = new THREE.Group();
+  group.name = "avatar.stage";
+  const pool: Avatar[] = [];
+  return {
+    group,
+    show(figures) {
+      for (const a of pool) a.group.visible = false;
+      (figures ?? []).forEach((f, i) => {
+        let a = pool[i];
+        if (!a) {
+          a = createAvatar(assets);
+          pool.push(a);
+          group.add(a.group);
+        }
+        a.group.visible = true;
+        if ("seatId" in f) {
+          const seat = seatById(f.seatId);
+          const fit = seatPlacementById(f.seatId);
+          a.group.position.set(seat.pos.x, 0, seat.pos.z);
+          a.group.rotation.y = seat.yaw;
+          a.setSeat(fit.forward, fit.y, 1);
+        } else {
+          a.group.position.set(f.pos.x, 0, f.pos.z);
+          a.group.rotation.y = f.yaw;
+          a.setSeat(0, 0, 0);
+        }
+        a.still(f.clip, f.time);
+      });
+    },
+  };
+}

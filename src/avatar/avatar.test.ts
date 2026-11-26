@@ -3,9 +3,13 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { beforeAll, describe, expect, it } from "vitest";
 import { outlineMaterial } from "../env/outline";
+import { SLOTS } from "../env/palette";
 import { AVATAR_BASE, DIMS } from "../layout";
 import { BEND_NAMES, type BendName } from "../world/lineup";
-import { AVATAR_BODY, avatarFromScene, createAvatarFigure, triangleRegions, type AvatarAssets } from "./assets";
+import { AVATAR_BODY, AVATAR_OUTLINE, avatarFromScene, triangleRegions, type AvatarAssets } from "./assets";
+import { createAvatar, createAvatarFigure } from "./avatar";
+import { CLIP_NAMES } from "./clips";
+import { DEFAULT_LOOK, FIXED_TONES, regionTone, type AvatarLook } from "./material";
 import { OUTLINED_REGIONS, REGIONS, REGION_SLOT, regionIndex } from "./regions";
 import { BONES, BONE_PARENT, applyPose, rigOf, type BoneName, type Pose } from "./rig";
 
@@ -57,9 +61,12 @@ const manifest = (JSON.parse(readText("avatar.manifest.json")) as { avatar: Mani
 const at = Object.fromEntries(manifest.bones.map((b) => [b.name, new THREE.Vector3(...b.at)])) as Record<BoneName, THREE.Vector3>;
 
 /** 每个测试自己解析一份（摆姿势会改骨头）。 */
-async function load(): Promise<THREE.Group> {
+async function loadGltf() {
   const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
-  return (await new GLTFLoader().parseAsync(ab, "")).scene;
+  return await new GLTFLoader().parseAsync(ab, "");
+}
+async function load(): Promise<THREE.Group> {
+  return (await loadGltf()).scene;
 }
 const bodyOf = (root: THREE.Object3D): THREE.SkinnedMesh => {
   let m: THREE.SkinnedMesh | null = null;
@@ -71,11 +78,11 @@ const bodyOf = (root: THREE.Object3D): THREE.SkinnedMesh => {
 };
 
 describe("avatar.glb: the file", () => {
-  it(`is at most ${MAX_BYTES / 1024} KB, has no images or textures and (in batch A) no animations; furniture.glb no longer carries the avatar candidates or the hair`, () => {
+  it(`is at most ${MAX_BYTES / 1024} KB with its ten animation clips (batch B; their content is checked in clips.test.ts), has no images or textures; furniture.glb no longer carries the avatar candidates or the hair`, () => {
     expect(buf.byteLength).toBeLessThanOrEqual(MAX_BYTES);
     expect(json.images ?? []).toEqual([]);
     expect(json.textures ?? []).toEqual([]);
-    expect(json.animations ?? []).toEqual([]);
+    expect((json.animations ?? []).length).toBe(CLIP_NAMES.length);
     const furniture = glbJson(read("furniture.glb"));
     expect(furniture.nodes.filter((n) => /^(avatar|hair)/.test(n.name ?? "")).map((n) => n.name)).toEqual([]);
     expect(read("furniture.glb").byteLength).toBeLessThan(1_300_000);
@@ -361,43 +368,89 @@ describe("the five bend poses (plan A4): three.js poses the exported rig exactly
   });
 });
 
-describe("runtime: avatarFromScene and createAvatarFigure", () => {
+describe("runtime: avatarFromScene, createAvatar and createAvatarFigure", () => {
   let assets: AvatarAssets;
   beforeAll(async () => {
-    assets = avatarFromScene(await load());
+    const gltf = await loadGltf();
+    assets = avatarFromScene(gltf.scene, gltf.animations);
   });
 
-  it("splits the body into one material group per region (every triangle in exactly one), and builds an outline hull from the four body regions only, skinned to the same skeleton", () => {
+  it("keeps the body as one mesh with one primitive (no material groups): the region code moves into a float attribute aRegion, one value per vertex, equal to the colour's R; the template carries no outline (each avatar gets its own on its own skeleton)", () => {
     const body = bodyOf(assets.template);
+    expect(body.geometry.groups).toEqual([]);
+    const code = body.geometry.getAttribute("aRegion");
+    const color = body.geometry.getAttribute("color");
+    expect(code.itemSize).toBe(1);
+    expect(code.count).toBe(color.count);
+    for (let i = 0; i < code.count; i++) expect(Math.abs(code.getX(i) - color.getX(i))).toBeLessThan(1e-6);
     expect(assets.regionTriangles.length).toBe(REGIONS.length);
     expect(assets.regionTriangles.reduce((a, b) => a + b, 0)).toBe(manifest.triangles);
     for (const n of assets.regionTriangles) expect(n).toBeGreaterThan(0);
-    expect(body.geometry.groups.map((g) => g.materialIndex)).toEqual(REGIONS.map((_, i) => i));
-    expect(body.geometry.groups.reduce((a, g) => a + g.count, 0)).toBe(manifest.triangles * 3);
-    const mats = body.material as THREE.Material[];
-    expect(mats.map((m) => m.name)).toEqual(REGIONS.map((r) => expect.stringContaining(`cel.${REGION_SLOT[r]}`)));
     expect(body.castShadow).toBe(false);
     expect(body.receiveShadow).toBe(false);
-    let hull: THREE.SkinnedMesh | null = null;
-    assets.template.traverse((o) => {
-      if (o instanceof THREE.SkinnedMesh && o.name === "avatar_outline") hull = o;
-    });
-    const h = hull as THREE.SkinnedMesh | null;
-    expect(h).not.toBeNull();
-    expect(h!.material).toBe(outlineMaterial());
-    expect(h!.skeleton).toBe(body.skeleton);
+    expect(assets.template.getObjectByName(AVATAR_OUTLINE)).toBeUndefined();
+    // 描边外壳的几何体：只有身体四个区域的三角形（脸上的小片不描边），带蒙皮权重和 outlineNormal
     const lined = OUTLINED_REGIONS.reduce((a, r) => a + assets.regionTriangles[REGIONS.indexOf(r)]!, 0);
-    expect(h!.geometry.getAttribute("position").count).toBe(lined * 3);
-    for (const a of ["outlineNormal", "skinIndex", "skinWeight"]) expect(h!.geometry.getAttribute(a).count, a).toBe(lined * 3);
+    expect(assets.hull.getAttribute("position").count).toBe(lined * 3);
+    for (const a of ["outlineNormal", "skinIndex", "skinWeight"]) expect(assets.hull.getAttribute(a).count, a).toBe(lined * 3);
     expect(assets.feet.minX).toBeLessThan(-0.1);
     expect(assets.feet.maxX).toBeGreaterThan(0.1);
+    expect(assets.headOrigin.distanceTo(at.head)).toBeLessThan(1e-4);
   });
 
-  it("figures share geometry and materials but pose independently; a standing figure gets a contact patch, a seated one does not", () => {
+  it("an avatar is two skinned meshes on ONE skeleton (body with its own material, outline with the shared outline material), a contact patch, and a head mount whose children are placed in model coordinates", () => {
+    const a = createAvatar(assets);
+    const b = createAvatar(assets);
+    const skinned: THREE.SkinnedMesh[] = [];
+    a.group.traverse((o) => {
+      if (o instanceof THREE.SkinnedMesh) skinned.push(o);
+    });
+    expect(skinned.map((m) => m.name).sort()).toEqual([AVATAR_BODY, AVATAR_OUTLINE].sort());
+    const [body, hull] = [bodyOf(a.group), a.group.getObjectByName(AVATAR_OUTLINE) as THREE.SkinnedMesh];
+    expect(hull.skeleton).toBe(body.skeleton);
+    expect(hull.material).toBe(outlineMaterial());
+    expect(hull.geometry).toBe(assets.hull);
+    // 实例之间：几何体共享，骨架和身体材质各有各的
+    expect(bodyOf(b.group).geometry).toBe(body.geometry);
+    expect(bodyOf(b.group).skeleton).not.toBe(body.skeleton);
+    expect(bodyOf(b.group).material).not.toBe(body.material);
+    expect(Array.isArray(body.material)).toBe(false);
+    expect((body.material as THREE.Material).name).toBe("avatar.body");
+    expect(a.group.getObjectByName("avatar.contact")).toBeDefined();
+    expect(createAvatar(assets, DEFAULT_LOOK, { contact: false }).group.getObjectByName("avatar.contact")).toBeUndefined();
+    // 头上的挂点：放在模型坐标 (0, 1.3, 0) 的东西，绑定姿势下世界位置就是 (0, 1.3, 0)；低头之后跟着头走
+    const hat = new THREE.Object3D();
+    hat.position.set(0, 1.3, 0);
+    a.headMount.add(hat);
+    a.group.updateMatrixWorld(true);
+    expect(hat.getWorldPosition(new THREE.Vector3()).distanceTo(new THREE.Vector3(0, 1.3, 0))).toBeLessThan(1e-5);
+    a.setPose(manifest.bends.bow);
+    a.group.updateMatrixWorld(true);
+    expect(hat.getWorldPosition(new THREE.Vector3()).z).toBeGreaterThan(0.08);
+    expect(a.headMount.parent).toBe(a.rig.bones.head);
+  });
+
+  it("the look is a set of colours per avatar: setLook changes this avatar's uniforms only, and the fixed regions (eyes and mouth, blush, eye shine) do not follow it", () => {
+    const a = createAvatar(assets);
+    const b = createAvatar(assets);
+    const uniforms = (x: typeof a) => (bodyOf(x.group).material as THREE.Material).userData.avatar.uniforms as { uAvLit: { value: THREE.Color[] }; uAvShade: { value: THREE.Color[] } };
+    const hex = (c: THREE.Color) => c.getHex();
+    expect(uniforms(a).uAvLit.value.map(hex)).toEqual(REGIONS.map((r) => regionTone(DEFAULT_LOOK, r).lit));
+    expect(uniforms(a).uAvShade.value.map(hex)).toEqual(REGIONS.map((r) => regionTone(DEFAULT_LOOK, r).shade));
+    expect(REGIONS.map((r) => regionTone(DEFAULT_LOOK, r).lit)).toEqual(REGIONS.map((r) => SLOTS[REGION_SLOT[r]].lit)); // 默认外观 = 批次 A 的那组槽位
+    const look: AvatarLook = { ...DEFAULT_LOOK, top: { lit: 0x88aacc, shade: 0x6688aa } };
+    a.setLook(look);
+    expect(a.look()).toBe(look);
+    const top = REGIONS.indexOf("top");
+    expect(hex(uniforms(a).uAvLit.value[top]!)).toBe(0x88aacc);
+    expect(hex(uniforms(a).uAvShade.value[top]!)).toBe(0x6688aa);
+    expect(hex(uniforms(b).uAvLit.value[top]!)).toBe(DEFAULT_LOOK.top.lit);
+    for (const r of ["ink", "blush", "shine"] as const) expect(hex(uniforms(a).uAvLit.value[REGIONS.indexOf(r)]!)).toBe(FIXED_TONES[r].lit);
+  });
+
+  it("figures pose independently; a standing figure gets a contact patch, a seated one does not", () => {
     const a = createAvatarFigure(assets, manifest.bends.sit, { contact: false });
     const b = createAvatarFigure(assets);
-    expect(bodyOf(a.group).geometry).toBe(bodyOf(b.group).geometry);
-    expect(bodyOf(a.group).skeleton).not.toBe(bodyOf(b.group).skeleton);
     expect(a.rig.bones.thighL).not.toBe(b.rig.bones.thighL);
     expect(a.rig.bones.thighL.quaternion.w).toBeCloseTo(Math.SQRT1_2, 5);
     expect(b.rig.bones.thighL.quaternion.w).toBe(1);

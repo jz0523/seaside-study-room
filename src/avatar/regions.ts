@@ -14,8 +14,8 @@ export function regionIndex(r: number): number {
 }
 
 /**
- * 默认外观下每个区域用哪个调色板槽位（短棕发的那位：奶油上衣、雾蓝长裤、白鞋）。
- * 这是批次 A 的临时取色：按区域把网格拆成几个材质组、各用一个现成的水彩材质；正式的"单材质 + 每个角色一组颜色 uniform"是批次 B 的事。
+ * 默认外观下每个区域的颜色取自哪个调色板槽位（奶油上衣、雾蓝长裤、白鞋）。运行时的颜色在 material.ts（DEFAULT_LOOK / FIXED_TONES：
+ * 每个角色一组 uniform，只用槽位的 lit 和 shade 两带）；这张表是它的出处，测试核对两边一致。
  */
 export const REGION_SLOT: Record<Region, SlotName> = { skin: "skin", top: "clothCream", bottom: "clothMist", shoes: "woodWhite", ink: "faceInk", blush: "blush", shine: "ceramic" };
 

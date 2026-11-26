@@ -4,6 +4,7 @@
   npm run assets:avatar                    完整构建、自查、导出
   npm run assets:avatar -- -- --preview    只出预览图（blender/out/preview/avatar_turn.png、avatar_wire.png、avatar_detail_*.png、avatar_bends*.png），不导出
   npm run assets:avatar -- -- --check      只建、只打印读数（三角面、各处边长、每个弯曲姿势的自查），不出图、不导出
+  npm run assets:avatar -- -- --preview-clips   只出动作片段的连拍图（blender/out/preview/clip_*.png），不导出
   环境变量 AVATAR_SPEC='{"tris": 3600}' 临时改尺寸表里的几项；AVATAR_DEBUG=1 多打印减面和翻面的细节
 
 做法：
@@ -15,6 +16,7 @@
    所以"骨的局部旋转"在 Blender 和 three.js 里是同一组数。
 5. 蒙皮权重解析地算（Body.weights）：顶点到各组基本体（相融之前）的距离做 softmax 得到"属于哪一组"，组内再沿骨的方向分给上下两根骨；
    每顶点最多 4 根骨、归一化。不用 Blender 的自动权重。
+7. 动作片段（批次 B）在 lib/clips.py：每个片段是 t → 姿势的函数，这里按各自的时间网格取样、写成线性插值的关键帧、每个片段一条 NLA 轨，导进同一个 GLB（make_actions）。
 6. 五个弯曲姿势（BENDS）在这里解出来（手臂用两段骨的解析 IK），写进清单；运行时的 avatar-bends 机位读同一组四元数，
    清单里另有 Blender 算出的摆姿势后的关节位置和包围盒，测试拿它和 three.js 的结果对。
 
@@ -28,6 +30,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
 import bmesh  # noqa: E402
 import bpy  # noqa: E402
+import clips  # noqa: E402
 import kit  # noqa: E402
 import numpy as np  # noqa: E402
 import sdf  # noqa: E402
@@ -39,6 +42,9 @@ SEAT = kit.DIMS["seatHeight"]
 TABLE = kit.DIMS["tableHeight"]
 BASE = kit.LAYOUT["avatarBase"]      # layout.ts 的 AVATAR_BASE：headHeight、armAngle
 FACE_LIFT = 0.0015                   # 脸上的小片离皮肤表面多远（高光再高一层）
+# 坐在桌前时桌沿在髋关节前面多远（模型坐标）：布局里椅子的座位点离桌沿 0.40，运行时把小人摆在座位点前面 0.16（src/avatar/clips.ts 的 SEAT_FIT.chair.forward：
+# 坐在椅子的前半边，手才够得到桌面——臂长 0.32，上身只前倾十来度），0.40 - 0.16 = 0.24。write 片段按它把手放到桌面上；写进清单（motion.tableEdge），测试核对两边的数对得上。
+TABLE_EDGE = 0.24
 
 # 布料厚度（米）：皮肤 = 0。上衣压在裤子外面，裤脚压在鞋外面；分界处另有一点外翻（按离分界的距离指数衰减）
 T_TOP = 0.011
@@ -900,6 +906,147 @@ def _gltf(v):
     return [round(float(v[0]), 5), round(float(v[2]), 5), round(float(-v[1]), 5)]
 
 
+# ───────────── 动作片段（批次 B）：取样、写关键帧、自查 ─────────────
+
+class _Tools:
+    """递给 clips.Animator 的工具箱。"""
+    BONES, BONE_INDEX, SIDE = BONES, BONE_INDEX, SIDE
+    SEAT, TABLE, TABLE_EDGE = SEAT, TABLE, TABLE_EDGE
+    pose_globals = staticmethod(pose_globals)
+    skin = staticmethod(skin)
+    arc_rot = staticmethod(_arc_rot)
+
+    def __init__(self, b, data, joints):
+        self.b, self.data, self.joints = b, data, joints
+
+
+def _quat(d):
+    """3×3 → 骨的局部四元数 (w, x, y, z)，Blender pose bone 的写法（局部轴 = (X, Z, -Y)）。"""
+    x, y, z, w = _local_quat(d)
+    return np.array([w, x, y, z])
+
+
+def walk_report(anim):
+    """走路的自查（不靠看图）：支撑相里前脚掌着地点相对身体的速度、离地高度。直接算姿势函数（不经过关键帧插值；插值后的读数在 src/avatar/clips.test.ts）。"""
+    W = clips.WALK
+    T, s = W["period"], W["stance"]
+    out = {}
+    for sx, off in ((1, 0.0), (-1, 0.5)):
+        ts = np.linspace(off * T + 1e-4, (off + s) * T - 1e-4, 25)
+        pts = np.array([anim.walk_ball(anim.pose("walk", float(t % T)), sx) for t in ts])
+        v = (pts[1:, 1] - pts[:-1, 1]) / (ts[1:] - ts[:-1])         # 着地点相对身体向后（+Y）走的速度
+        out[SIDE[sx]] = {"speedMin": round(float(v.min()), 4), "speedMax": round(float(v.max()), 4), "heightMax": round(float(np.abs(pts[:, 2]).max()), 5), "sideDrift": round(float(np.ptp(pts[:, 0])), 5)}
+    return out
+
+
+def make_actions(rig, anim):
+    """每个片段一个 Action（关键帧线性插值：骨的旋转 + 根骨的平移；一个片段里不动的骨只留首尾两个关键帧），各推到自己的一条 NLA 轨上。
+    返回 (清单里的 clips, 清单里的 motion, 问题列表)。清单里每个片段带三个时刻的姿势和关节位置（numpy 算的）：
+    Blender 这边用 frame_set 核对一遍（关键帧写对了），three.js 那边的测试再核对一遍（导出对了）。"""
+    sc = bpy.context.scene
+    sc.render.fps = clips.KEY_FPS
+    sc.render.fps_base = 1.0
+    rig.animation_data_create()
+    info, issues = {}, []
+    joints = anim.j
+    eye = np.eye(3)
+    for name, (dur, loop, step, only) in clips.CLIPS.items():
+        keys = anim.keys(name)
+        n = len(keys) - 1
+        bones = list(only) if only else [bn for bn, _ in BONES]
+        act = bpy.data.actions.new(name)
+        rig.animation_data.action = act
+        set_pose(rig, None)
+        animated = 0
+        for bone in bones:
+            pb = rig.pose.bones[bone]
+            qs = []
+            for _, _, pose in keys:
+                q = _quat(pose.get("rot", {}).get(bone, eye))
+                if qs and float(q @ qs[-1]) < 0:
+                    q = -q                                          # 相邻两个关键帧的四元数取同一半球
+                qs.append(q)
+            if loop:
+                qs[-1] = qs[0]
+            static = max(float(np.abs(q - qs[0]).max()) for q in qs) < 1e-6
+            animated += 0 if static else 1
+            for i in ((0, n) if static else range(n + 1)):
+                pb.rotation_quaternion = tuple(float(v) for v in (qs[0] if static else qs[i]))
+                pb.keyframe_insert("rotation_quaternion", frame=keys[i][0])
+        if "hips" in bones:
+            pb = rig.pose.bones["hips"]
+            hs = [np.asarray(pose.get("hips", (0, 0, 0)), float) for _, _, pose in keys]
+            static = max(float(np.abs(h - hs[0]).max()) for h in hs) < 1e-7
+            for i in ((0, n) if static else range(n + 1)):
+                hx, hy, hz = hs[0] if static else hs[i]
+                pb.location = (hx, hz, -hy)                         # 骨的局部轴 = (X, Z, -Y)
+                pb.keyframe_insert("location", frame=keys[i][0])
+        # 关键帧一律线性插值（缺省是贝塞尔：导出器会写成 CUBICSPLINE，每个关键帧多带两条切线，文件大两倍，运行时的曲线也不是这里取样的那条）
+        curves = [fc for layer in act.layers for strip in layer.strips for bag in strip.channelbags for fc in bag.fcurves]
+        if not curves:
+            issues.append(f"clip {name}: the action has no F-curves")
+        for fc in curves:
+            for kp in fc.keyframe_points:
+                kp.interpolation = "LINEAR"
+            fc.update()
+        # 取样时刻：首帧、代表帧（clips.STILL）所在的关键帧、三分之二处的关键帧
+        picks = sorted({0, min(n, round(clips.STILL[name] * clips.KEY_FPS / step)), (2 * n) // 3})
+        samples = []
+        for i in picks:
+            frame, t, pose = keys[i]
+            _, jp = pose_globals(joints, pose)
+            if only is None:
+                sc.frame_set(frame)
+                bpy.context.view_layer.update()
+                err = max(float(np.linalg.norm(np.array(rig.pose.bones[bn].head) - jp[bn])) for bn in bones)
+                if err > 2e-4:
+                    issues.append(f"clip {name} at frame {frame}: Blender's evaluated action and the numpy pose differ by {err * 1000:.2f} mm")
+            samples.append({
+                "t": round(t, 6), "hips": _gltf(pose.get("hips", (0, 0, 0))),
+                "rot": {bn: [round(v, 6) for v in _local_quat(pose.get("rot", {}).get(bn, eye))] for bn in bones},
+                "joints": {bn: _gltf(jp[bn]) for bn, _ in BONES} if only is None else None,
+            })
+        info[name] = {"duration": dur, "loop": loop, "keys": n + 1, "keyStep": round(step / clips.KEY_FPS, 6), "still": clips.STILL[name], "bones": bones if only else None, "animatedBones": animated, "samples": samples}
+        if loop:
+            a, z = keys[0][2], keys[-1][2]
+            gap = max(float(np.abs(a["rot"].get(bn, eye) - z["rot"].get(bn, eye)).max()) for bn in bones)
+            if gap > 1e-9:
+                issues.append(f"clip {name}: the loop does not close ({gap})")
+        track = rig.animation_data.nla_tracks.new()
+        track.name = name
+        strip = track.strips.new(name, 0, act)
+        strip.name = name
+        if hasattr(strip, "action_slot") and strip.action_slot is None and len(act.slots):
+            strip.action_slot = act.slots[0]
+        rig.animation_data.action = None
+        print(f"clip {name}: {dur} s, {n + 1} keys every {step}/{clips.KEY_FPS} s, {animated} of {len(bones)} bones animated")
+
+    # sit 的末帧 = sitIdle 的首帧；stand 的首帧 = sitIdle 的首帧、末帧 = idle 的首帧（片段之间接得上，不只靠交叉淡入）
+    def same(pa, pb, what):
+        gap = max(float(np.abs(pa["rot"].get(bn, eye) - pb["rot"].get(bn, eye)).max()) for bn, _ in BONES)
+        gap = max(gap, float(np.abs(np.asarray(pa.get("hips", (0, 0, 0))) - np.asarray(pb.get("hips", (0, 0, 0)))).max()))
+        if gap > 1e-6:
+            issues.append(f"clips do not join: {what} ({gap:.5f})")
+    same(anim.pose("sit", clips.CLIPS["sit"][0]), anim.pose("sitIdle", 0.0), "end of sit vs start of sitIdle")
+    same(anim.pose("stand", 0.0), anim.pose("sitIdle", 0.0), "start of stand vs start of sitIdle")
+    same(anim.pose("stand", clips.CLIPS["stand"][0]), anim.pose("idle", 0.0), "end of stand vs start of idle")
+    same(anim.pose("sit", 0.0), anim.pose("idle", 0.0), "start of sit vs start of idle")
+    walk = walk_report(anim)
+    W = clips.WALK
+    for side, r in walk.items():
+        print(f"walk {side}: stance ball speed {r['speedMin']:.3f} .. {r['speedMax']:.3f} m/s (design {W['speed']}), off the floor by at most {r['heightMax'] * 1000:.2f} mm, sideways drift {r['sideDrift'] * 1000:.2f} mm")
+        if abs(r["speedMin"] - W["speed"]) > 0.02 or abs(r["speedMax"] - W["speed"]) > 0.02 or r["heightMax"] > 0.001:
+            issues.append(f"walk {side}: the stance foot slides ({r})")
+    set_pose(rig, None)
+    sc.frame_set(0)
+    meta = {
+        "keyFps": clips.KEY_FPS, "seat": SEAT, "tableEdge": TABLE_EDGE, "table": TABLE,
+        "walk": {"speed": W["speed"], "period": W["period"], "stance": W["stance"], "stride": round(W["speed"] * W["stance"] * W["period"], 4), "ball": [0.0, round(-anim.ankle_h, 5), W["ball"]], "check": walk},
+        "recline": {k: {"lean": v["lean"], "hips": _gltf(anim.pose(k, 0.0)["hips"])} for k, v in clips.RECLINE.items()},
+    }
+    return info, meta, issues
+
+
 # ───────────── 量取与清单 ─────────────
 
 def measure(b, data, joints):
@@ -1020,12 +1167,17 @@ def build():
         "size": m,
         "bends": bends,
     }}
+    anim = clips.Animator(_Tools(b, data, joints))
+    clip_info, clip_meta, clip_issues = make_actions(rig, anim)
+    issues += clip_issues
+    manifest["avatar"]["clips"] = clip_info
+    manifest["avatar"]["motion"] = clip_meta
     counts = {r: int((data["region"] == i).sum()) for i, r in enumerate(REGIONS)}
     print(f"avatar: {len(data['tris'])} triangles {counts}, {folded} folded; head {b.head_span[0]:.4f} .. {b.head_span[1]:.4f}")
     print("avatar size:", json.dumps(m))
     if len(data["tris"]) > 5000:
         issues.append(f"{len(data['tris'])} triangles > 5000")
-    return rig, body, manifest, issues, (b, data, joints, poses)
+    return rig, body, manifest, issues, (b, data, joints, poses, anim)
 
 
 def export(rig, body, manifest):
@@ -1054,7 +1206,21 @@ def export(rig, body, manifest):
         export_active_vertex_color_when_no_material=True,
         export_cameras=False,
         export_lights=False,
-        export_animations=False,   # 批次 B 才导动作
+        # 动作：每条 NLA 轨一个动画（轨名 = 片段名）。关键帧原样导出（线性插值），不让导出器重新取样：
+        # 默认的 export_force_sampling 会按每帧取样（60 fps，文件大四五倍），export_optimize_animation_size 会删掉它认为多余的关键帧。
+        # 导出后 src/avatar/clips.test.ts 逐个片段核对名单、时长、关键帧数、首尾帧和三个时刻的关节位置。
+        export_animations=True,
+        export_animation_mode="ACTIONS",
+        export_nla_strips=True,
+        export_force_sampling=False,
+        export_optimize_animation_size=False,
+        export_optimize_animation_keep_anim_armature=True,
+        export_anim_single_armature=True,
+        export_reset_pose_bones=True,
+        export_current_frame=False,
+        export_anim_slide_to_zero=False,
+        export_frame_range=False,
+        export_bake_animation=False,
         export_skins=True,
         export_all_influences=False,
         export_influence_nb=4,
@@ -1079,8 +1245,53 @@ def _look_at(cam, target, direction, dist):
     cam.rotation_euler = (-Vector(direction)).to_track_quat("-Z", "Y").to_euler()
 
 
-def preview(rig, body, ctx):
-    b, data, joints, poses = ctx
+def _box(lo, hi, colour, tilt=None):
+    """预览用的家具替身：一个盒子（Blender 坐标），顶点色 Preview = colour。tilt = (绕 X 转多少度, 转轴上的点)。"""
+    bm = bmesh.new()
+    bmesh.ops.create_cube(bm, size=1.0)
+    lo, hi = Vector(lo), Vector(hi)
+    for v in bm.verts:
+        v.co = Vector(((lo.x + hi.x) / 2 + v.co.x * (hi.x - lo.x), (lo.y + hi.y) / 2 + v.co.y * (hi.y - lo.y), (lo.z + hi.z) / 2 + v.co.z * (hi.z - lo.z)))
+    if tilt:
+        m = Matrix.Translation(Vector(tilt[1])) @ Matrix.Rotation(math.radians(tilt[0]), 4, "X") @ Matrix.Translation(-Vector(tilt[1]))
+        bmesh.ops.transform(bm, matrix=m, verts=bm.verts)
+    mesh = bpy.data.meshes.new("prop")
+    bm.to_mesh(mesh)
+    bm.free()
+    col = mesh.color_attributes.new("Preview", "FLOAT_COLOR", "CORNER")
+    for c in col.data:
+        c.color = (*colour, 1.0)
+    mesh.color_attributes.active_color = col
+    mesh.color_attributes.render_color_index = mesh.color_attributes.find("Preview")
+    o = bpy.data.objects.new("prop", mesh)
+    bpy.context.collection.objects.link(o)
+    return o
+
+
+WOOD, CLOTH = (0.75, 0.5, 0.25), (0.85, 0.8, 0.7)
+
+
+def clip_props(name):
+    """片段预览里的家具替身（模型坐标，小人的髋在原点上方、座面 0.40）：尺寸取自 furniture.glb 里对应的家具和运行时的摆放（src/avatar/clips.ts 的 SEAT_FIT）。"""
+    if name in ("sit", "sitIdle", "stand", "write"):
+        fwd = 0.40 - TABLE_EDGE                                     # 小人在座位点前面多远
+        out = [_box((-0.19, -(0.219 - fwd), 0.35), (0.19, 0.141 + fwd, SEAT), CLOTH)]    # 长桌椅的坐垫
+        if name == "write":
+            out.append(_box((-0.6, -(TABLE_EDGE + 0.5), TABLE - 0.05), (0.6, -TABLE_EDGE, TABLE), WOOD))
+            out.append(_box((-0.6, -(TABLE_EDGE + 0.085), 0.52), (0.6, -(TABLE_EDGE + 0.06), 0.63), WOOD))   # 牙板
+        return out
+    if name == "recline":                                           # 躺椅：坐段 + 脚段在 0.40（运行时整体降到 0.30），靠背从铰链往后斜起 33°
+        hinge = 0.06                                                # 铰链在髋后面多远（躺椅本地 z = -0.30，髋在 -0.24）
+        return [_box((-0.3, -0.95, 0.28), (0.3, hinge, SEAT), CLOTH), _box((-0.3, hinge, 0.28), (0.3, hinge + 0.68, SEAT), CLOTH, tilt=(33.0, (0, hinge, SEAT)))]
+    if name == "reclineSofa":                                       # 沙发：坐垫（前沿在座位点前 0.335）、靠枕的正面、靠背
+        hip = 0.18                                                  # 髋在沙发本地 z 多少（沙发 B：座位点 0 + 0.18）
+        return [_box((-0.4, -(0.435 - hip), 0.26), (0.4, 0.24 + hip, SEAT), CLOTH), _box((-0.17, 0.022 + hip, SEAT - 0.016), (0.17, 0.26 + hip, SEAT + 0.316), (0.45, 0.7, 0.75)),
+                _box((-0.4, 0.199 + hip, 0.21), (0.4, 0.44 + hip, 0.758), CLOTH)]
+    return []
+
+
+def preview(rig, body, ctx, sheets_only=False):
+    b, data, joints, poses, anim = ctx
     out = os.path.join(kit.ROOT, "blender", "out", "preview")
     os.makedirs(out, exist_ok=True)
     sc = bpy.context.scene
@@ -1150,6 +1361,29 @@ def preview(rig, body, ctx):
         made.clear()
 
     body.hide_render = True
+    # 动作片段的连拍：每张一排，每格 = (片段, 时刻, 转多少度)；坐姿 / 躺姿的格子里带家具的替身
+    def sheet(tag, cells, height=1.0, pitch=0.9, centre_z=0.72, direction=(0.0, -1.0, 0.05)):
+        for i, (clip, t, yaw) in enumerate(cells):
+            fig = figure(anim.pose(clip, t), i * pitch, yaw)
+            for prop in clip_props(clip):
+                prop.location, prop.rotation_euler = fig.location, fig.rotation_euler
+                made.append(prop)
+        width = pitch * len(cells) + 0.1
+        shoot(tag, (pitch * (len(cells) - 1) / 2, 0, centre_z), width, (round(width * 250), round(height * 250 * 1.5)), direction)
+        clear()
+
+    T = {k: v[0] for k, v in clips.CLIPS.items()}
+    sheet("clip_walk", [("walk", T["walk"] * i / 8, 90) for i in range(8)])
+    sheet("clip_walk_front", [("walk", T["walk"] * i / 4, 20) for i in range(4)] + [("idle", T["idle"] * i / 4, 20) for i in range(4)])
+    sheet("clip_sit", [("sit", T["sit"] * i / 7, 60) for i in range(8)])
+    sheet("clip_stand", [("stand", T["stand"] * i / 7, 60) for i in range(8)])
+    sheet("clip_seated", [("sitIdle", 0.0, 30), ("sitIdle", 1.0, 90), ("sitIdle", 2.5, 0), ("write", 0.0, 30), ("write", 0.6, 90), ("write", 1.4, 150), ("write", 2.1, 0), ("write", 2.2, -60)])
+    sheet("clip_drink", [("drink", T["drink"] * k, yaw) for k, yaw in ((0.0, 20), (0.15, 20), (0.25, 20), (0.36, 20), (0.36, 80), (0.47, 20), (0.47, -40), (0.8, 20))])
+    sheet("clip_recline", [(n, t, yaw) for n in ("recline", "reclineSofa", "reclineBean") for t, yaw in ((0.0, 90), (1.25, 35), (2.5, 0))], pitch=1.25)
+    if sheets_only:
+        set_pose(rig, None)
+        body.hide_render = False
+        return
     # 转身图：正面、四分之三、纯侧面、背面（正交相机：侧面就是纯侧面）
     for i, yaw in enumerate((0, 40, 90, 180)):
         figure(None, i * 0.95, yaw)
@@ -1193,8 +1427,8 @@ def main():
     rig, body, manifest, issues, ctx = build()
     for s in issues:
         print("ISSUE", s)
-    if "--preview" in argv:
-        preview(rig, body, ctx)
+    if "--preview" in argv or "--preview-clips" in argv:
+        preview(rig, body, ctx, sheets_only="--preview-clips" in argv)
         return
     if "--check" in argv:   # 只建、只打印读数，不出图、不导出
         return

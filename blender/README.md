@@ -10,6 +10,7 @@ npm run assets -- -- --preview  # Workbench 预览图 → blender/out/preview/<i
 npm run assets:avatar           # 小人（blender/build_avatar.py）：完整构建、自查、导出 → public/assets/models/avatar.glb + avatar.manifest.json（要提交的）
 npm run assets:avatar -- -- --preview   # 小人的预览图 → blender/out/preview/avatar_turn.png（转身）、avatar_wire.png（线框）、avatar_bends*.png（五个弯曲姿势）；不导出
 npm run assets:avatar -- -- --check     # 只建、只打印读数（三角面、各处边长、每个弯曲姿势的自查），不出图、不导出
+npm run assets:avatar -- -- --preview-clips   # 只出动作片段的连拍图 → blender/out/preview/clip_*.png；不导出
 node blender/inspect_glb.mjs public/assets/models/furniture.glb --nodes [--part <名字片段>]   # 检查 GLB 的 JSON/节点/包围盒
 ```
 
@@ -73,7 +74,35 @@ node blender/inspect_glb.mjs public/assets/models/furniture.glb --nodes [--part 
 9. **蒙皮权重解析地算**（`Body.weights`，不用自动权重）：顶点到各组基本体（头 / 脖子 / 躯干 / 左右臂 / 左右腿，相融之前）的距离做 softmax（τ = 1.2–1.6 cm，过渡带约 ±3–4 cm，分界落在两组之间的沟上）；组内沿骨的方向用 smoothstep 分给一串骨（肘 ±4 cm、膝 ±5 cm、腕和踝更窄，躯干按高度）。腿另有两个限制：左右各管各的一半；衣摆以上不归腿（否则大腿一抬衣摆被拧走）。每顶点留最大的 4 个权重、归一化。脸上的小片 100 % 跟 `head`。
 10. **弯曲姿势和自查**：五个姿势（坐、低头 30°、右手举到嘴边、手臂垂下、跨步；手臂用两段骨的解析 IK）在脚本里解出来，四元数写进清单的 `bends`，运行时的 `avatar-bends` 机位读的就是它。构建时核对：Blender 骨架修改器摆出来的顶点 = 脚本里 numpy 的线性混合蒙皮（差 > 0.2 mm 就中止）；清单里记下摆姿势后的关节位置和包围盒，`avatar.test.ts` 拿 three.js 的结果来对。每个姿势另打印翻面的三角形数、下巴离胸口多远、手离嘴多远、垂下的手臂离大腿多远。
 
-导出：`export_skins`、`export_rest_position_armature`、4 个权重、`export_vertex_color="NAME"`（只导 `Color`），不导动画（批次 B 再开）。GLB 里：根节点 `avatar`（骨架对象）→ `hips` 那棵骨骼树 + 蒙皮网格 `avatar_body`。
+导出：`export_skins`、`export_rest_position_armature`、4 个权重、`export_vertex_color="NAME"`（只导 `Color`），动画见下面"动作片段"。GLB 里：根节点 `avatar`（骨架对象）→ `hips` 那棵骨骼树 + 蒙皮网格 `avatar_body`。
+
+#### 动作片段（M3 批次 B：`lib/clips.py` → `avatar.glb` 里的 10 个动画）
+
+`npm run assets:avatar -- -- --preview-clips` 只出动作的连拍图（`blender/out/preview/clip_*.png`：每张一排，坐姿 / 躺姿的格子里带家具的替身），不导出。
+
+| 片段 | 长度 | 循环 | 关键帧间隔 | 做法 |
+|---|---|---|---|---|
+| `idle` | 3 s | 是 | 0.15 s | 两脚钉在地上（腿用 IK），呼吸、重心左右移 ±7 mm、后半段歪一下头 |
+| `walk` | 0.8 s（两步） | 是 | 1/30 s | 按"前脚掌的着地点"设计：支撑相（每只脚占周期的 25 %）里着地点相对身体以 1.6 m/s 匀速向后，后半段脚跟抬起；两脚的支撑相之间腾空（小跑）。运行时播放速度 = 实际速度 / 1.6 |
+| `sit` | 0.7 s | 否 | 1/30 s | 站姿 → 坐姿（逐骨球面插值）：下蹲蓄力、小跳 6 cm 同时收腿、落座下压 1.6 cm 再回弹。末帧 = `sitIdle` 的首帧 |
+| `sitIdle` | 4 s | 是 | 0.133 s | 座面 0.40：大腿水平、小腿垂着轮流轻晃，双手搭在大腿上，头慢慢左右看 |
+| `write` | 2.4 s | 是 | 0.05 s | 上身前倾 11°、头再低 24°，右手在桌面上沿一行写过去再回到行首（叠 8 个小来回），左手压着纸。桌沿在髋前 `TABLE_EDGE`（0.24） |
+| `stand` | 0.6 s | 否 | 1/30 s | 坐姿 → 站姿：前倾、腿伸下去、落地微蹲。首帧 = `sitIdle` 的首帧，末帧 = `idle` 的首帧 |
+| `drink` | 2.6 s | 否 | 1/15 s | 只有上半身的轨道（脊柱、头、右臂）：低头、前倾、向举手的一侧转一点，右手沿一条向外鼓的弧线举到嘴前，停住时手跟着嘴走。下半身和左臂由运行时补（`src/avatar/assets.ts` 的 `overlayClip`） |
+| `recline` | 5 s | 是 | 0.167 s | 躺椅：整个骨盆后仰 55°，腿伸直，双手叠在肚子上，脚尖轻动 |
+| `reclineSofa` | 5 s | 是 | 0.167 s | 沙发 / 扶手椅：后仰 26°，腿伸直搁在坐垫上 |
+| `reclineBean` | 5 s | 是 | 0.167 s | 懒人沙发：后仰 32°，大腿抬起 22°、膝弯 58°，小腿搭在前沿上轻晃 |
+
+- **片段是函数 t → 姿势**（`Animator.pose`），姿势的格式和弯曲姿势一样（骨的局部旋转 + 根骨的平移）。手脚的落点用两段骨的解析 IK（`two_bone`：脚踝 / 手腕给世界坐标的目标，膝 / 肘朝一个方向拐）；`hand()` 让手指朝一个方向、掌心朝一个方向（拧的角度一半分给前臂，只拧手腕会拧成麻花）。
+- **循环片段只用以片段长度为周期的函数**，首尾自动相接；循环片段的最后一个关键帧直接抄第一个。
+- **坐姿都按"座面 0.40"摆**，别的座高、小人离座位点多远由运行时定（`src/avatar/clips.ts` 的 `SEAT_FIT`）。躺坐的根骨高度 = 让屁股和大腿根的最低点落在座面上（`rest_on`：蒙皮后量，一种躺法只算一次）。
+- **关键帧**：时间网格 60 fps（`KEY_FPS`），每个片段每 N 帧一个关键帧（表里的间隔），线性插值；一个片段里不动的骨只留首尾两个关键帧。每个片段一个 Action，推到自己的一条 NLA 轨上（轨名 = 片段名）。
+- **导出器的坑**（Blender 5.2）：
+  - `export_force_sampling` 缺省是 True：导出器按每帧重新取样（这里是 60 fps，动画数据大四五倍）。关掉它才是"关键帧原样导出"；条件是一根骨的四条四元数曲线关键帧数相同、插值方式相同，否则它悄悄退回取样（测试核对关键帧数）。
+  - 关键帧的插值缺省是贝塞尔：不取样时导出成 `CUBICSPLINE`（每个关键帧多两条切线，445 KB 对 318 KB，运行时的曲线也不是这里取样的那条）。`preferences.edit.keyframe_new_interpolation_type` 对脚本里的 `keyframe_insert` 不管用，要逐个关键帧设 `interpolation = "LINEAR"`。
+  - 5.x 的 Action 是分层的：没有 `action.fcurves`，曲线在 `action.layers[].strips[].channelbags[].fcurves`。
+  - `export_animation_mode="ACTIONS"` + `export_nla_strips=True`：每条 NLA 轨一个动画。动作从第 0 帧开始，导出后的时间从 0 起。
+- **自查**（构建时，失败则不导出）：每个片段三个时刻用 `frame_set` 读骨架的关节位置，和 numpy 算的差 ≤ 0.2 mm；循环片段首尾相同；`sit` / `stand` / `idle` / `sitIdle` 之间接得上；走路支撑相里前脚掌的速度是 1.6 m/s（±0.02）、离地 ≤ 1 mm。清单的 `clips`（每个片段的长度、关键帧数、代表帧、三个时刻的四元数和关节位置）和 `motion`（座高、桌沿、走路的参数和读数）给 `src/avatar/clips.test.ts` 用：three.js 的 mixer 在同样的时刻摆出同样的关节位置（0.5 mm），按运行时的插值再量一遍走路的滑步。
 
 ### 书架的几个平面（摆书、摆壁灯时用）
 

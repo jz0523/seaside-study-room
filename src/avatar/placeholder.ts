@@ -9,7 +9,7 @@ export type PlaceholderAvatar = {
   update(state: { pos: Vec2; yaw: number }, eyeY: number, visible: boolean): void;
 };
 
-/** M1 的临时小人：胶囊身体 + 球头 + 一个标出正面的小鼻子。M3 换成真正的角色。 */
+/** M1 的临时小人：胶囊身体 + 球头 + 一个标出正面的小鼻子。M3 起只在 avatar.glb 加载失败时用（avatar/player.ts 的降级路径）。 */
 export function createPlaceholderAvatar(): PlaceholderAvatar {
   const group = new THREE.Group();
   group.name = "avatar";
