@@ -908,6 +908,136 @@ def plant_trailing():
     return parts
 
 
+# ── M2b：龟背竹（Blender 脚本做的，不是 Tripo）──
+
+# 叶缘到叶柄点的距离（× 叶的半宽），按与叶尖方向的夹角（度）给：心形——叶尖最远，两侧 = 半宽，后面两个圆裂片之间收回到叶柄点
+MONSTERA_R = [(0, 1.75), (20, 1.47), (45, 1.16), (70, 1.03), (90, 1.0), (120, 0.98), (150, 0.90), (168, 0.58), (180, 0.0)]
+
+
+def _monstera_r(deg):
+    for (a0, r0), (a1, r1) in zip(MONSTERA_R, MONSTERA_R[1:]):
+        if deg <= a1:
+            return r0 + (r1 - r0) * (deg - a0) / (a1 - a0)
+    return 0.0
+
+
+def _monstera_leaf(bm, attach, az, pitch, width, cuts, roll=0.0, droop=0.22, cup=0.12, thick=0.015):
+    """一片龟背竹叶（加进 bm）：心形轮廓，每侧 cuts 道从叶缘切向中脉的深裂口（到约 60 % 处；cuts = 0 是不裂的嫩叶），
+    向叶尖和两侧微微下垂的薄片；实体：中脉处厚 thick，叶缘厚约一半。
+    attach = 叶柄点（世界坐标）；az = 叶尖指向的方位角（度，0 = +X，-90 = -Y 即朝房间）；pitch = 叶面下倾的角度（度）；width = 叶宽。"""
+    hw = width / 2
+    bounds = {4: [0, 38, 70, 102, 136, 180], 3: [0, 42, 82, 124, 180], 0: [0, 40, 80, 120, 150, 180]}[cuts]
+    delta = 4.0 if cuts else 0.0   # 裂口在叶缘处的半张角（度）
+    k_in = 0.42                    # 裂口的尖在叶缘距离的 42 % 处
+    n_lobe = len(bounds) - 1
+    Lt = _monstera_r(0) * hw
+
+    def P(deg, k=1.0):
+        r = _monstera_r(deg) * hw * k
+        return (r * math.sin(math.radians(deg)), r * math.cos(math.radians(deg)))
+
+    index, pts, tris = {}, [], []
+
+    def vid(p):
+        key = (round(p[0], 5), round(p[1], 5))
+        if key not in index:
+            index[key] = len(pts)
+            pts.append(p)
+        return index[key]
+
+    def tri(a, b, c):
+        ia, ib, ic = vid(a), vid(b), vid(c)
+        if len({ia, ib, ic}) == 3:
+            tris.append((ia, ib, ic))
+
+    for side in (1, -1):
+        def S(p):
+            return (side * p[0], p[1])
+        for j in range(n_lobe):
+            first, last = j == 0, j == n_lobe - 1
+            corner = 0.94 if cuts else 1.0
+            a, b = S(P(bounds[j], k_in)), S(P(bounds[j + 1], k_in))
+            c0 = S(P(bounds[j] + (0 if first else delta), 1.0 if first else corner))
+            c1 = S(P((bounds[j] + bounds[j + 1]) / 2))
+            c2 = S(P(bounds[j + 1] - (0 if last else delta), 1.0 if last else corner))
+            ma, mb = (0.0, max(0.0, a[1])), (0.0, max(0.0, b[1]))   # 中脉上的点；叶柄点后面的裂片都接到叶柄点
+            tri(a, c0, c1)
+            tri(a, c1, b)
+            tri(b, c1, c2)
+            tri(ma, a, b)
+            tri(ma, b, mb)
+    # 叶缘 = 只属于一个三角形的边
+    count = {}
+    for t in tris:
+        for u, v in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
+            count[(min(u, v), max(u, v))] = count.get((min(u, v), max(u, v)), 0) + 1
+    rim = [e for e, c in count.items() if c == 1]
+    on_rim = {i for e in rim for i in e}
+    assert all(c <= 2 for c in count.values())
+
+    a_, p_, r_ = math.radians(az), math.radians(pitch), math.radians(roll)
+    tip = Vector((math.cos(a_) * math.cos(p_), math.sin(a_) * math.cos(p_), -math.sin(p_)))
+    nor = Vector((math.cos(a_) * math.sin(p_), math.sin(a_) * math.sin(p_), math.cos(p_)))
+    sid = tip.cross(nor)
+    sid, nor = sid * math.cos(r_) + nor * math.sin(r_), nor * math.cos(r_) - sid * math.sin(r_)
+    base = Vector(attach)
+
+    def world(i, sign):
+        x, y = pts[i]
+        h = (thick * 0.27 if i in on_rim else thick / 2) * sign
+        z = -droop * y * y / Lt * (1.0 if y > 0 else 0.6) - cup * x * x / hw + h
+        return base + sid * x + tip * y + nor * z
+
+    top = [bm.verts.new(world(i, 1)) for i in range(len(pts))]
+    bot = [bm.verts.new(world(i, -1)) for i in range(len(pts))]
+    for i, j, k in tris:
+        bm.faces.new((top[i], top[j], top[k]))
+        bm.faces.new((bot[k], bot[j], bot[i]))
+    for u, v in rim:
+        bm.faces.new((top[u], top[v], bot[v], bot[u]))
+    return tip, nor
+
+
+@builder("plant_monstera")
+def plant_monstera():
+    """阅读角西墙边的大龟背竹：圆润的白瓷盆 + 盆里的土 + 7 片带裂口的大叶 + 2 片不裂的嫩叶，叶柄从盆中央向四周和上方散开。总高约 1.25。
+    最茂盛的一面朝 -Y（glTF +Z）；朝 -X 的一侧收着（摆在布局的 plant-monstera 矩形中心、yaw 0 时那边 0.4 m 外就是西墙）。
+    原点在盆底中心（叶子的包围盒不以它居中）。叶片和叶柄都是薄片 / 细管：_nocast。"""
+    body = _smooth_profile([(0.125, 0), (0.15, 0.012), (0.195, 0.09), (0.222, 0.19), (0.215, 0.28), (0.198, 0.345), (0.2, 0.37), (0.192, 0.38)], per_seg=[1, 2, 2, 2, 2, 1, 1])
+    pot = kit.lathe("pot", [(0, 0), *body, (0.178, 0.372), (0.174, 0.31), (0, 0.31)], "ceramic", steps=20, smooth=85.0)
+    soil = kit.lathe("soil", [(0, 0.29), (0.19, 0.29), (0.19, 0.338), (0.10, 0.347), (0, 0.35)], "woodDark", steps=12, smooth=50.0)
+    # (方位角, 叶柄点离轴线的距离, 叶柄点高度, 下倾角, 叶宽, 每侧裂口数, 槽位, 绕中脉的滚转)
+    leaves = [
+        (-90, 0.24, 0.90, 48, 0.40, 4, "leaf", 0),
+        (-30, 0.26, 1.04, 36, 0.38, 4, "leaf", 8),
+        (-140, 0.16, 1.00, 40, 0.34, 4, "leaf", -8),
+        (15, 0.26, 0.74, 46, 0.34, 3, "leafOlive", 0),
+        (140, 0.08, 1.10, 26, 0.30, 3, "leaf", 0),
+        (70, 0.14, 1.20, 20, 0.34, 4, "leaf", 0),
+        (-110, 0.20, 0.60, 60, 0.30, 3, "leafOlive", 10),
+        (-60, 0.05, 1.14, 18, 0.18, 0, "leafLight", 0),
+        (110, 0.10, 0.82, 35, 0.16, 0, "leafLight", 0),
+    ]
+    meshes = {}
+    stems = bmesh.new()
+    for i, (az, r, z, pitch, width, cuts, slot, roll) in enumerate(leaves):
+        a = math.radians(az)
+        attach = Vector((r * math.cos(a), r * math.sin(a), z))
+        tip, nor = _monstera_leaf(meshes.setdefault(slot, bmesh.new()), attach, az, pitch, width, cuts, roll=roll)
+        # 叶柄：从土面到叶柄点的一条二次贝塞尔（先往上、再向外），末端沿中脉埋进叶片 3 cm
+        s0 = Vector((0.06 * math.cos(a + 0.5 * i), 0.06 * math.sin(a + 0.5 * i), 0.32))
+        s2 = attach + tip * 0.03 - nor * 0.002
+        s1 = Vector((s0.x + 0.25 * (s2.x - s0.x), s0.y + 0.25 * (s2.y - s0.y), s0.z + 0.8 * (s2.z - s0.z)))
+        path = [s0 * (1 - u) ** 2 + s1 * (2 * u * (1 - u)) + s2 * u ** 2 for u in (k / 5 for k in range(6))]
+        kit.tube_bm(stems, path, 0.009, 0.009, seg=5, ref=(-math.sin(a), math.cos(a), 0))
+    bmesh.ops.recalc_face_normals(stems, faces=stems.faces)
+    parts = [pot, soil, kit.mesh_object(kit.nocast("stems"), stems, "vineStem", 60.0)]
+    for slot, bm in meshes.items():
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        parts.append(kit.mesh_object(kit.nocast(f"leaves_{slot}"), bm, slot, 40.0))
+    return parts
+
+
 # ── 构建与预览 ──
 
 def build(only=None):

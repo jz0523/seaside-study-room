@@ -5,13 +5,14 @@ import { celFor, celMaterial } from "../env/cel";
 import { outlineHull, setOutlineAspect } from "../env/outline";
 import { FLAT } from "../env/palette";
 import { createRenderer, pixelRatio } from "../env/renderer";
+import { type AssetId } from "../world/assetSpecs";
 import { footprints, loadFurniture } from "../world/assets";
 import { buildStaticBatch } from "../world/batch";
 import { contactPatches, lampPools } from "../world/contact";
 import { lineupPlacements } from "../world/lineup";
 import { FURNITURE_URL } from "./scene";
 
-const SHOTS = ["lineup", "lineup-detail", "lineup-furniture", "lineup-shelf"] as const;
+const SHOTS = ["lineup", "lineup-detail", "lineup-furniture", "lineup-decor", "lineup-table", "lineup-shelf", "lineup-books"] as const;
 
 /**
  * ?lineup=1：只有一块地面、一个 1 m 参考立方、一把 10 cm 刻度的尺，和全部资产（各转 4 个朝向）按真实尺寸排开（分组见 world/lineup.ts）。
@@ -26,7 +27,7 @@ export async function bootLineup(canvas: HTMLCanvasElement): Promise<void> {
 
   const lib = await loadFurniture(FURNITURE_URL); // 失败就让页面报错：这个视图是检查资产用的，不降级
   const fp = footprints(lib);
-  const { placements, small, groups } = lineupPlacements(fp);
+  const { placements, small } = lineupPlacements(fp);
   const batch = buildStaticBatch(lib, placements);
   scene.add(batch.group);
   const patches = contactPatches(placements, fp);
@@ -64,7 +65,8 @@ export async function bootLineup(canvas: HTMLCanvasElement): Promise<void> {
   renderer.shadowMap.needsUpdate = true; // 静态内容全部加完之后
 
   // 取景：按包围球。lineup = 全部；lineup-detail = 只有 M2a 的六件小资产（窗边台面 12.4 m 长，全景里小件会很小）；
-  // lineup-furniture = M2b 接在同一排右边的小件；lineup-shelf = 长桌、书架和书排（排在最后面）。
+  // 其余几张各看 M2b 的几件（只框最前的两行：yaw 0 和 90°）：furniture = 椅子、扶手椅、边桌、梯子；decor = 壁灯、画框、摊开的书、两盆绿植；
+  // table = 长桌；shelf = 书架和两排书；books = 其余的书排（只框 yaw 0 那一行）。
   const fit = (b: THREE.Box3, zoom = 1) => {
     const s = b.getBoundingSphere(new THREE.Sphere());
     const dir = new THREE.Vector3(0.28, 0.5, 1).normalize();
@@ -75,11 +77,28 @@ export async function bootLineup(canvas: HTMLCanvasElement): Promise<void> {
   };
   const allBox = new THREE.Box3().setFromObject(content).union(new THREE.Box3().setFromObject(batch.group));
   const smallBox = new THREE.Box3(new THREE.Vector3(small.minX - 1.6, 0, small.minZ), new THREE.Vector3(small.maxX, 2.4, small.maxZ + 1.2));
-  const boxOf = (r: { minX: number; maxX: number; minZ: number; maxZ: number }, top: number) => new THREE.Box3(new THREE.Vector3(r.minX, 0, r.minZ), new THREE.Vector3(Math.max(r.maxX, r.minX + 1), top, r.maxZ + 0.6));
-  const furnitureBox = boxOf(groups.furniture, 2.6);
-  const shelfBox = boxOf(groups.long, 0.7).union(boxOf(groups.shelf, 3.4));
+  /** 这几件资产最前 rows 行（yaw 0、90°……）的占地方块合起来的盒子，高到 top。 */
+  const span = (ids: AssetId[], top: number, rows = 2) => {
+    const b = new THREE.Box3();
+    for (const p of placements) {
+      if (!ids.includes(p.asset) || p.yaw > (rows - 1) * (Math.PI / 2) + 0.01) continue;
+      const f = fp.get(p.asset)!;
+      const r = Math.max(f.maxX - f.minX, f.maxZ - f.minZ) / 2;
+      b.expandByPoint(new THREE.Vector3(p.x - r, 0, p.z - r));
+      b.expandByPoint(new THREE.Vector3(p.x + r, top, p.z + r));
+    }
+    return b;
+  };
   // 细节图：包围球只是上界，再拉近一点
-  const poses: Record<(typeof SHOTS)[number], [THREE.Box3, number]> = { lineup: [allBox, 1], "lineup-detail": [smallBox, 0.62], "lineup-furniture": [furnitureBox, 0.85], "lineup-shelf": [shelfBox, 0.8] };
+  const poses: Record<(typeof SHOTS)[number], [THREE.Box3, number]> = {
+    lineup: [allBox, 1],
+    "lineup-detail": [smallBox, 0.62],
+    "lineup-furniture": [span(["chair_windsor", "armchair_reading", "side_table_round", "ladder_library"], 2.0), 0.6],
+    "lineup-decor": [span(["sconce_wall", "picture_frame", "book_open", "plant_trailing", "plant_monstera"], 1.3), 0.6],
+    "lineup-table": [span(["table_long"], 0.7), 0.6],
+    "lineup-shelf": [span(["bookshelf_bay", "book_row_a", "book_row_b"], 3.4), 0.62],
+    "lineup-books": [span(["book_row_c", "book_row_d", "book_row_e", "book_row_f"], 0.4, 1), 0.55],
+  };
 
   const render = () => {
     renderer.info.reset();

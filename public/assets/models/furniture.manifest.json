@@ -433,5 +433,26 @@
       "leafLight",
       "vineStem"
     ]
+  },
+  "plant_monstera": {
+    "min": [
+      -0.2845059335231781,
+      0.0,
+      -0.37452253699302673
+    ],
+    "max": [
+      0.42319416999816895,
+      1.2371643781661987,
+      0.41998329758644104
+    ],
+    "triangles": 2344,
+    "slots": [
+      "ceramic",
+      "leaf",
+      "leafLight",
+      "leafOlive",
+      "vineStem",
+      "woodDark"
+    ]
   }
 }

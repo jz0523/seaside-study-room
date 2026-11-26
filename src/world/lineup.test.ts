@@ -28,6 +28,7 @@ const fp = new Map<AssetId, Footprint>([
   ["picture_frame", box(0.3, 0.06)],
   ["book_open", box(0.34, 0.24)],
   ["plant_trailing", { minX: -0.184, maxX: 0.191, minZ: -0.072, maxZ: 0.178 }],
+  ["plant_monstera", { minX: -0.285, maxX: 0.423, minZ: -0.375, maxZ: 0.42 }],
 ]);
 
 /** Axis-aligned world rectangle of a placement (square of the larger side so any yaw fits). */

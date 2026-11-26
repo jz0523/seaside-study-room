@@ -33,6 +33,7 @@ node blender/inspect_glb.mjs public/assets/models/furniture.glb --nodes [--part 
 | `picture_frame` | 层板上的小画框 | 后倾 8°，背面朝 +Y（靠着背板） |
 | `book_open` | 桌上摊开的书 | 书脊沿 Y，读的人在 −Y 一侧 |
 | `plant_trailing` | 层板上的垂叶绿植 | 原点例外（见"坐标"）；藤和叶 `_noline` + `_nocast`，盆照常描边 |
+| `plant_monstera` | 西墙边的大龟背竹（Blender 脚本做的，不是 Tripo；`blender/import_tripo.py` 没有建） | 原点在盆底中心（`origin: "pot"`）；`_pot`（白瓷）+ `_soil`（`woodDark`）+ `_stems_nocast`（`vineStem`）+ `_leaves_<槽位>_nocast`（`leaf` / `leafOlive` / `leafLight`）；最茂盛的一面朝 glTF +Z，朝 −X 的一侧收着（yaw 0 时那边是西墙） |
 
 有座位的资产（`seatY`）：零件 `<id>_cushion` 的顶面 = 座高，最高的零件在 glTF −Z 一侧（资产门的通用检查）。
 
@@ -75,6 +76,7 @@ Blender Z 向上、资产正面朝 −Y；导出器（`export_yup=True`）做 `(
 - `ladder_library`：贴墙家具。yaw 0 摆在布局的 `ladder` 矩形中心时梯顶靠向北墙（世界 −z = glTF −Z = Blender +Y）：梯脚在 glTF +Z 一侧、顶端在 −Z 一侧的 2.6 m 高处，包围盒的北沿正好是书架的正面平面。
 - `sconce_wall`：原点不在地面，而在**背板中心的安装平面上**。摆放的 y = 背板中心的高度，z = 书架的正面平面（`LIB_DECOR_M2B` 就是这么给的）；墙在 glTF −Z，灯伸向 +Z。背板在安装平面后面 0.8–4 cm（`SCONCE_EMBED`：立板正面退进 2 cm，再埋进立板 2 cm）。规格里 `origin: "wall"`，资产门改查背板。
 - `plant_trailing`：原点在**盆底中心**；藤从盆沿伸向 glTF +Z（朝房间），垂到盆底以下 0.3–0.6 m。低于盆底的东西全部在 z ≥ +0.115（`TRAILING_DROP` − 1 cm），所以盆的原点放在离层板前沿 ≤ 10 cm 处，藤就从层板外面垂下去、不蹭层板。规格里 `origin: "pot"`。
+- `plant_monstera`：原点在**盆底中心**（规格里 `origin: "pot"`），叶子的包围盒不以它居中：x −0.29 … +0.42、z −0.38 … +0.42（glTF）。摆在布局的 `plant-monstera` 矩形中心、yaw 0 时，−x 一侧离西墙室内面还有约 11 cm。
 - `counter_window`、`curtain_l` / `curtain_r`：见下。
 
 `counter_window` 是贴墙家具，墙在海那一侧（+z），所以它的背板（靠墙）在 Blender −Y = glTF +Z，人坐的一侧是 glTF −Z；yaw 0 摆放即可。`curtain_l`：从房间里朝窗（朝 +z）看是左手边那幅，贴窗间墙的外缘在本地 +X，系带把中段束向 +X；`curtain_r` 是它在 Blender 里的镜像（外缘 −X）。窗帘（第 2 轮评审后）：包围盒宽 0.656、布只有 `fabricSheer` 一个材质槽、全部平滑着色（第 3 轮评审：褶的明暗不再逐面换色，而由运行时纱着色器按世界空间法线算，见 `src/env/cel.ts` 的 `SHEER_FOLD`），系带 `_noline` + `fabricSheerFold`、下垂 6 cm，带一个黄铜挂钩；注意 `kit.mesh_object` 里 `materials.clear()` 会复位所有面的材质序号，多材质网格要在加完槽之后再设 `material_index`。

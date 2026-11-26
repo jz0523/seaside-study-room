@@ -462,6 +462,34 @@ describe("asset gate: public/assets/models/furniture.glb", () => {
     }
   });
 
+  it("the monstera: footprint <= 0.9 x 0.9 and no leaf more than 0.25 m outside the layout's plant-monstera rectangle, clear of the west wall at yaw 0, fullest on +Z, leaves and stems all _nocast, a ceramic pot with dark soil", () => {
+    const plant = assetsOf(json).find((a) => a.id === "plant_monstera")!;
+    const o = LAYOUT.obstacles.find((q) => q.id === "plant-monstera")!;
+    const [hx, hz] = [(o.rect.x1 - o.rect.x0) / 2, (o.rect.z1 - o.rect.z0) / 2];
+    expect(plant.max[0]! - plant.min[0]!).toBeLessThanOrEqual(0.9);
+    expect(plant.max[2]! - plant.min[2]!).toBeLessThanOrEqual(0.9);
+    expect(Math.max(plant.max[0]!, -plant.min[0]!)).toBeLessThanOrEqual(hx + 0.25);
+    expect(Math.max(plant.max[2]!, -plant.min[2]!)).toBeLessThanOrEqual(hz + 0.25);
+    // 摆在矩形中心、yaw 0：西墙的室内面在 −x 一侧；叶子离它至少 5 cm
+    const west = LAYOUT.walls.find((w) => w.id === "lib-w")!;
+    const face = west.at + DIMS.wallThickness / 2;
+    expect((o.rect.x0 + o.rect.x1) / 2 + plant.min[0]! - face).toBeGreaterThanOrEqual(0.05);
+    expect(Math.abs(plant.max[1]! - o.height)).toBeLessThanOrEqual(0.1); // 布局里障碍物的高度（看海规则用它）
+    const pot = plant.parts.find((q) => q.name === "plant_monstera_pot")!;
+    expect(slotOf(json, pot.name)).toBe("ceramic");
+    expect(pot.max[0]! - pot.min[0]!).toBeLessThanOrEqual(o.rect.x1 - o.rect.x0); // 盆在矩形里
+    expect(pot.max[1]!).toBeCloseTo(0.38, 2);
+    const green = plant.parts.filter((q) => /_leaves_|_stems/.test(q.name));
+    expect(green.length).toBeGreaterThanOrEqual(4); // 三种叶色 + 叶柄
+    for (const q of green) expect(isNoCast(q), q.name).toBe(true);
+    expect(plant.parts.filter((q) => !/_leaves_|_stems/.test(q.name)).map((q) => q.name).sort()).toEqual(["plant_monstera_pot", "plant_monstera_soil"]);
+    expect(new Set(green.map((q) => slotOf(json, q.name)))).toEqual(new Set(["leaf", "leafLight", "leafOlive", "vineStem"]));
+    // 最茂盛的一面朝 +Z：叶片的三角面多数在 z > 0 一侧（按零件包围盒的中心粗估：主色叶的中心偏 +Z）
+    const main = plant.parts.find((q) => q.name.startsWith("plant_monstera_leaves_leaf_"))!;
+    expect((main.min[2]! + main.max[2]!) / 2).toBeGreaterThan(-0.05);
+    expect(plant.max[2]!).toBeGreaterThan(0.35);
+  });
+
   const CURTAIN_IDS = ["curtain_l", "curtain_r"] as const;
   it("the curtains: a cloth in ONE sheer slot, a _noline fabricSheerFold tie, a brass hook, 0.665 wide, 2.32 tall, mirrored l / r", () => {
     const bx = (id: string) => assetsOf(json).find((a) => a.id === id)!;

@@ -25,7 +25,8 @@ export type AssetId =
   | "sconce_wall"
   | "picture_frame"
   | "book_open"
-  | "plant_trailing";
+  | "plant_trailing"
+  | "plant_monstera";
 export type AssetSpec = {
   /** 预期外形尺寸（米，glTF 坐标：x 宽、y 高、z 深），每项允许 ±tol。null = 不检查该项。 */
   size: [number | null, number | null, number | null];
@@ -86,4 +87,6 @@ export const ASSET_SPECS: Record<AssetId, AssetSpec> = {
   book_open: { size: [0.34, null, 0.24], tol: 0.03, maxTriangles: 200, maxHeight: 0.06 },
   // 垂下来的藤在 +Z 一侧（朝房间），伸到盆底以下 0.3–0.6 m
   plant_trailing: { size: [0.4, null, 0.3], tol: 0.08, maxTriangles: 900, origin: "pot" },
+  // 龟背竹（Blender 脚本做的；计划 0.5 节的表里写的是 Tripo / 6000 面）：总高 1.25；占地 ≤ 0.9 × 0.9、叶子伸出布局矩形不超过 0.25 m（资产门核对）
+  plant_monstera: { size: [null, 1.25, null], tol: 0.05, maxTriangles: 3000, origin: "pot" },
 };

@@ -24,7 +24,7 @@ export type Lineup = {
  */
 export const LINEUP_GROUPS = {
   small: ["chair_spindle_low", "lamp_brass", "vase_hydrangea", "book_stack", "curtain_l", "curtain_r"],
-  furniture: ["chair_windsor", "armchair_reading", "side_table_round", "ladder_library", "sconce_wall", "picture_frame", "book_open", "plant_trailing"],
+  furniture: ["chair_windsor", "armchair_reading", "side_table_round", "ladder_library", "sconce_wall", "picture_frame", "book_open", "plant_trailing", "plant_monstera"],
   counter: ["counter_window"],
   long: ["table_long"],
   shelf: ["bookshelf_bay", "book_row_a", "book_row_b", "book_row_c", "book_row_d", "book_row_e", "book_row_f"],
