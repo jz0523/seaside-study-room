@@ -144,8 +144,10 @@ async function boot(): Promise<App> {
   // 改之前（Raycaster 对合并后的家具批次逐个三角面去试）一次拾取 1.75–2.06 ms；家具批次改走拾取索引（world/pick.ts：逐件包围盒粗筛 +
   // 该件自己的三角面）之后 0.12–0.20 ms（gate 里紧跟在别的检查后面量是 0.22–0.27 ms）。剩下的几乎全是 Raycaster 对外壳、建筑细部和灰盒的开销：
   // ?assets=fail（没有批次）读数相同。这个数现在有门看着：tools/gate.json 的 pickCostMaxMs = 0.5。
-  // 以上都是画面中心一个点的读数，比最坏情况低约一半。Task 1b 起 __pickCost 量 16 × 9 的屏幕网格、门看最贵的一格：
-  // library-overview 0.24–0.29 ms、third-person 0.29–0.37 ms（审查在空闲机器上量的最大值是 0.239 / 0.368；gate.json 的 changelog 有逐次读数）。
+  // 以上都是画面中心一个点的读数，比最坏情况低约一半。Task 1b 起 __pickCost 量 16 × 9 的屏幕网格、门看最贵的一格。
+  // 空闲的机器上（没有游戏在跑，总 CPU 约 1 %）：library-overview 0.15–0.24 ms、third-person 0.17–0.22 ms
+  // （审查连跑 4 次 gate 是 0.20–0.24 / 0.18–0.22；复测的统计量改成"去掉最慢 1 批的均值"之后连跑 6 次是 0.15–0.23 / 0.17–0.22）。
+  // 这里原来写的 0.24–0.29 / 0.29–0.37 是开着游戏量的，偏高约一半；逐次读数和量的条件在 gate.json 的 changelog。
   // HOVER_EVERY 先保持 3：等 M2b 铺满之后量过再决定要不要改回每帧。
   const HOVER_EVERY = 3;
   let hoverTick = 0;

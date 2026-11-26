@@ -28,7 +28,7 @@ URL 参数：
 两个代价读数（页面上的测量钩子，`gate` 读它们；说明在 `src/app/hooks.ts`，阈值和实测值在 `tools/gate.json` 的 `changelog`）：
 
 - `__frameCost()`：当前机位连续渲染 90 帧、丢掉前 10 帧，每帧以读回一个像素为计时终点（等 GPU 画完），返回中位数 / p95 / 均值（毫秒）。`gate` 在 1280×720 和 2560×1600（CSS 1707×1067 × 像素比 1.5）两种后备缓冲下各量一次，并拿同一页上以 `gl.finish()` 为终点的读数作对照：默认终点的读数不到它的 3 倍就判"没等 GPU"。
-- `__pickCost()`：悬停拾取一次的毫秒数，在 16 × 9 的屏幕网格上量，返回均值 / p95 / 最大值；`gate` 看最大值。
+- `__pickCost()`：悬停拾取一次的毫秒数，在 16 × 9 的屏幕网格上量（每格 3 批取中位数；读数最高的 8 格各复测 9 批，去掉最慢的 1 批取均值），返回均值 / p95 / 最大值；`gate` 看最大值。算法在 `src/app/cost.ts` 的 `measurePickCost`（有单测），那里写着这个统计量挡得住和挡不住哪种变慢。
 
 ## 约定
 
@@ -38,8 +38,14 @@ URL 参数：
 - 资产没有贴图：颜色通过材质名 `pal.<槽位>` 取自调色板；会投影的零件最薄 2 cm、零件互相插入至少 2 cm（`blender/README.md`）。
 - 新写的着色器代码不许用屏幕导数（`dFdx` / `dFdy` / `fwidth`）和 `sin` 哈希（`fract(sin(x) * 43758.5453)` 那种）：它们会让同一机位的两帧差几个像素，`gate` 的确定性检查会失败。
   已知例外：`src/env/cel.ts` 里还剩两处——地板 / 露台板木纹笔触按屏幕宽度淡出用的 `fwidth(vCelWorld.z)`，和板端缝偏移用的 `fract(sin(celRow * 12.9898) * 43758.5453)`。最终审查实测它们目前不翻像素（4 个机位各取 60 次帧哈希，两块显卡上都只有 1 个值），M2a 的画面已验收所以没有动；M2b 的全场 critic 循环里换成解析的像素足迹（`paintMpp`）和 `paintHash`。
-- 绘制顺序（`renderOrder`）只存在于 `src/env/renderOrder.ts` 的 `RENDER_ORDER` 表，别处引用它、不写数字。不透明物体从前往后画：家具等（默认）→ 建筑细部 → 藤 → 外壳（地板、天花板、墙）→ 海和沙 → 天空；帧代价主要花在片元上，被挡住的东西不该先画。
-  把一组网格挪到后面画必须用 `deferToTier`（材质 `depthFunc = LESS`，用 `celDeferredMaterial` / `celDeferredFor`；档内网格和三角面的先后都反过来）：只改 `renderOrder` 会让深度相等处的胜负翻转，画面差几个到几百个像素。动了绘制顺序：`npm run shots` 前后的全部截图逐像素相同才算数。
+- 绘制顺序（`renderOrder`）只存在于 `src/env/renderOrder.ts` 的 `RENDER_ORDER` 表。不透明物体从前往后画：家具等（默认的 content 档）→ 建筑细部 → 藤 → 外壳（地板、天花板、墙）→ 海和沙 → 天空；帧代价主要花在片元上，被挡住的东西不该先画。规矩：
+  - 新的不透明网格默认什么都不用做（content 档，材质用 `celFor` / `celMaterial`）：家具、摆件、墙上的装饰都在这一档，和墙、墙裙深度相等时总是它们赢。
+  - 只有"大面积、多半被挡住"的东西才进推迟档：加进 `buildArchitecture` / `buildShell` / `buildVines` 现有的合并流程（那里已经调用 `deferToTier`），材质用 `celDeferredFor` / `celDeferredMaterial`。不要在别处对同一档再调一次 `deferToTier`。
+  - 推迟档的材质（`depthFunc = LESS`）不要给 content 档的网格用。
+  - 不要给 `THREE.Group` 设 `renderOrder`；别处不写 `renderOrder` 的数字，一律引用 `RENDER_ORDER`。
+  - 家具批次内部的先后 = 材质创建的先后，同材质再按离相机远近；新增槽位或资产都会改变它。所以**共面的面必须错开**（插入 ≥ 2 cm 或让开 ≥ 2 mm），不要依赖先后。
+
+  把一组网格挪到后面画必须用 `deferToTier`（材质 `depthFunc = LESS`；档内网格和三角面的先后都反过来）：只改 `renderOrder` 会让深度相等处的胜负翻转，画面差几个到几百个像素。动了绘制顺序：`npm run shots` 前后的全部截图逐像素相同才算数。
 - `src/ui/style.css` 的界面颜色不在调色板里（CSS 豁免）："颜色只存在于 `palette.ts`"说的是 3D 场景。
 - 改了灯光或墙、地板的颜色：运行 `npm run gate`。
 - 改了布局：依次运行 `npm test`、`npm run gate`、`npm run e2e`、`npm run shots`；若动了窗、台面或装饰的位置，先 `npm run exports` 再 `npm run assets`。

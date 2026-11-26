@@ -30,13 +30,15 @@ export function frameSync(sync: unknown): FrameSync {
  * 这个统计量挡得住的（上限 0.5 ms，格子本身 0.15–0.25 ms）：
  *   - 稳定变慢：每次拾取都多 d，读数就多 d。
  *   - 落在单次拾取上的间歇变慢（每次拾取以概率 p 多等 d）：读数约为 本底 + p × d，再略低一点（最慢的一批被扔掉了）。
- *     实测读数见 tools/gate.json 的 changelog。
+ *     实测（一格、p = 40 %、d = 1.5 ms）：门 4 次都不过，8 个读数 0.53–0.71 ms。
  *   - 成段的变慢（一段比一批长，一批 = 10 次拾取 ≈ 2 ms）：9 批里坏掉 k 批，算进读数的是 k − 1 批，k ≥ 2 才看得见。
+ *     只是多数时候挡得住——实测（一格、连续 40 次慢 1.5 ms 再 60 次不慢）：门 6 次里 5 次不过，12 个读数只有 6 个超过 0.5 ms。
  * 挡不住的：
  *   - 9 批里只坏掉 1 批的东西（按批算占空比约 11 % 以下）：和一次偶发停顿分不开，被当成停顿扔掉；
  *   - 首轮没排进前 recheck 名的格子：首轮每格只有 batches 批、取中位数，3 批里只坏 1 批的成段变慢在首轮读数里看不出来，
  *     也就不会被复测（落在单次拾取上的那种每批都带着它，漏不掉）；
  *   - 均值本来就在上限以下的变慢（p × d 小于余量）。
+ * 逐次读数和量的条件在 tools/gate.json 的 changelog。
  */
 export const PICK_GRID = { cols: 16, rows: 9, batches: 3, picks: 10, recheck: 8, recheckBatches: 9, recheckDrop: 1 } as const;
 export type PickGrid = { cols: number; rows: number; batches: number; picks: number; recheck: number; recheckBatches: number; recheckDrop: number };
