@@ -8,7 +8,7 @@ const luma = (hex: number) => {
 };
 const entries = Object.entries(SLOTS) as Array<[SlotName, Cel]>;
 /** 冷色或中性槽位：不要求 R ≥ B。 */
-const COOL: ReadonlySet<SlotName> = new Set(["fabricSage", "leaf", "petalBlue", "petalLilac", "bookBlue", "bookTeal", "seaCloth", "refGrey", "placeholder", "placeholderAvatar"]);
+const COOL: ReadonlySet<SlotName> = new Set(["fabricSage", "leaf", "petalBlue", "petalLilac", "bookBlue", "bookTeal", "seaCloth", "refGrey", "placeholder", "placeholderAvatar", "clothMist"]);
 
 describe("sheer slots", () => {
   it("fabricSheer is the brightest cloth: its shade band is lighter than the cream curtain and its deep band is at least luma 205", () => {
@@ -120,6 +120,55 @@ describe("M2c: lounge and terrace cloth, the palm trunk", () => {
       const [p, d] = [rgb(SLOTS.palmTrunk[band]), rgb(SLOTS.woodDark[band])];
       expect(luma(SLOTS.palmTrunk[band]), band).toBeGreaterThan(luma(SLOTS.woodDark[band]) + 15);
       expect(p.r - p.b, band).toBeLessThan(d.r - d.b);
+    }
+  });
+});
+
+describe("M3: the avatar's default colours", () => {
+  it("skin is a warm light tone whose shade and deep bands go peach, not grey: R > G > B in every band, R - B grows from lit to deep, and the shade stays light (luma >= 190)", () => {
+    const gap = (hex: number) => rgb(hex).r - rgb(hex).b;
+    for (const band of ["lit", "shade", "deep"] as const) {
+      const c = rgb(SLOTS.skin[band]);
+      expect(c.r, band).toBeGreaterThan(c.g);
+      expect(c.g, band).toBeGreaterThan(c.b);
+    }
+    expect(gap(SLOTS.skin.shade)).toBeGreaterThan(gap(SLOTS.skin.lit) + 15);
+    expect(gap(SLOTS.skin.deep)).toBeGreaterThanOrEqual(gap(SLOTS.skin.shade));
+    expect(luma(SLOTS.skin.shade)).toBeGreaterThanOrEqual(190);
+  });
+  it("the cream top reads against the skin in every band (>= 15 luma lighter: a sleeve does not melt into the arm; at least 24 in the two back-lit bands the player mostly sees), where fabricCream and linen would not (within 15 of the skin in the shade band)", () => {
+    for (const band of ["lit", "shade", "deep"] as const) expect(luma(SLOTS.clothCream[band]) - luma(SLOTS.skin[band]), band).toBeGreaterThanOrEqual(15);
+    for (const other of ["fabricCream", "linen"] as const) expect(Math.abs(luma(SLOTS[other].shade) - luma(SLOTS.skin.shade)), other).toBeLessThan(15);
+    for (const band of ["shade", "deep"] as const) expect(luma(SLOTS.clothCream[band]) - luma(SLOTS.skin[band]), band).toBeGreaterThanOrEqual(24);
+    const c = rgb(SLOTS.clothCream.shade);
+    expect(c.r - c.b).toBeGreaterThanOrEqual(40); // 仍然是奶油色，不是白
+  });
+  it("the mist-blue trousers grow out of bookBlue: the same hue order (B > G > R), greyer and darker in every band", () => {
+    const sat = (hex: number) => {
+      const { r, g, b } = rgb(hex);
+      return (Math.max(r, g, b) - Math.min(r, g, b)) / Math.max(r, g, b);
+    };
+    for (const band of ["lit", "shade", "deep"] as const) {
+      const c = rgb(SLOTS.clothMist[band]);
+      expect(c.b, band).toBeGreaterThan(c.g);
+      expect(c.g, band).toBeGreaterThan(c.r);
+      expect(luma(SLOTS.clothMist[band]), band).toBeLessThan(luma(SLOTS.bookBlue[band]));
+      expect(sat(SLOTS.clothMist[band]), band).toBeLessThanOrEqual(sat(SLOTS.bookBlue[band]) + 0.02);
+    }
+  });
+  it("hair is a warm brown that is not a black blob from behind (deep luma >= 75) and still darker than the honey wood it stands in front of; the face ink is the darkest slot; the blush is the skin of the same band pushed toward pink, only a little darker (8-20 luma)", () => {
+    const h = rgb(SLOTS.hairBrown.shade);
+    expect(h.r > h.g && h.g > h.b).toBe(true);
+    expect(luma(SLOTS.hairBrown.deep)).toBeGreaterThanOrEqual(75);
+    for (const band of ["lit", "shade", "deep"] as const) expect(luma(SLOTS.hairBrown[band]), band).toBeLessThan(luma(SLOTS.woodHoney[band]) - 25);
+    for (const [name, c] of entries) if (name !== "faceInk") expect(luma(c.deep), name).toBeGreaterThan(luma(SLOTS.faceInk.lit));
+    for (const band of ["lit", "shade", "deep"] as const) {
+      const [b, s] = [rgb(SLOTS.blush[band]), rgb(SLOTS.skin[band])];
+      const d = luma(SLOTS.skin[band]) - luma(SLOTS.blush[band]);
+      expect(d, band).toBeGreaterThanOrEqual(8);
+      expect(d, band).toBeLessThanOrEqual(20);
+      expect(s.g - b.g, `${band}: less green than the skin`).toBeGreaterThanOrEqual(10);
+      expect(Math.abs(s.r - b.r), `${band}: same red`).toBeLessThanOrEqual(2);
     }
   });
 });

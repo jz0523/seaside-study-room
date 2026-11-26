@@ -53,6 +53,12 @@ export const WOOD_GRAIN = { along: 0.5, across: 22, litScale: 0.5 } as const;
 /** 灰泥槽位（墙、天花板）的晕染幅度再减的比例：第 2 轮评审里 wall.png 仍读成"旧皮革"。 */
 export const PLASTER_WASH_CUT = 0.2;
 export const PLASTER_SLOTS: ReadonlySet<SlotName> = new Set(["wall", "ceiling"]);
+/**
+ * 皮肤槽位（小人的皮肤和腮红，M3）的晕染幅度减掉的比例：头是一大片没有别的细节的肤色，全幅的晕染在光头上读成一块淤青 / 污渍
+ *（实测 lineup-avatar-side：头侧一块 20 cm 见方的暗斑）。腮红贴在皮肤上，跟着用同一个幅度（晕染按世界位置取样，两者在同一处同深浅）。
+ */
+export const SKIN_WASH_CUT = 0.6;
+export const SKIN_SLOTS: ReadonlySet<SlotName> = new Set(["skin", "blush"]);
 
 /**
  * 窗帘的褶（sheer 变体）：褶不再是逐面换色的条纹，而是从布面的"侧倾"算出来的。
@@ -814,7 +820,7 @@ function build(slot: SlotName, variant: CelVariant, map: THREE.Texture | null): 
     uLit: { value: new THREE.Color(c.lit) },
     uShade: { value: new THREE.Color(c.shade) },
     uDeep: { value: new THREE.Color(c.deep) },
-    uWashK: { value: PLASTER_SLOTS.has(slot) ? 1 - PLASTER_WASH_CUT : 1 },
+    uWashK: { value: PLASTER_SLOTS.has(slot) ? 1 - PLASTER_WASH_CUT : SKIN_SLOTS.has(slot) ? 1 - SKIN_WASH_CUT : 1 },
     // 板的参数是每个材质自己的：地板 / 露台用 PLANKS 的值（行原点 0、强度 1），台面的行宽 = 台面进深 / 3、行从台面前沿对齐、强度更低
     uPlank: { value: new THREE.Vector4(PLANKS.width, PLANKS.line, PLANKS.joint, PLANKS.darken) },
     uBoardO: { value: new THREE.Vector2(0, 0) },

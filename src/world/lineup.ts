@@ -11,8 +11,47 @@ export type Lineup = {
   /** M2a 的六件小资产占的 x–z 范围：参考立方和尺子靠它摆，lineup-detail 机位只看它。 */
   small: LineupRect;
   /** M2b / M2c 各组占的 x–z 范围（取景用）：furniture = 接在小件右边的那一排，long = 长桌，shelf = 书架和书排，lounge / loungeLong = 休息室的两带，terrace / outdoor = 露台和室外的两带。 */
-  groups: { furniture: LineupRect; long: LineupRect; shelf: LineupRect; lounge: LineupRect; loungeLong: LineupRect; terrace: LineupRect; outdoor: LineupRect };
+  groups: { furniture: LineupRect; long: LineupRect; shelf: LineupRect; lounge: LineupRect; loungeLong: LineupRect; terrace: LineupRect; outdoor: LineupRect; avatar: LineupRect };
+  /** M3 底模对比的那一排（带头发的小人是运行时拼的，不在 placements 里）：见 avatarRow。 */
+  avatarRow: AvatarRow;
 };
+
+/** 底模对比的一排里的一个小人：哪个候选、戴不戴头发、绕 y 转多少、站在哪。 */
+export type AvatarFigure = { base: "a" | "b"; hair: boolean; yaw: number; x: number; z: number };
+export type AvatarRow = {
+  figures: AvatarFigure[];
+  /** 当比例尺的那把长桌椅（座面 0.40 m），在两组之间。 */
+  chair: Placement;
+  /** 两组各自的取景范围：自己的四个小人加上中间那把椅子。两个范围一样宽，所以两张图的镜头距离和取景相同。side = 最右边另外四个纯侧面（A 光头、A 带头发、B 光头、B 带头发：看身体的厚度）。 */
+  frames: { a: LineupRect; b: LineupRect; all: LineupRect; side: LineupRect };
+};
+/** 底模对比那一排的间距：相邻小人的中心距（A-pose 的臂展约 0.7 m）、椅子两侧各留多少、四分之三侧面转多少。 */
+export const AVATAR_ROW = { pitch: 0.95, chairGap: 0.85, threeQuarter: 0.7, depth: 0.5, sideGap: 2.5 } as const;
+
+/**
+ * 底模对比的一排，从左到右：A 光头正面、A 带头发正面、A 带头发四分之三侧面、A 带头发背面，椅子，然后 B 的同样四个；
+ * 再往右隔开一段是四个纯侧面（面朝 +X）：A 光头、A 带头发、B 光头、B 带头发。
+ * 全部站在 z 这条线上，正面的那些朝 +Z（朝相机）。x0 = 最左边那个小人的中心。纯函数。
+ */
+export function avatarRow(x0: number, z: number): AvatarRow {
+  const views: Array<[boolean, number]> = [[false, 0], [true, 0], [true, AVATAR_ROW.threeQuarter], [true, Math.PI]];
+  const figures: AvatarFigure[] = [];
+  const span = (views.length - 1) * AVATAR_ROW.pitch;
+  const chairX = x0 + span + AVATAR_ROW.chairGap;
+  const bx0 = chairX + AVATAR_ROW.chairGap;
+  views.forEach(([hair, yaw], i) => figures.push({ base: "a", hair, yaw, x: x0 + i * AVATAR_ROW.pitch, z }));
+  views.forEach(([hair, yaw], i) => figures.push({ base: "b", hair, yaw, x: bx0 + i * AVATAR_ROW.pitch, z }));
+  const half = AVATAR_ROW.pitch / 2;
+  const sx0 = bx0 + span + AVATAR_ROW.sideGap;
+  const sides: Array<["a" | "b", boolean]> = [["a", false], ["a", true], ["b", false], ["b", true]];
+  sides.forEach(([base, hair], i) => figures.push({ base, hair, yaw: Math.PI / 2, x: sx0 + i * AVATAR_ROW.pitch, z }));
+  const rect = (minX: number, maxX: number): LineupRect => ({ minX, maxX, minZ: z - AVATAR_ROW.depth, maxZ: z + AVATAR_ROW.depth });
+  return {
+    figures,
+    chair: { asset: "chair_windsor", x: chairX, y: 0, z, yaw: 0, replaces: null },
+    frames: { a: rect(x0 - half, chairX + half * 0.7), b: rect(chairX - half * 0.7, bx0 + span + half), all: rect(x0 - half, bx0 + span + half), side: rect(sx0 - half, sx0 + (sides.length - 1) * AVATAR_ROW.pitch + half) },
+  };
+}
 
 /**
  * 分组（每件资产恰好在一组里，lineup.test.ts 核对）：
@@ -25,6 +64,8 @@ export type Lineup = {
  *   loungeLong 休息室的长件（吧台、茶水台、地毯，2.7–3.4 m）：lounge 那一带的后面。
  *   terrace   M2c 露台的家具（躺椅、小圆桌、阳伞、花箱）：休息室两带再往右，最前一行同一条线；
  *   outdoor   室外的展示件（椰子树、小帆船，3.6–5 m）：terrace 那一带的后面。椰子树的原点在树脚，树冠偏向一侧，会伸出自己那一列约 0.7 m（旁边是空的）。
+ *   avatar    M3 底模对比的三件原始资产（两个光头的候选、单独的一顶头发）：露台那一带再往右，四个朝向照常各摆一份（看侧面的厚度、背面）。
+ *             带头发的对比那一排（avatarRow）在它右边，是运行时拼的，不在 placements 里。
  */
 export const LINEUP_GROUPS = {
   small: ["chair_spindle_low", "lamp_brass", "vase_hydrangea", "book_stack", "curtain_l", "curtain_r"],
@@ -36,10 +77,11 @@ export const LINEUP_GROUPS = {
   loungeLong: ["bar_counter", "tea_counter", "rug_lounge"],
   terrace: ["lounger_deck", "table_patio", "parasol", "planter_hydrangea"],
   outdoor: ["palm_tree", "sailboat"],
+  avatar: ["avatar_a", "avatar_b", "hair_short"],
 } as const satisfies Record<string, readonly AssetId[]>;
 
 /** 原点不在地面上的资产（壁灯、搁板：原点在背板中心；垂叶绿植：藤垂到盆底以下）在排排站里抬高多少（m）。 */
-export const LINEUP_LIFT: Partial<Record<AssetId, number>> = { sconce_wall: 0.4, plant_trailing: 0.7, shelf_wall: 0.6 };
+export const LINEUP_LIFT: Partial<Record<AssetId, number>> = { sconce_wall: 0.4, plant_trailing: 0.7, shelf_wall: 0.6, hair_short: -0.8 }; // 头发的原点在戴它的小人脚下：单独摆时降到离地约 0.1 m
 
 /**
  * 排排站：每件资产按真实尺寸、绕 y 转 0 / 90 / 180 / 270° 各摆一份。纯函数，不碰 three.js。
@@ -115,7 +157,10 @@ export function lineupPlacements(fp: ReadonlyMap<AssetId, Footprint>): Lineup {
   const xt = Math.max(lounge.maxX, loungeLong.maxX) + 1.5;
   const terrace = band(LINEUP_GROUPS.terrace, xt, 0, LINEUP.rowPitch);
   const outdoor = band(LINEUP_GROUPS.outdoor, xt, terrace.minZ - LINEUP.bandGap - Math.max(0, ...LINEUP_GROUPS.outdoor.map(pitchOf)) / 2, 0);
-  return { placements, small, groups: { furniture, long, shelf, lounge, loungeLong, terrace, outdoor } };
+  // M3 底模对比：椰子树的树冠伸出自己那一列（+X 约 2.4 m），所以多让开一些
+  const xv = Math.max(terrace.maxX, outdoor.maxX) + 3.0;
+  const avatar = band(LINEUP_GROUPS.avatar, xv, 0, LINEUP.rowPitch);
+  return { placements, small, groups: { furniture, long, shelf, lounge, loungeLong, terrace, outdoor, avatar }, avatarRow: avatarRow(avatar.maxX + 1.5 + AVATAR_ROW.pitch / 2, 0) };
 }
 
 export const LINEUP_ASSETS = Object.keys(ASSET_SPECS) as AssetId[];

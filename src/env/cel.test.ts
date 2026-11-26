@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { BOARD_TOPS, TABLE_BOARD, SNAP_NEAR, FLOOR_SOFT, VINE_MASK, SHEER_PANEL, WALL_LIGHT, WINDOW_GLOW, glowTable, CEL_AMBIENT, COUNTER_BOARD, SEAM_AA, PAINT_GLSL, PLANK_BOARD, SHEER_FOLD, SHEER_SOFT, VBOARD, VBOARD_BACK, PAINT_UNIFORMS, PLASTER_SLOTS, PLASTER_WASH_CUT, WOOD_GRAIN, celFor, celMaterial, injectFragment, injectVertex, setPaint } from "./cel";
+import { BOARD_TOPS, TABLE_BOARD, SNAP_NEAR, FLOOR_SOFT, VINE_MASK, SHEER_PANEL, WALL_LIGHT, WINDOW_GLOW, glowTable, CEL_AMBIENT, COUNTER_BOARD, SEAM_AA, PAINT_GLSL, PLANK_BOARD, SHEER_FOLD, SHEER_SOFT, VBOARD, VBOARD_BACK, PAINT_UNIFORMS, PLASTER_SLOTS, PLASTER_WASH_CUT, SKIN_SLOTS, SKIN_WASH_CUT, WOOD_GRAIN, celFor, celMaterial, injectFragment, injectVertex, setPaint } from "./cel";
 import { BOARDS, LAYOUT } from "../layout";
 import { PENUMBRA, SLOTS } from "./palette";
 import { sunDir } from "./sun";
@@ -209,6 +209,10 @@ describe("cel material", () => {
     expect([...PLASTER_SLOTS].sort()).toEqual(["ceiling", "wall"]);
     for (const s of ["wall", "ceiling"] as const) expect(celMaterial(s).userData.cel.uniforms.uWashK.value).toBeCloseTo(0.8, 9);
     for (const s of ["floor", "woodHoney", "fabricCream", "deck"] as const) expect(celMaterial(s).userData.cel.uniforms.uWashK.value).toBe(1);
+    // M3：皮肤和腮红的晕染减 60 %（光头上全幅的晕染读成一块污渍）；小人的衣服、头发照常
+    expect([...SKIN_SLOTS].sort()).toEqual(["blush", "skin"]);
+    for (const s of ["skin", "blush"] as const) expect(celMaterial(s).userData.cel.uniforms.uWashK.value).toBeCloseTo(1 - SKIN_WASH_CUT, 9);
+    for (const s of ["clothCream", "clothMist", "hairBrown"] as const) expect(celMaterial(s).userData.cel.uniforms.uWashK.value).toBe(1);
     const out = injectFragment(FRAG);
     expect(out).toContain("float celMod = paintWashM(celQ, paintMpp(vCelWorld, celN)) * uPaintAmt.x * uWashK;");
     expect(out).toContain("uniform float uWashK;");

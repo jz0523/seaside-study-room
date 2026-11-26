@@ -19,6 +19,7 @@ import { buildArchitecture } from "../world/architecture";
 import { buildShell, type Shell } from "../world/shell";
 import { buildVines, vinesBounds } from "../world/vines";
 import { createPlaceholderAvatar, type PlaceholderAvatar } from "../avatar/placeholder";
+import { createStaticAvatar, type AvatarBaseId } from "../avatar/base";
 import { refPlacement, type RefPlacement } from "./probes";
 
 export type SceneHandles = {
@@ -53,8 +54,9 @@ export const FURNITURE_URL = import.meta.env.BASE_URL + "assets/models/furniture
 /**
  * 创建渲染器、场景、相机、灯光和全部内容。静态场景（含异步加载的家具）全部加完之后才触发一次阴影渲染。
  * forceAssetFail：?assets=fail，只供降级路径的端到端测试。
+ * avatarBase：?avatar=a / b（M3 底模对比的截图用）：带头发的那个候选静态地站在出生点、面朝出生朝向，代替淡紫色的占位物；缺省（null）一切照旧。
  */
-export async function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boolean; forceAssetFail?: boolean }): Promise<SceneHandles> {
+export async function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boolean; forceAssetFail?: boolean; avatarBase?: AvatarBaseId | null }): Promise<SceneHandles> {
   // ── 环境层 ──
   const renderer = createRenderer(canvas);
   const scene = new THREE.Scene();
@@ -143,7 +145,8 @@ export async function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boo
   const built = all && all.ids.length > 0 ? all : null;
   const graybox = built?.mesh ?? null;
   if (built) scene.add(built.mesh, built.outline);
-  const avatar = createPlaceholderAvatar();
+  // 候选底模只在点名时才建（库没加载出来就退回占位物）；不点名时不碰它的材质，默认页面的画面和材质创建顺序都不变
+  const avatar = (opts.avatarBase && lib ? createStaticAvatar(lib, opts.avatarBase, LAYOUT.spawn.pos, LAYOUT.spawn.yaw) : null) ?? createPlaceholderAvatar();
   if (!opts.refMode) scene.add(avatar.group);
   const ring = createHoverRing();
   scene.add(ring);

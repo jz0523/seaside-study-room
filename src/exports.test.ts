@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { BOARDS, CHAIR_WINDSOR_TOP, DIMS, LAYOUT, PALM, SHELF, SHORE, TERRACE, WALL_SHELF } from "./layout";
+import { AVATAR_BASE, BOARDS, CHAIR_WINDSOR_TOP, DIMS, LAYOUT, PALM, SHELF, SHORE, TERRACE, WALL_SHELF } from "./layout";
 import { FLAT, SLOTS } from "./env/palette";
 
 const bytes = (hex: number) => [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255];
@@ -12,5 +12,5 @@ it("blender/palette.json matches palette.ts (run `npm run exports` after changin
 });
 
 it("blender/layout.json matches layout.ts (run `npm run exports` after changing the layout)", async () => {
-  await expect(pretty({ dims: DIMS, shore: SHORE, shelf: SHELF, boards: BOARDS, chairWindsorTop: CHAIR_WINDSOR_TOP, wallShelf: WALL_SHELF, terrace: TERRACE, palm: PALM, ...LAYOUT })).toMatchFileSnapshot("../blender/layout.json");
+  await expect(pretty({ dims: DIMS, shore: SHORE, shelf: SHELF, boards: BOARDS, chairWindsorTop: CHAIR_WINDSOR_TOP, wallShelf: WALL_SHELF, terrace: TERRACE, palm: PALM, avatarBase: AVATAR_BASE, ...LAYOUT })).toMatchFileSnapshot("../blender/layout.json");
 });

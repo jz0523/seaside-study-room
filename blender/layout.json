@@ -75,6 +75,15 @@
     "trunkRadius": 0.3,
     "frondMin": 2.6
   },
+  "avatarBase": {
+    "a": {
+      "headHeight": 0.56
+    },
+    "b": {
+      "headHeight": 0.47
+    },
+    "hairHead": 0.56
+  },
   "rooms": [
     {
       "id": "library",

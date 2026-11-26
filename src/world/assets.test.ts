@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { describe, expect, it, vi } from "vitest";
-import { BAR_DECOR_MAX, BOARDS, CHAIR_WINDSOR_TOP, DIMS, LAYOUT, PALM, SHELF, TERRACE, TRIM, WALL_SHELF } from "../layout";
+import { AVATAR_BASE, BAR_DECOR_MAX, BOARDS, CHAIR_WINDSOR_TOP, DIMS, LAYOUT, PALM, SHELF, TERRACE, TRIM, WALL_SHELF } from "../layout";
+import { hairFit } from "../avatar/base";
 import { SHEER_FOLD } from "../env/cel";
 import { isSlotName } from "../env/palette";
 import { beachHeight } from "../env/shore";
@@ -28,7 +29,7 @@ type Gltf = {
   textures?: unknown[];
   samplers?: unknown[];
 };
-type Manifest = Record<string, { min: number[]; max: number[]; triangles: number; slots: string[]; seatY?: number }>;
+type Manifest = Record<string, { min: number[]; max: number[]; triangles: number; slots: string[]; seatY?: number; head?: { y0: number; y1: number } }>;
 
 /** 读 GLB 头（12 字节：魔数 glTF、版本、总长）和第一个块（长度 + 类型 JSON）。 */
 export function readGlbJson(buf: Uint8Array): { json: Gltf; size: number } {
@@ -117,6 +118,13 @@ export function gateViolations(j: Gltf, man: Manifest, size: number): string[] {
     if (origin === "floor") {
       if (Math.abs(m.min[1]!) > 0.002) v.push(`4: ${a.id} min.y ${m.min[1]} is not 0 ±2 mm`);
       for (const k of [0, 2]) if (Math.abs((m.min[k]! + m.max[k]!) / 2) > 0.01 + 1e-6) v.push(`4: ${a.id} axis ${k} is not centred (${m.min[k]}..${m.max[k]})`);
+    } else if (origin === "worn") {
+      // 戴在头上的东西：原点是戴它的小人（候选 A）脚下，它自己悬在头的范围里——不低于 A 的下巴，比头顶高出不到 12 cm，左右前后不比头宽出 10 cm 以上
+      const chin = DIMS.avatarHeight - AVATAR_BASE.hairHead;
+      if (m.min[1]! < chin - 1e-6) v.push(`4: ${a.id} hangs below the chin (${m.min[1]} < ${chin})`);
+      if (m.max[1]! < DIMS.avatarHeight || m.max[1]! > DIMS.avatarHeight + 0.12) v.push(`4: ${a.id} top ${m.max[1]} is not within 12 cm above the crown ${DIMS.avatarHeight}`);
+      const half = AVATAR_BASE.hairHead / 2 + 0.1;
+      for (const k of [0, 2]) if (m.min[k]! < -half || m.max[k]! > half) v.push(`4: ${a.id} axis ${k} reaches ${m.min[k]}..${m.max[k]}, more than 10 cm outside the head`);
     } else {
       // 锚零件的名字可以带 _nocast / _noline 标记（椰子树整棵都带）
       const tag = origin === "pot" ? "pot" : origin === "base" ? "base" : "plate";
@@ -963,6 +971,113 @@ describe("M2c terrace and outdoor assets", () => {
     expect(part("mast").max[1]!).toBe(b.max[1]!);
     expect(part("deck").max[0]!).toBeGreaterThan(part("hull").max[0]!); // 甲板比船身宽：侧面看是一道木色的舷边
     expect(furniturePlacements(LAYOUT).filter((p) => p.asset === "sailboat")).toEqual([]);
+  });
+});
+
+describe("M3 avatar base candidates", () => {
+  const A = (id: string) => assetsOf(json).find((a) => a.id === id)!;
+  const prims = (partName: string) => {
+    const n = json.nodes.find((x) => x.name === partName)!;
+    return json.meshes[n.mesh!]!.primitives.map((p) => ({ slot: json.materials![p.material!]!.name!.slice(4), min: json.accessors[p.attributes.POSITION!]!.min!, max: json.accessors[p.attributes.POSITION!]!.max! }));
+  };
+  const BASES = [["avatar_a", "a"], ["avatar_b", "b"]] as const;
+
+  it("both candidates are DIMS.avatarHeight tall (± 2 cm), at most 5 000 triangles, and their head (chin to crown, from the manifest) is the layout's head height ± 3 cm: 2.5 heads for a, 3 heads for b", () => {
+    for (const [id, key] of BASES) {
+      const a = A(id);
+      expect(Math.abs(a.max[1]! - a.min[1]! - DIMS.avatarHeight), id).toBeLessThanOrEqual(0.02);
+      expect(a.triangles, id).toBeLessThanOrEqual(5000);
+      const head = manifest[id]!.head!;
+      expect(Math.abs(head.y1 - head.y0 - AVATAR_BASE[key].headHeight), `${id} head height`).toBeLessThanOrEqual(0.03);
+      expect(Math.abs(head.y1 - a.max[1]!), `${id} crown is the top`).toBeLessThanOrEqual(0.005);
+    }
+    expect(DIMS.avatarHeight / AVATAR_BASE.a.headHeight).toBeCloseTo(2.5, 1);
+    expect(DIMS.avatarHeight / AVATAR_BASE.b.headHeight).toBeCloseTo(3.0, 1);
+  });
+
+  it("the origin is on the floor between the feet: the shoes (the woodWhite primitive of the body) stand on y = 0, are centred on x within 5 mm and straddle z = 0 by at least 3 cm on both sides", () => {
+    for (const [id] of BASES) {
+      const shoes = prims(`${id}_body`).find((p) => p.slot === "woodWhite")!;
+      expect(Math.abs(shoes.min[1]!), id).toBeLessThanOrEqual(0.002);
+      expect(shoes.max[1]!, `${id} shoe top`).toBeLessThan(0.16);
+      expect(Math.abs((shoes.min[0]! + shoes.max[0]!) / 2), id).toBeLessThanOrEqual(0.005);
+      expect(shoes.min[2]!, id).toBeLessThan(-0.03);
+      expect(shoes.max[2]!, id).toBeGreaterThan(0.03);
+      expect(shoes.max[2]!, `${id}: toes point to +Z`).toBeGreaterThan(-shoes.min[2]!);
+    }
+  });
+
+  it("one continuous body mesh in four slots (skin, cream top, mist-blue trousers, white shoes) in an A-pose (hands 0.6-0.8 m apart, below the shoulders), plus three face patches (ink, shine, blush) on the +Z side of the head that neither cast nor are outlined; the eyes sit in the lower half of the head", () => {
+    for (const [id] of BASES) {
+      const a = A(id);
+      expect(a.parts.map((p) => p.name).sort(), id).toEqual([`${id}_body`, `${id}_faceBlush_noline_nocast`, `${id}_faceInk_noline_nocast`, `${id}_faceShine_noline_nocast`]);
+      const body = prims(`${id}_body`);
+      expect(body.map((p) => p.slot).sort(), id).toEqual(["clothCream", "clothMist", "skin", "woodWhite"]);
+      const skin = body.find((p) => p.slot === "skin")!;
+      expect(skin.max[0]! - skin.min[0]!, `${id} hand span`).toBeGreaterThan(0.6);
+      expect(skin.max[0]! - skin.min[0]!, `${id} hand span`).toBeLessThan(0.8);
+      const top = body.find((p) => p.slot === "clothCream")!;
+      const bottom = body.find((p) => p.slot === "clothMist")!;
+      expect(bottom.max[1]!, `${id}: the hem overlaps the trousers`).toBeLessThan(top.min[1]! + 0.01);
+      expect(bottom.min[1]!, `${id}: trousers reach the shoes`).toBeLessThan(0.13);
+      const head = manifest[id]!.head!;
+      const mid = (head.y0 + head.y1) / 2;
+      const slots = { faceInk: "faceInk", faceShine: "ceramic", faceBlush: "blush" } as const;
+      for (const [name, slot] of Object.entries(slots)) {
+        const p = prims(`${id}_${name}_noline_nocast`);
+        expect(p.map((q) => q.slot), `${id} ${name}`).toEqual([slot]);
+        expect(p[0]!.min[2]!, `${id} ${name} is on the front of the head`).toBeGreaterThan(0.1);
+        expect(p[0]!.max[1]!, `${id} ${name} is in the lower half of the head`).toBeLessThan(mid + 0.02);
+        expect(p[0]!.min[1]!, `${id} ${name} is above the chin`).toBeGreaterThan(head.y0 + 0.05);
+      }
+    }
+  });
+
+  it("the temporary hair: one hairBrown part of at most 800 triangles modelled on head a; scaled about the crown by hairFit it stays inside each candidate's head range (never below the chin) and its bangs end above the eyes", () => {
+    const hair = A("hair_short");
+    expect(hair.parts.map((p) => p.name)).toEqual(["hair_short_hair"]);
+    expect(prims("hair_short_hair").map((p) => p.slot)).toEqual(["hairBrown"]);
+    expect(hair.triangles).toBeLessThanOrEqual(800);
+    for (const [id, key] of BASES) {
+      const fit = hairFit(key);
+      expect(fit.scale).toBeCloseTo(AVATAR_BASE[key].headHeight / AVATAR_BASE.hairHead, 9);
+      expect(DIMS.avatarHeight * fit.scale + fit.lift).toBeCloseTo(DIMS.avatarHeight, 9); // 头顶不动
+      const head = manifest[id]!.head!;
+      const lowest = hair.min[1]! * fit.scale + fit.lift;
+      expect(lowest, `${id}: hair stays above the chin`).toBeGreaterThan(head.y0 + 0.05);
+      const eyes = prims(`${id}_faceInk_noline_nocast`)[0]!;
+      // 眼睛的最高点（墨色零件的顶：嘴在它下面）以上还要留出头发的下沿：刘海只到前额。头发在正面（+Z）最低能到哪，运行时库的测试里按顶点量
+      expect(eyes.max[1]!, `${id}: eyes are below the hairline height`).toBeLessThan(head.y0 + 0.5 * (head.y1 - head.y0));
+    }
+  });
+
+  it("none of the three is in the default page's placements (they are only built for the lineup and for ?avatar=a / b), so the default frame and budgets do not change", () => {
+    const ids = new Set(furniturePlacements(LAYOUT).map((p) => p.asset));
+    for (const id of ["avatar_a", "avatar_b", "hair_short"] as const) expect(ids.has(id), id).toBe(false);
+    expect(LAYOUT.decor.filter((d) => /^(avatar_|hair_)/.test(d.asset))).toEqual([]);
+  });
+
+  it("at runtime (GLB parsed by GLTFLoader): with the hair fitted to each head, no hair vertex in front of the face hangs lower than 1 cm above the top of the eyes", async () => {
+    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer;
+    const gltf = await new GLTFLoader().parseAsync(ab, "");
+    const lib = libraryFromScene(gltf.scene);
+    const hair = lib.get("hair_short")![0]!.geometry.getAttribute("position");
+    for (const [id, key] of BASES) {
+      const fit = hairFit(key);
+      const parts = lib.get(id)!;
+      expect(parts.filter((p) => p.line === false).length, `${id}: three face patches are not outlined`).toBe(3);
+      expect(parts.filter((p) => p.line !== false).length, `${id}: the four body primitives are outlined`).toBe(4);
+      const ink = parts.find((p) => p.slot === "faceInk")!.geometry;
+      ink.computeBoundingBox();
+      const eyeTop = ink.boundingBox!.max.y;
+      const eyeHalf = Math.max(Math.abs(ink.boundingBox!.min.x), ink.boundingBox!.max.x);
+      let low = Infinity;
+      for (let i = 0; i < hair.count; i++) {
+        const [x, y, z] = [hair.getX(i) * fit.scale, hair.getY(i) * fit.scale + fit.lift, hair.getZ(i) * fit.scale];
+        if (z > 0.15 * fit.scale && Math.abs(x) < eyeHalf) low = Math.min(low, y);
+      }
+      expect(low, `${id}: bangs`).toBeGreaterThan(eyeTop + 0.01);
+    }
   });
 });
 

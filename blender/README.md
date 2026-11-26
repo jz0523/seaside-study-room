@@ -7,10 +7,11 @@ npm run exports                 # 重写 blender/palette.json 和 blender/layout
 npm run assets                  # （tools/assets.mjs 启动器：Blender 路径取环境变量 BLENDER，缺省为默认安装路径；额外参数透传）完整构建 → public/assets/models/furniture.glb + furniture.manifest.json（要提交的）
 npm run assets -- -- --only chair_spindle_low   # 单件迭代：写到 blender/out/furniture.partial.glb，不碰要提交的 GLB
 npm run assets -- -- --preview  # Workbench 预览图 → blender/out/preview/<id>.png、<id>_back.png、_lineup.png（已 git 忽略）
+npm run assets -- -- --avatar-preview   # 只建小人的两个候选和头发，出转身预览图 → blender/out/preview/avatar_a.png、avatar_a_head.png、avatar_b…（Workbench，不导出）
 node blender/inspect_glb.mjs public/assets/models/furniture.glb --nodes [--part <名字片段>]   # 检查 GLB 的 JSON/节点/包围盒
 ```
 
-文件：`lib/kit.py`（建模工具；读 `layout.json` 的 `dims` / `obstacles` / `seats`（座高）/ `shelf` / `chairWindsorTop` / `wallShelf` / `terrace` / `palm`）、`build_furniture.py`（全部资产 + 构建/预览入口）、`palette.json` / `layout.json`（生成物，`src/exports.test.ts` 校验它们与源码一致）。
+文件：`lib/sdf.py`（隐式曲面：numpy 距离场 + surface nets，小人和头发用）、`build_avatar.py`（M3 小人底模的两个候选和临时头发，由 `build_furniture.py` 注册；见下面"小人底模"）、`lib/kit.py`（建模工具；读 `layout.json` 的 `dims` / `obstacles` / `seats`（座高）/ `shelf` / `chairWindsorTop` / `wallShelf` / `terrace` / `palm`）、`build_furniture.py`（全部资产 + 构建/预览入口）、`palette.json` / `layout.json`（生成物，`src/exports.test.ts` 校验它们与源码一致）。
 
 ## 资产清单
 
@@ -51,7 +52,24 @@ node blender/inspect_glb.mjs public/assets/models/furniture.glb --nodes [--part 
 | `palm_tree` | 椰子树（露台东边沙地上两棵） | 原点例外（见"坐标"）；全部零件 `_noline` + `_nocast`；`_trunk`（13 节，顶端向本地 +X 偏 `palm.lean`）+ `_base`（树脚的一圈根，`palmTrunk`）+ `_crown` + `_coconuts`（`woodDark`）+ 三层羽状叶 `_fronds_<槽位>`（`leafLight` / `leaf` / `leafOlive`，共 11 片；每片 = 三棱的中脉 + 两侧各 9 片带脊的菱形小叶）；树干和树脚在 `palm.trunkRadius` 的范围里，叶子最低点 ≥ `palm.frondMin`（构建时自查，资产门再查）；规格里 `overhead`：不进拾取索引 |
 | `sailboat` | 远处的小帆船 | **不摆进静态批次**：运行时 `src/env/boat.ts` 把它的零件并成一个顶点色网格、按环境时间移动。船头朝 glTF +Z；原点在船底中心，水线约在 y = 0.35（`BOAT.draft`）；`_hull`（`woodWhite`）+ `_deck`（`woodHoney`，比船身宽 3 cm：侧面看是一道木色的舷边）+ `_cabin` + `_mast` / `_boom` + `_sailMain` / `_sailJib`（`linen`，4 cm 厚的三角片） |
 
+| `avatar_a` / `avatar_b` | M3 第一步：小人底模的两个候选（a = 2.5 头身、头高 0.56；b = 3 头身、头高 0.47；数在 `layout.ts` 的 `AVATAR_BASE`） | **不进默认场景**：只在排排站（`lineup-avatar*`）和 `?avatar=a` / `?avatar=b` 的机位里。总高 1.40，原点在两脚之间的地面上，面朝 glTF +Z，A-pose，≤ 5 000 三角面。`_body`：一个连续的网格、四种材质（`skin` / `clothCream` / `clothMist` / `woodWhite` = 皮肤 / 上衣 / 裤子 / 鞋，导出后是四个图元）；脸是三个贴在头表面的小片：`_faceInk`（眼睛和嘴）、`_faceShine`（眼睛的高光，`ceramic`）、`_faceBlush`（腮红），都 `_noline` + `_nocast`。清单里多一项 `head: { y0, y1 }`（从最终网格上量的头底和头顶，资产门核对头高） |
+| `hair_short` | 临时的默认短发（一个零件，`hairBrown`，≤ 800 三角面） | 原点例外（见"坐标"，规格里 `origin: "worn"`）：按候选 A 的头建模，原点 = 戴着它的 A 的原点；戴到别的头上 = 绕头顶 (0, 1.40, 0) 按头高等比缩放（`src/avatar/base.ts` 的 `hairFit`） |
+
 有座位的资产（`seatY`）：零件 `<id>_cushion` 的顶面 = 座高，最高的零件在 glTF −Z 一侧（资产门的通用检查）。
+
+### 小人底模（`build_avatar.py` + `lib/sdf.py`）
+
+两个候选是同一套做法、不同的尺寸表（`SPEC`）：
+
+1. **身体是一个距离场**：头、躯干、四肢各是几个椭球 / 圆台胶囊，零件之间用平滑并（`sdf.smin`，融合宽度 k）相融，所以没有"球接圆柱"的接缝。头形两个候选共用（`head_fn`，只按头高缩放），头发才能共用一份几何。
+2. **取面**：`sdf.surface_nets`（6.5 mm 的格子）取等值面，顶点沿梯度投影回等值面上；格面的四个角正负相间时（两个形体隔着不到一格的缝）先把缝合上，否则会出连着四个面的棱。
+3. **减面**：Decimate（collapse）到约 2 950 面。不开对称：对称减面在 x = 0 的缝上会留下折进去的面。
+4. **衣服是表面上的分区，不是另一层壳**：在领口 / 衣摆 / 袖口 / 裤脚 / 鞋底各切两刀（相距 `CUT` = 2 mm），布料一侧的顶点沿法线外推一个厚度（上衣 1.1 cm、裤子 0.5 cm，分界附近再外翻一点；鞋底水平外推 0.7 cm），两刀之间的那一圈窄面立起来就是台阶。领口不是平面：B 用绕脖子的竖直椭圆柱面（肩顶近乎水平，平面切不干净），A 没有脖子，领口就是头和躯干相接的那道沟。**选要切的面只按"属于哪一组"选，不按离分界多远**：减面后腿上的三角形有二三十厘米长，按距离会漏掉跨过分界的长面。
+5. **法线**：每个顶点用距离场的梯度（自定义法线），所以三带着色的明暗带不跟着减面后的三角形走；台阶面和鞋底用面法线（硬边）。头发只有 800 面，分辨不出每一缕的沟，用网格自己的平滑法线。
+6. **脸**：眼睛、高光、嘴、腮红的轮廓从正前方投到最终的头网格上（BVH 射线），前表面离皮肤 1.5 mm（高光 3 mm），背面埋进头里 4 mm；每块是封闭实体。
+7. **头发**：也是距离场（头皮外扩一层的壳 ∩ 前高后低的发际线斜面，加上沿头表面摆的十缕压扁的圆台胶囊）；取面之后先删掉埋在头里 1.2 cm 以下的面、把洞封上，再减面——否则三成多的三角形花在看不见的里层。
+
+构建时会打印 `avatar_<x>: N body faces, M wall faces, K folded`（folded = 不是台阶、面法线却和顶点法线差 60° 以上的面，≥ 0.5 cm² 的才算；现在的二十来个都在领口的沟、腋下和鞋底台阶旁边）和量到的头高。
 
 ### 书架的几个平面（摆书、摆壁灯时用）
 
@@ -96,6 +114,7 @@ Blender Z 向上、资产正面朝 −Y；导出器（`export_yup=True`）做 `(
 - `plant_monstera`：原点在**盆底中心**（规格里 `origin: "pot"`），叶子的包围盒不以它居中：x −0.29 … +0.42、z −0.38 … +0.42（glTF）。摆在布局的 `plant-monstera` 矩形中心、yaw 0 时，−x 一侧离西墙室内面还有约 11 cm。
 - `palm_tree`：原点在**树脚（零件 `_base`）底面的中心**（规格里 `origin: "base"`，检查同 `"pot"`；锚零件的名字可以带 `_noline` / `_nocast` 标记）。树干顶向本地 +X 偏 0.8 m，树冠的包围盒不以原点居中：x −0.75 … +2.44、z −1.85 … +1.72（glTF）。摆放的 y = 沙面高度 − 5 cm（树脚埋进沙里）。
 - `sailboat`：原点在船底中心（水线在它上面约 0.35 m），船头朝 glTF +Z；不由摆放清单摆放（见资产清单）。
+- `hair_short`：原点在**戴着它的小人（候选 A）的原点**，也就是两脚之间的地面；它自己悬在 y 0.99–1.47（规格里 `origin: "worn"`：资产门查它不低于 A 的下巴、比头顶高出不到 12 cm、不比头宽出 10 cm 以上）。排排站里单独摆时降 0.8 m。
 - `counter_window`、`curtain_l` / `curtain_r`：见下。
 
 `counter_window` 是贴墙家具，墙在海那一侧（+z），所以它的背板（靠墙）在 Blender −Y = glTF +Z，人坐的一侧是 glTF −Z；yaw 0 摆放即可。`curtain_l`：从房间里朝窗（朝 +z）看是左手边那幅，贴窗间墙的外缘在本地 +X，系带把中段束向 +X；`curtain_r` 是它在 Blender 里的镜像（外缘 −X）。窗帘（第 2 轮评审后）：包围盒宽 0.656、布只有 `fabricSheer` 一个材质槽、全部平滑着色（第 3 轮评审：褶的明暗不再逐面换色，而由运行时纱着色器按世界空间法线算，见 `src/env/cel.ts` 的 `SHEER_FOLD`），系带 `_noline` + `fabricSheerFold`、下垂 6 cm，带一个黄铜挂钩；注意 `kit.mesh_object` 里 `materials.clear()` 会复位所有面的材质序号，多材质网格要在加完槽之后再设 `material_index`。

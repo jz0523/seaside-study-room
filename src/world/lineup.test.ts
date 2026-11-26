@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ASSET_SPECS, type AssetId } from "./assetSpecs";
 import { type Footprint } from "./assets";
-import { LINEUP, LINEUP_GROUPS, LINEUP_LIFT, lineupPlacements } from "./lineup";
+import { AVATAR_ROW, LINEUP, LINEUP_GROUPS, LINEUP_LIFT, lineupPlacements } from "./lineup";
 
 const box = (w: number, d: number): Footprint => ({ minX: -w / 2, maxX: w / 2, minZ: -d / 2, maxZ: d / 2 });
 const fp = new Map<AssetId, Footprint>([
@@ -47,6 +47,9 @@ const fp = new Map<AssetId, Footprint>([
   ["planter_hydrangea", box(0.5, 0.5)],
   ["palm_tree", { minX: -0.749, maxX: 2.439, minZ: -1.852, maxZ: 1.718 }],
   ["sailboat", box(1.6, 5.0)],
+  ["avatar_a", box(0.684, 0.528)],
+  ["avatar_b", box(0.713, 0.444)],
+  ["hair_short", box(0.672, 0.612)],
 ]);
 
 /** Axis-aligned world rectangle of a placement (square of the larger side so any yaw fits). */
@@ -104,7 +107,7 @@ describe("lineupPlacements", () => {
   });
 
   it("the lounge bands (M2c) stand to the right of everything else, their front row on the same line as the small assets, the long pieces behind the seating", () => {
-    const later = [...LINEUP_GROUPS.lounge, ...LINEUP_GROUPS.loungeLong, ...LINEUP_GROUPS.terrace, ...LINEUP_GROUPS.outdoor] as AssetId[];
+    const later = [...LINEUP_GROUPS.lounge, ...LINEUP_GROUPS.loungeLong, ...LINEUP_GROUPS.terrace, ...LINEUP_GROUPS.outdoor, ...LINEUP_GROUPS.avatar] as AssetId[];
     const others = placements.filter((p) => !later.includes(p.asset));
     const right = Math.max(...others.map((p) => rect(p).x1));
     expect(groups.lounge.minX).toBeGreaterThan(right + 0.5);
@@ -142,5 +145,28 @@ describe("lineupPlacements", () => {
 
   it("assets whose origin is not on the floor are lifted; everything else stands at y = 0", () => {
     for (const p of placements) expect(p.y, p.asset).toBe(LINEUP_LIFT[p.asset] ?? 0);
+  });
+
+  it("the avatar comparison row (M3) stands right of everything on the front line: A bald / hair front / hair three-quarter / hair back, the scale chair, the same four of B, then four pure side views; the a and b frames are equally wide and both contain the chair", () => {
+    const { avatarRow } = lineupPlacements(fp);
+    const right = Math.max(...placements.map((p) => rect(p).x1));
+    const fs = avatarRow.figures;
+    const q = AVATAR_ROW.threeQuarter.toFixed(2);
+    expect(fs.map((f) => `${f.base}${f.hair ? "h" : "-"}${f.yaw.toFixed(2)}`)).toEqual(["a-0.00", "ah0.00", `ah${q}`, "ah3.14", "b-0.00", "bh0.00", `bh${q}`, "bh3.14", "a-1.57", "ah1.57", "b-1.57", "bh1.57"]);
+    for (let i = 1; i < fs.length; i++) expect(fs[i]!.x - fs[i - 1]!.x, `figure ${i}`).toBeGreaterThanOrEqual(AVATAR_ROW.pitch - 1e-9); // 臂展约 0.7 m：中心距 0.95 不相碰
+    for (const f of fs) {
+      expect(f.z).toBe(0);
+      expect(f.x - AVATAR_ROW.pitch / 2).toBeGreaterThan(right + 0.5);
+    }
+    const { a, b, all, side } = avatarRow.frames;
+    expect(a.maxX - a.minX).toBeCloseTo(b.maxX - b.minX, 9); // 一样宽 → 一样的镜头距离
+    const chair = avatarRow.chair;
+    expect(chair.asset).toBe("chair_windsor");
+    for (const r of [a, b, all]) expect(chair.x > r.minX + 0.2 && chair.x < r.maxX - 0.2).toBe(true);
+    expect(chair.x - fs[3]!.x).toBeGreaterThan(0.7);
+    expect(fs[4]!.x - chair.x).toBeGreaterThan(0.7);
+    for (const f of fs.slice(0, 4)) expect(f.x > a.minX && f.x < a.maxX && f.x < b.minX, "A figure in the a frame only").toBe(true);
+    for (const f of fs.slice(4, 8)) expect(f.x > b.minX && f.x < b.maxX && f.x > a.maxX, "B figure in the b frame only").toBe(true);
+    for (const f of fs.slice(8)) expect(f.x > side.minX && f.x < side.maxX && f.x > all.maxX + 1).toBe(true);
   });
 });

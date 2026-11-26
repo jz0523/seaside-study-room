@@ -13,9 +13,11 @@ import random
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bmesh  # noqa: E402
 import bpy  # noqa: E402
 import kit  # noqa: E402
+import build_avatar  # noqa: E402
 from mathutils import Euler, Matrix, Vector  # noqa: E402
 
 BUILDERS = {}
@@ -1777,6 +1779,12 @@ def sailboat():
 
 # ── 构建与预览 ──
 
+# ── M3：小人底模的两个候选和临时头发（blender/build_avatar.py）。不进默认场景：只在排排站和 ?avatar=a / b 的机位里看 ──
+builder("avatar_a")(build_avatar.avatar_a)
+builder("avatar_b")(build_avatar.avatar_b)
+builder("hair_short")(build_avatar.hair_short)
+
+
 def build(only=None):
     kit.reset()
     roots, manifest, issues = [], {}, []
@@ -1787,7 +1795,7 @@ def build(only=None):
         root = kit.asset(asset_id, fn())
         m = kit.measure(root)
         issues += [f"{asset_id}: {s}" for s in kit.check(root)]
-        manifest[asset_id] = {**kit.to_gltf_box(m), "triangles": m["triangles"], "slots": m["slots"], **({"seatY": seat_y} if seat_y is not None else {})}
+        manifest[asset_id] = {**kit.to_gltf_box(m), "triangles": m["triangles"], "slots": m["slots"], **({"seatY": seat_y} if seat_y is not None else {}), **build_avatar.META.get(asset_id, {})}
         roots.append(root)
     return roots, manifest, issues
 
@@ -1892,12 +1900,17 @@ def lineup():
 def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     only = set(argv[argv.index("--only") + 1].split(",")) if "--only" in argv else None
+    if "--avatar-preview" in argv:  # 小人的转身预览图（两个候选 + 头发），不导出
+        only = {"avatar_a", "avatar_b", "hair_short"}
     roots, manifest, issues = build(only)
     for k, v in manifest.items():
         size = [round(v["max"][i] - v["min"][i], 3) for i in range(3)]
         print(f"asset {k}: {v['triangles']} tris, size {size}, min {[round(x, 3) for x in v['min']]}, max {[round(x, 3) for x in v['max']]}, slots {v['slots']}")
     for s in issues:
         print("ISSUE", s)
+    if "--avatar-preview" in argv:
+        build_avatar.turnaround(_setup_render, _look_at)
+        return
     if "--preview" in argv:
         preview(roots)
         if not only:
