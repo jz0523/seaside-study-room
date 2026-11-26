@@ -1592,7 +1592,7 @@ def fit_headphones(o, info, sx, sy):
     ez = hp["ear"][1]
     r = hp["cupRadius"]
     for v in mesh.vertices:
-        w = float(_smoothstep(ez + r * 0.8, ez + r * 1.5, v.co.z))
+        w = float(_smoothstep(ez + r * 1.0, ez + r * 1.6, v.co.z))
         v.co.x *= sx
         v.co.z += (sy - 1.0) * (v.co.z - ez) * w
     return mesh

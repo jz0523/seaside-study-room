@@ -34,6 +34,14 @@ try {
     await page.screenshot({ path: path.join(out, "ref.png") });
     console.log("shot ref");
   });
+  // 头顶气泡（M3 批次 C）：调试入口 ?bubble= 给玩家挂一个，第三人称机位冻结后截一张 third-person-bubble（气泡是 DOM，HUD 隐藏时它留着）
+  if (!avatarOnly) await withPage(server.url + "/?bubble=" + encodeURIComponent("专注中 · 背单词"), async ({ page }) => {
+    if (!(await page.evaluate(() => window.__shot("third-person")))) throw new Error("third-person shot unavailable");
+    const b = await page.evaluate(() => window.__bubble());
+    if (!b || !b.visible) throw new Error("the bubble is not shown: " + JSON.stringify(b));
+    await page.screenshot({ path: path.join(out, "third-person-bubble.png") });
+    console.log("shot third-person-bubble");
+  });
   // 排排站视图（?lineup=1）：自己的页面，机位名单也由该页面报告（lineup = 全部资产，lineup-detail = M2a 的六件小资产，其余几张 lineup-* = M2b / M2c 的各组，avatar-* = M3 的小人）
   await withPage(server.url + "/?lineup=1", async ({ page }) => {
     for (const name of await page.evaluate(() => window.__shotNames())) {

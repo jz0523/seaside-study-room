@@ -96,6 +96,6 @@ export const LINEUP_LOOKS: readonly AvatarSpec[] = [
   { hair: 3, hairColor: 2, skin: 2, top: 3, bottom: 5, acc: ["headphones"] },
   { hair: 4, hairColor: 3, skin: 3, top: 2, bottom: 4, acc: ["glasses", "headphones"] },
   { hair: 5, hairColor: 4, skin: 1, top: 5, bottom: 3, acc: [] },
-  { hair: 0, hairColor: 1, skin: 2, top: 6, bottom: 0, acc: ["beanie", "headphones"] },
+  { hair: 0, hairColor: 1, skin: 2, top: 6, bottom: 0, acc: ["headphones", "beanie"] },
   { hair: 5, hairColor: 0, skin: 0, top: 4, bottom: 1, acc: ["glasses", "beanie"] },
 ];

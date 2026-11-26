@@ -597,7 +597,7 @@ describe("the player's avatar follows the real PlayerController", () => {
     expect(fallback.real).toBe(false);
     fallback.update(p.state, DIMS.eyeStand, true, DT);
     expect(fallback.group.position.x).toBe(p.state.pos.x);
-    expect(fallback.info()).toEqual({ real: false, clip: null, time: 0, look: null });
+    expect(fallback.info()).toEqual({ real: false, clip: null, time: 0, look: null, spec: null, cup: false });
     fallback.freeze(p.state, DIMS.eyeStand, false);
     expect(fallback.group.visible).toBe(false);
   });

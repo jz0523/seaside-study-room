@@ -191,7 +191,11 @@ describe("the accessories", () => {
     const cream = box(positions(assets.wear.acc.beanie, "cream"));
     expect(knit.max.y).toBeGreaterThan(manifest.head.y1 + 0.02);
     expect(cream.max.y).toBeGreaterThan(knit.max.y); // 绒球在最上面
-    expect(cream.min.y).toBeGreaterThan(W.eye.top + BANGS_CLEAR); // 翻边不压到眼睛
+    // 翻边不压到眼睛：两只眼睛正前方那一条（和刘海同一个取法）里的翻边在眼睛上沿 1.5 cm 以上；后面的帽檐本来就低到后脑勺下半
+    const e = W.eye;
+    const brimFront = positions(assets.wear.acc.beanie, "cream").filter((p) => Math.abs(p.x) < e.x + e.rx + 0.01 && p.z > 0.12);
+    expect(brimFront.length).toBeGreaterThan(0);
+    expect(Math.min(...brimFront.map((p) => p.y))).toBeGreaterThan(e.top + BANGS_CLEAR);
     expect(cream.min.y).toBeLessThan(knit.min.y);
     HAIR_STYLES.forEach((name, i) => {
       if (name === "ponytail" || name === "twinTails") return; // 这两款的发束从帽子里穿出来
@@ -309,8 +313,10 @@ describe("runtime: the tea cup", () => {
     a.headMount.add(mouth);
     a.group.updateMatrixWorld(true);
     const rim = new THREE.Vector3(0, W.cup.rim, 0).applyMatrix4(cup.matrixWorld);
-    expect(rim.distanceTo(mouth.getWorldPosition(new THREE.Vector3()))).toBeLessThan(0.08);
-    expect(rim.y).toBeGreaterThan(1.0);
+    const mouthAt = mouth.getWorldPosition(new THREE.Vector3());
+    expect(rim.distanceTo(mouthAt)).toBeLessThan(0.08);
+    expect(Math.abs(rim.y - mouthAt.y)).toBeLessThan(0.02); // 杯口在嘴的高度（喝的时候头略低，嘴在 1.0 m 上下）
+    expect(rim.z - mouthAt.z).toBeGreaterThan(0.02); // 在嘴前面，不插进脸里
     // 转身：杯子跟着转（仍然是正的）
     a.group.rotation.y = Math.PI / 2;
     a.still("drink");

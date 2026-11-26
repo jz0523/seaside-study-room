@@ -128,7 +128,7 @@ const smoothstep = (a: number, b: number, x: number) => {
 
 /**
  * 把耳机放大到戴得上：x 方向整体乘 sx（耳罩贴到头发外面）；耳罩上沿以上的部分沿竖直方向拉高（头梁绕过头顶的头发）——
- * y' = y + (sy − 1)(y − 耳朵的高度) × w，w 从耳罩的 0.8 倍半径处的 0 过渡到 1.5 倍处的 1（耳罩本身不变形）。返回新的几何体。
+ * y' = y + (sy − 1)(y − 耳朵的高度) × w，w 从耳罩上沿（1 倍半径）处的 0 过渡到 1.6 倍处的 1（耳罩本身不变形）。返回新的几何体。
  * blender/build_avatar.py 的 fit_headphones 是同一个式子（预览图用）。
  */
 export function fitHeadphones(source: THREE.BufferGeometry, fit: Pick<HeadphoneFit, "ear" | "cupRadius">, sx: number, sy: number): THREE.BufferGeometry {
@@ -138,7 +138,7 @@ export function fitHeadphones(source: THREE.BufferGeometry, fit: Pick<HeadphoneF
   for (let i = 0; i < p.count; i++) {
     const y = p.getY(i);
     p.setX(i, p.getX(i) * sx);
-    p.setY(i, y + (sy - 1) * (y - y0) * smoothstep(y0 + fit.cupRadius * 0.8, y0 + fit.cupRadius * 1.5, y));
+    p.setY(i, y + (sy - 1) * (y - y0) * smoothstep(y0 + fit.cupRadius, y0 + fit.cupRadius * 1.6, y));
   }
   p.needsUpdate = true;
   return g;

@@ -849,6 +849,59 @@ try {
       });
       check(frozen.a.clip === "write" && frozen.h1 === frozen.h2, `?pose=write: __shot freezes the clip (clip ${frozen.a.clip} at ${frozen.a.time} s, hashes ${frozen.h1} / ${frozen.h2})`);
     });
+    // M3 批次 C：?look=（外观）、?pose=drink（手里的茶杯）、?bubble=（头顶气泡）。气泡跟着头顶走、第一人称里不显示自己的、长文字截断、拿掉后 DOM 里没有、冻结后位置确定
+    await withPage(server.url + "/?look=3.2.1.4.0.gh&pose=drink&bubble=" + encodeURIComponent("专注中"), async ({ page }) => {
+      console.log("\nLook, cup and bubble (?look=3.2.1.4.0.gh&pose=drink&bubble=专注中)");
+      const frames = (n) => page.evaluate((k) => new Promise((r) => { const f = (i) => (i ? requestAnimationFrame(() => f(i - 1)) : r()); f(k); }), n);
+      await frames(3);
+      const a = await page.evaluate(() => window.__avatar());
+      const want = { hair: 3, hairColor: 2, skin: 1, top: 4, bottom: 0, acc: ["glasses", "headphones"] };
+      check(a.real === true && JSON.stringify(a.spec) === JSON.stringify(want), `?look= dresses the player (spec ${JSON.stringify(a.spec)})`);
+      // 真实的 V 键切到第一人称（还没冻结）：自己的小人隐藏，气泡跟着隐藏；切回来又出现
+      const live = await page.evaluate(() => window.__bubble());
+      check(live !== null && live.visible === true, `third person (live): the bubble is shown (${JSON.stringify(live)})`);
+      await page.keyboard.press("KeyV");
+      await page.waitForTimeout(700);
+      const first = await page.evaluate(() => ({ b: window.__bubble(), v: window.__state().avatarVisible, m: window.__state().mode }));
+      check(first.m === "first" && first.v === false && first.b?.visible === false, `first person (V): the own bubble is hidden (mode ${first.m}, avatarVisible ${first.v}, bubble ${JSON.stringify(first.b)})`);
+      await page.keyboard.press("KeyV");
+      await page.waitForTimeout(700);
+      const third = await page.evaluate(() => ({ b: window.__bubble(), m: window.__state().mode }));
+      check(third.m === "third" && third.b?.visible === true, `back in third person the bubble shows again (mode ${third.m}, bubble ${JSON.stringify(third.b)})`);
+      await page.evaluate(() => window.__shot("third-person"));
+      const held = await page.evaluate(() => window.__avatar());
+      check(held.clip === "drink" && held.cup === true, `?pose=drink: the cup is in the hand at the drink's still frame (clip ${held.clip}, cup ${held.cup})`);
+      const b1 = await page.evaluate(() => window.__bubble());
+      const s = await page.evaluate(() => window.__state());
+      const feet = await page.evaluate((p) => window.__project(p), [s.x, 0, s.z]);
+      const head = await page.evaluate((p) => window.__project(p), [s.x, 1.4, s.z]);
+      check(b1 !== null && b1.text === "专注中" && b1.visible === true, `?bubble= hangs a visible bubble over the player (${JSON.stringify(b1)})`);
+      check(b1 !== null && b1.y < head.y && head.y - b1.y < 120 && Math.abs(b1.x - head.x) < 40 && feet.y > head.y, `the bubble's tail is just above the head on screen (tail ${b1?.x}, ${b1?.y}; head ${f2(head.x)}, ${f2(head.y)})`);
+      const box = await page.evaluate(() => {
+        const el = document.querySelector('[data-testid="bubble-player"]');
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return { left: r.left, right: r.right, bottom: r.bottom, vis: getComputedStyle(el).visibility, text: el.textContent };
+      });
+      check(box !== null && box.vis === "visible" && box.text === "专注中" && box.bottom < b1.y && b1.y - box.bottom < 12 && box.left < b1.x && box.right > b1.x, `the bubble element sits centred over its tail (${JSON.stringify(box)})`);
+      const again = await page.evaluate(async () => {
+        await new Promise((r) => setTimeout(r, 200));
+        window.__shot("third-person");
+        return window.__bubble();
+      });
+      check(again !== null && again.x === b1.x && again.y === b1.y, `after a second freeze the bubble is at the same place (${again?.x}, ${again?.y})`);
+      // 坐着的第一人称机位：自己的小人隐藏，气泡也不显示
+      await page.evaluate(() => window.__shot("seated-window"));
+      const fp = await page.evaluate(() => ({ b: window.__bubble(), v: window.__state().avatarVisible }));
+      check(fp.v === false && fp.b !== null && fp.b.visible === false, `in a first-person shot the own bubble is hidden (avatarVisible ${fp.v}, bubble ${JSON.stringify(fp.b)})`);
+      await page.evaluate(() => window.__shot("third-person"));
+      await page.evaluate(() => window.__setBubble("一二三四五六七八九十一二三四"));
+      const long = await page.evaluate(() => window.__bubble());
+      check(long !== null && long.text === "一二三四五六七八九十一…" && long.visible === true, `a long text is cut to 11 characters and an ellipsis (${long?.text})`);
+      await page.evaluate(() => window.__setBubble(null));
+      const gone = await page.evaluate(() => ({ b: window.__bubble(), n: document.querySelectorAll(".bubble").length }));
+      check(gone.b === null && gone.n === 0, `setBubble(null) removes the bubble (state ${JSON.stringify(gone.b)}, ${gone.n} elements)`);
+    });
     // 没有错误：withPage 在 fn 之后若收集到页面错误会抛出
     check(true, "no page errors or console errors/warnings");
   } catch (e) {
