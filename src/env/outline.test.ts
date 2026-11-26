@@ -36,14 +36,21 @@ describe("outline", () => {
     expect((hull.material as THREE.Material).side).toBe(THREE.BackSide);
     expect(hull.geometry.getAttribute("outlineNormal").count).toBe(hull.geometry.getAttribute("position").count);
   });
-  it("thins with distance: full width up to 4 m, half width from 9 m, smooth in between, and the shader uses the same constants", () => {
+  it("thins with distance: full width up to 4 m, 0.3 of it from 10 m, smooth in between (lighter than the old half-at-9-m curve beyond 7 m), and the shader uses the same constants", () => {
     expect(outlineDistanceScale(0.5)).toBe(1);
     expect(outlineDistanceScale(4)).toBe(1);
-    expect(outlineDistanceScale(9)).toBeCloseTo(0.5, 12);
-    expect(outlineDistanceScale(30)).toBeCloseTo(0.5, 12);
-    expect(outlineDistanceScale(6.5)).toBeCloseTo(0.75, 12);
+    expect(outlineDistanceScale(10)).toBeCloseTo(0.3, 12);
+    expect(outlineDistanceScale(30)).toBeCloseTo(0.3, 12);
+    expect(outlineDistanceScale(7)).toBeCloseTo(0.65, 12);
+    // 6–7 m 外比原来的曲线（near 4、far 9、最细 0.5）轻
+    const old = (d: number) => {
+      const t = Math.min(1, Math.max(0, (d - 4) / 5));
+      return 1 - 0.5 * (t * t * (3 - 2 * t));
+    };
+    for (const d of [7, 8, 9, 10, 12]) expect(outlineDistanceScale(d), `at ${d} m`).toBeLessThan(old(d));
+    expect(outlineDistanceScale(9)).toBeLessThan(0.4);
     let prev = 1;
-    for (let d = 4; d <= 9; d += 0.25) {
+    for (let d = 4; d <= 10; d += 0.25) {
       const v = outlineDistanceScale(d);
       expect(v).toBeLessThanOrEqual(prev + 1e-12);
       prev = v;

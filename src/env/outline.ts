@@ -9,8 +9,9 @@ export const OUTLINE_MAX_WORLD = 0.03;
 /**
  * 描边随距离变细：视空间深度 ≤ near 时宽度系数 1，≥ far 时 minScale，之间按 smoothstep。
  * 远处的椅子有 7 根细杆、每根两条墨线，不变细就融成一团暗色。上面的世界尺寸上限照旧生效（取两者较小）。
+ * M2b：原来是"9 m 处减到一半"，6–7 m 外的小物件（椅腿、细杆）墨线仍然偏重；改成一直减到 10 m 处的 0.3 倍（6.5 m 处约 0.74，原来 0.75；9 m 处约 0.35，原来 0.5）。
  */
-export const OUTLINE_FADE = { near: 4, far: 9, minScale: 0.5 } as const;
+export const OUTLINE_FADE = { near: 4, far: 10, minScale: 0.3 } as const;
 /** 与着色器里的同一条曲线（测试用）。 */
 export function outlineDistanceScale(depth: number): number {
   const t = Math.min(1, Math.max(0, (depth - OUTLINE_FADE.near) / (OUTLINE_FADE.far - OUTLINE_FADE.near)));
