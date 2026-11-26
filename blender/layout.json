@@ -17,6 +17,45 @@
     "floorMin": -3,
     "centerX": 11.5
   },
+  "shelf": {
+    "bay": 1.35,
+    "depth": 0.45,
+    "height": 3.4,
+    "side": 0.04,
+    "back": 0.025,
+    "board": 0.035,
+    "cabinetTop": 0.86,
+    "levels": [
+      0.9,
+      1.38,
+      1.86,
+      2.34,
+      2.82
+    ],
+    "cornice": 0.12,
+    "row": {
+      "width": 1.24,
+      "depth": 0.2,
+      "setback": 0.04
+    }
+  },
+  "boards": {
+    "counterTop": {
+      "z0": 9.25,
+      "depth": 0.6500000000000004
+    },
+    "counterPanel": {
+      "x0": 0.8600000000000001,
+      "pitch": 0.3,
+      "inset": 0.06
+    },
+    "tableTop": {
+      "z0": 4.45,
+      "depth": 1.1,
+      "rows": 5
+    }
+  },
+  "chairWindsorTop": 0.86,
   "rooms": [
     {
       "id": "library",
@@ -305,7 +344,7 @@
         "x1": 13.6,
         "z1": 0.55
       },
-      "height": 3.5
+      "height": 3.4
     },
     {
       "id": "bookshelf-west",
@@ -316,7 +355,29 @@
         "x1": 0.55,
         "z1": 1.9
       },
-      "height": 3.5
+      "height": 3.4
+    },
+    {
+      "id": "plant-monstera",
+      "kind": "planter",
+      "rect": {
+        "x0": 0.25,
+        "z0": 4.65,
+        "x1": 0.75,
+        "z1": 5.15
+      },
+      "height": 1.3
+    },
+    {
+      "id": "ladder",
+      "kind": "shelf",
+      "rect": {
+        "x0": 6.65,
+        "z0": 0.55,
+        "x1": 7.15,
+        "z1": 1.15
+      },
+      "height": 2.6
     },
     {
       "id": "tea-counter",

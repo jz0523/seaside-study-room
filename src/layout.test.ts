@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { DIMS, LAYOUT, forward, seatById, type Rect } from "./layout";
+import { BOARDS, DIMS, LAYOUT, SHELF, TRIM, forward, seatById, type Rect } from "./layout";
+import { sunlit } from "./env/sun";
 import { buildNav, isFree } from "./nav/nav";
 
 const inside = (r: Rect, x: number, z: number) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1;
@@ -239,5 +240,62 @@ describe("critic round 2 decisions", () => {
     expect(sh.kind).toBe("shelf");
     expect(sh.height).toBeGreaterThanOrEqual(3.4);
     expect(sh.rect).toEqual({ x0: 0.1, z0: 0.55, x1: 0.55, z1: 1.9 });
+  });
+});
+
+describe("M2b: shelf module, table boards, the plant and the ladder", () => {
+  const ob = (id: string) => LAYOUT.obstacles.find((o) => o.id === id)!;
+  const distToRect = (r: Rect, p: { x: number; z: number }) => Math.hypot(Math.max(r.x0 - p.x, p.x - r.x1, 0), Math.max(r.z0 - p.z, p.z - r.z1, 0));
+
+  test("SHELF: the north shelf is 10 bays wide, the west one 1 bay long, both one shelf depth deep and SHELF.height tall, under the ceiling beams", () => {
+    const n = ob("bookshelf");
+    const w = ob("bookshelf-west");
+    expect(n.rect.x1 - n.rect.x0).toBeCloseTo(10 * SHELF.bay, 3);
+    expect(n.rect.z1 - n.rect.z0).toBeCloseTo(SHELF.depth, 3);
+    expect(w.rect.z1 - w.rect.z0).toBeCloseTo(SHELF.bay, 3);
+    expect(w.rect.x1 - w.rect.x0).toBeCloseTo(SHELF.depth, 3);
+    expect(n.height).toBe(SHELF.height);
+    expect(w.height).toBe(SHELF.height);
+    // 梁底 = 天花板 −（梁高 − 埋进天花板的 embed）= 3.44
+    const ceiling = LAYOUT.rooms.find((r) => r.id === "library")!.ceiling!;
+    const beamBottom = ceiling - (TRIM.beam.height - TRIM.embed);
+    expect(beamBottom).toBeCloseTo(3.44, 6);
+    expect(SHELF.height).toBeLessThan(beamBottom);
+  });
+
+  test("SHELF: every level has at least 0.42 m of clear height (to the board above, the top one to the cornice), the cabinet top sits under the first level, and a book row fits a bay", () => {
+    const L = SHELF.levels;
+    for (let i = 0; i + 1 < L.length; i++) expect(L[i + 1]! - SHELF.board - L[i]!, `level ${i}`).toBeGreaterThanOrEqual(0.42 - 1e-9);
+    expect(SHELF.height - SHELF.cornice - L[L.length - 1]!, "top level").toBeGreaterThanOrEqual(0.42 - 1e-9);
+    expect(L[0]! - SHELF.cabinetTop).toBeCloseTo(0.04, 6);
+    expect(SHELF.row.width).toBeLessThanOrEqual(SHELF.bay - 2 * SHELF.side);
+    expect(SHELF.row.depth + SHELF.row.setback).toBeLessThanOrEqual(SHELF.depth - SHELF.back);
+  });
+
+  test("BOARDS.tableTop comes from table-a's rectangle, and table-b spans the same z (one z0 serves both)", () => {
+    const a = ob("table-a").rect;
+    const b = ob("table-b").rect;
+    expect(BOARDS.tableTop.z0).toBe(a.z0);
+    expect(BOARDS.tableTop.depth).toBeCloseTo(a.z1 - a.z0, 9);
+    expect(BOARDS.tableTop.rows).toBe(5);
+    expect(b.z0).toBe(a.z0);
+    expect(b.z1).toBe(a.z1);
+  });
+
+  test("the monstera and the ladder keep 0.6 m from every seat and clear of every approach; the monstera stands out of the sun over its whole height", () => {
+    for (const id of ["plant-monstera", "ladder"]) {
+      const o = ob(id);
+      expect(o, id).toBeDefined();
+      for (const s of LAYOUT.seats) {
+        expect(distToRect(o.rect, s.pos), `${id} vs seat ${s.id}`).toBeGreaterThanOrEqual(0.6);
+        expect(distToRect(o.rect, s.approach), `${id} vs approach ${s.id}`).toBeGreaterThanOrEqual(DIMS.playerRadius + 0.1);
+      }
+    }
+    const m = ob("plant-monstera");
+    const r = m.rect;
+    const pts = [[r.x0, r.z0], [r.x1, r.z0], [r.x0, r.z1], [r.x1, r.z1], [(r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2]] as const;
+    for (const [x, z] of pts) for (let y = 0; y <= m.height + 1e-9; y += 0.1) expect(sunlit(LAYOUT, { x, y, z }), `${x},${y.toFixed(1)},${z}`).toBe(false);
+    // 梯子靠着北墙的书架（矩形的北沿 = 书架正面）
+    expect(ob("ladder").rect.z0).toBe(ob("bookshelf").rect.z1);
   });
 });

@@ -2,7 +2,7 @@
 // 尺寸读磁盘上的 manifest（资产的真实包围盒），位置读 LAYOUT；不写死任何 x 坐标。
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { DIMS, LAYOUT, TRIM, VASE_SEAT_MIN, type Decor, type Opening, type Rect, type Seat } from "../layout";
+import { CHAIR_WINDSOR_TOP, DIMS, LAYOUT, LIB_DECOR_M2B, SHELF, TRIM, VASE_SEAT_MIN, forward, type Decor, type Opening, type Rect, type Seat } from "../layout";
 import { projectToFrame, rayThroughFrame, sceneProbes } from "../app/probes";
 import { shotPose } from "../app/shots";
 import { buildNav } from "../nav/nav";
@@ -181,6 +181,90 @@ describe("decor (window wall)", () => {
         }
       }
     }
+  });
+});
+
+// M2b 的图书馆摆件（LIB_DECOR_M2B：Task 7 并进 LAYOUT.decor 之前先在这里单独测）和看海规则
+describe("M2b library decor and the sea-view rules", () => {
+  const items = LIB_DECOR_M2B;
+  const ob = (id: string) => LAYOUT.obstacles.find((o) => o.id === id)!;
+  /** 还没建模的资产的计划高度（m）；资产进了 manifest 之后以 manifest 为准。 */
+  const PLANNED_HEIGHT: Record<string, number> = { book_open: 0.05, sconce_wall: 0.3 };
+  const tallness = (d: Decor) => (MANIFEST[d.asset] ? height(d) : PLANNED_HEIGHT[d.asset]!);
+  const tableSeats = LAYOUT.seats.filter((s) => s.group === "tblA" || s.group === "tblB");
+
+  it("counts and ids: 2 lamps, 1 vase, 2 book stacks (one on the side table), 2 open books, 4 sconces; ids unique and disjoint from LAYOUT.decor", () => {
+    const n = (asset: string) => items.filter((d) => d.asset === asset).length;
+    expect([n("lamp_brass"), n("vase_hydrangea"), n("book_stack"), n("book_open"), n("sconce_wall")]).toEqual([2, 1, 2, 2, 4]);
+    expect(items).toHaveLength(11);
+    const ids = [...LAYOUT.decor, ...items].map((d) => d.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const d of items) expect(tallness(d), d.asset).toBeGreaterThan(0);
+  });
+
+  it("table items stand on their table (inside its rectangle with 0.1 m to spare, at its height); lamp and vase / books on the centre line; the side-table books at its centre; sconces on the north shelf's face at bay seams 2 / 4 / 6 / 8", () => {
+    for (const id of ["table-a", "table-b"]) {
+      const t = ob(id);
+      const mine = items.filter((d) => d.id.startsWith(id + "-"));
+      expect(mine, id).toHaveLength(3);
+      for (const d of mine) {
+        expect(d.y, d.id).toBe(t.height);
+        expect(d.pos.x - t.rect.x0, d.id).toBeGreaterThanOrEqual(0.1);
+        expect(t.rect.x1 - d.pos.x, d.id).toBeGreaterThanOrEqual(0.1);
+        expect(d.pos.z - t.rect.z0, d.id).toBeGreaterThanOrEqual(0.1);
+        expect(t.rect.z1 - d.pos.z, d.id).toBeGreaterThanOrEqual(0.1);
+      }
+      for (const d of mine.filter((q) => q.asset !== "book_open")) expect(d.pos.z, d.id).toBeCloseTo((t.rect.z0 + t.rect.z1) / 2, 6);
+    }
+    const st = ob("side-table");
+    const sb = items.find((d) => d.id === "side-table-books")!;
+    expect(sb.y).toBe(st.height);
+    expect(sb.pos).toEqual({ x: (st.rect.x0 + st.rect.x1) / 2, z: (st.rect.z0 + st.rect.z1) / 2 });
+    const shelf = ob("bookshelf");
+    const sconces = items.filter((d) => d.asset === "sconce_wall");
+    expect(sconces.map((d) => d.pos.x)).toEqual([2, 4, 6, 8].map((k) => Math.round((shelf.rect.x0 + SHELF.bay * k) * 100) / 100));
+    for (const d of sconces) {
+      expect(d.pos.z, d.id).toBe(shelf.rect.z1);
+      expect(d.yaw, d.id).toBe(0);
+      expect(d.y, d.id).toBeGreaterThan(SHELF.levels[2]!);
+      expect(d.y, d.id).toBeLessThan(shelf.height);
+    }
+  });
+
+  it("sea view 1: from every north-side long-table seat, the sight line to the top of the south window sill board clears the back of every south-side chair by at least 3 cm", () => {
+    const north = tableSeats.filter((s) => forward(s.yaw).z > 0.5);
+    const southSide = tableSeats.filter((s) => forward(s.yaw).z < -0.5);
+    expect(north).toHaveLength(6);
+    expect(southSide).toHaveLength(6);
+    const wallFace = south.at - DIMS.wallThickness / 2;
+    const sillTop = TRIM.wainscot.top; // 窗台板顶面 = 墙裙压条顶
+    let least = Infinity;
+    for (const e of north) {
+      const eye = e.seatHeight + DIMS.eyeSeatOffset;
+      for (const s of southSide) {
+        const f = forward(s.yaw);
+        const back = { x: s.pos.x - f.x * 0.21, z: s.pos.z - f.z * 0.21 }; // 椅背在座位身后 0.21 m
+        // 水平方向上，眼睛 → 椅背 → 南墙室内面是一条直线；视线从眼高匀降到窗台板顶面
+        const t = (back.z - e.pos.z) / (wallFace - e.pos.z);
+        expect(t, `${e.id} / ${s.id}`).toBeGreaterThan(0);
+        const sight = eye - (eye - sillTop) * t;
+        least = Math.min(least, sight - CHAIR_WINDSOR_TOP);
+        expect(sight - CHAIR_WINDSOR_TOP, `${e.id} over ${s.id}`).toBeGreaterThanOrEqual(0.03);
+      }
+    }
+    expect(least).toBeCloseTo(0.052, 2);
+    // 窗边椅整把低于台面，本来就不在这条视线上
+    expect(CHAIR_WINDSOR_TOP).toBeGreaterThan(DIMS.tableHeight);
+  });
+
+  it("sea view 2: every M2b decor item taller than 0.25 m (table lamps, the vase, the sconces) is at least VASE_SEAT_MIN from every seat; the rule bites for a lamp at the table centre", () => {
+    const tooClose = (list: Decor[]) =>
+      list.flatMap((d) => (tallness(d) > 0.25 ? LAYOUT.seats.filter((s) => Math.hypot(d.pos.x - s.pos.x, d.pos.z - s.pos.z) < VASE_SEAT_MIN).map((s) => `${d.id} vs ${s.id}`) : []));
+    expect(items.filter((d) => tallness(d) > 0.25).length).toBeGreaterThanOrEqual(7);
+    expect(tooClose(items)).toEqual([]);
+    const t = ob("table-a").rect;
+    const centred: Decor = { id: "lamp-centred", asset: "lamp_brass", pos: { x: (t.x0 + t.x1) / 2, z: (t.z0 + t.z1) / 2 }, y: DIMS.tableHeight, yaw: 0 };
+    expect(tooClose([centred]).length).toBeGreaterThan(0);
   });
 });
 

@@ -305,6 +305,14 @@ const restSeats = [
 
 /** 窗边台面（obstacle counter-window 的矩形）：装饰物的位置都由它和 lib-s 的开口推出。 */
 const LIB_COUNTER = rect(0.8, 9.25, 13.2, 9.9);
+/** 两张长桌和阅读角边桌的矩形（obstacles table-a / table-b / side-table）：桌面板和桌上摆件的位置由它们推出。 */
+const LIB_TABLE_A = rect(2.8, 4.45, 6.4, 5.55);
+const LIB_TABLE_B = rect(7.6, 4.45, 11.2, 5.55);
+const LIB_SIDE_TABLE = rect(1.9, 2.25, 2.5, 2.85);
+const SIDE_TABLE_HEIGHT = 0.5;
+/** 北墙书架 / 西墙书架的矩形（obstacles bookshelf / bookshelf-west）：宽 = 10 × SHELF.bay、长 = SHELF.bay、进深 = SHELF.depth（layout.test.ts 核对）。 */
+const LIB_SHELF_N = rect(0.1, 0.1, 13.6, 0.55);
+const LIB_SHELF_W = rect(0.1, 0.55, 0.55, 1.9);
 
 /**
  * 窗边台面和柜台背板上"板"的世界坐标原点（env/cel.ts 的 counter / vboards 变体读它；板缝和资产里的几何对齐）：
@@ -314,7 +322,35 @@ const LIB_COUNTER = rect(0.8, 9.25, 13.2, 9.9);
 export const BOARDS = {
   counterTop: { z0: LIB_COUNTER.z0, depth: LIB_COUNTER.z1 - LIB_COUNTER.z0 },
   counterPanel: { x0: LIB_COUNTER.x0 + 0.06, pitch: 0.3, inset: 0.06 },
+  /** 两张长桌的桌面：rows 条通长的板（沿 x，没有端缝），板行从桌子矩形的北沿 z0 起量，行宽 = depth / rows。两张桌子的 z 范围相同，所以一个 z0 够用（env/cel.ts 的 tabletop 变体读它）。 */
+  tableTop: { z0: LIB_TABLE_A.z0, depth: r2(LIB_TABLE_A.z1 - LIB_TABLE_A.z0), rows: 5 },
 };
+
+/**
+ * 书架（图书馆北墙整面 + 西墙一跨）：一跨一件资产（bookshelf_bay），跨宽 = 模数。
+ * 北墙障碍物 bookshelf 宽 13.5 m = 10 跨；西墙 bookshelf-west 长 1.35 m = 1 跨（转 90°）。
+ * 高度 3.40：天花梁底面在 3.44（TRIM.beam），书架顶不碰梁。
+ * levels = 每层层板的顶面高度（书和摆件的 y）；最下面是带门的矮柜（0 – cabinetTop），台口顶面 = levels[0]。
+ */
+export const SHELF = {
+  bay: 1.35,
+  depth: 0.45,
+  height: 3.4,
+  side: 0.04, // 每跨两侧立板的厚度
+  back: 0.025, // 背板厚
+  board: 0.035, // 层板厚
+  cabinetTop: 0.86,
+  levels: [0.9, 1.38, 1.86, 2.34, 2.82],
+  cornice: 0.12, // 顶上的檐口高
+  /** 书排：最宽、最深、书的前口离层板前沿多远。 */
+  row: { width: 1.24, depth: 0.2, setback: 0.04 },
+} as const;
+
+/**
+ * 长桌椅（chair_windsor）椅背顶的高度上限（m）：长桌北侧座位朝海看时，对面那把椅子的椅背不许够到"窗台板顶面"那条视线
+ * （world/decor.test.ts 的看海规则）；资产门核对资产确实不高于它。
+ */
+export const CHAIR_WINDSOR_TOP = 0.86;
 
 /**
  * 窗边墙的摆件（台灯、花瓶、书、窗帘）：x 全部由 lib-s 的窗洞推出，不写死。
@@ -364,6 +400,37 @@ const libDecor = (): Decor[] => {
   return out;
 };
 
+/**
+ * M2b 的图书馆摆件（长桌上、边桌上、书架立板上的壁灯）。Task 7 把它并进 LAYOUT.decor（现在不并：book_open / sconce_wall 的资产还不存在，
+ * world/placements.ts 对未知资产会抛错）；world/decor.test.ts 直接测这个列表。
+ *   桌上（y = 桌面高度）：每张桌子在中心 x − 0.6 放一盏灯、+ 0.6 放一摞书（table-a）或一瓶花（table-b），都在桌子中线上：
+ *     离最近的座位 hypot(0.6, 0.95) = 1.12 m ≥ VASE_SEAT_MIN；再在 + 1.5、偏北（z 4.75）放一本摊开的书。
+ *   边桌上：一摞书，在边桌中心。
+ *   壁灯：北墙书架第 2 / 4 / 6 / 8 条跨缝的立板正面（x = 书架 x0 + SHELF.bay × k，z = 书架正面），y = 2.0，朝南（yaw 0）。
+ * 梯子不是摆件：它取代障碍物 ladder（摆在矩形中心、yaw 0）。书架层板上的东西（书排、画框、垂叶绿植）不在布局里，由运行时从 SHELF 和书架矩形生成。
+ */
+const TABLE_DECOR_DX = 0.6;
+const TABLE_OPEN_BOOK = { dx: 1.5, z: 4.75, yaws: [0.2, -0.15] };
+const SCONCE = { y: 2.0, seams: [2, 4, 6, 8] };
+const libDecorM2b = (): Decor[] => {
+  const out: Decor[] = [];
+  const y = DIMS.tableHeight;
+  ([["table-a", LIB_TABLE_A, "book_stack", "books"], ["table-b", LIB_TABLE_B, "vase_hydrangea", "vase"]] as const).forEach(([id, t, asset, tag], i) => {
+    const cx = (t.x0 + t.x1) / 2;
+    const cz = r2((t.z0 + t.z1) / 2);
+    out.push({ id: `${id}-lamp`, asset: "lamp_brass", pos: { x: r2(cx - TABLE_DECOR_DX), z: cz }, y, yaw: 0 });
+    out.push({ id: `${id}-${tag}`, asset, pos: { x: r2(cx + TABLE_DECOR_DX), z: cz }, y, yaw: 0 });
+    out.push({ id: `${id}-open`, asset: "book_open", pos: { x: r2(cx + TABLE_OPEN_BOOK.dx), z: TABLE_OPEN_BOOK.z }, y, yaw: TABLE_OPEN_BOOK.yaws[i]! });
+  });
+  const st = LIB_SIDE_TABLE;
+  out.push({ id: "side-table-books", asset: "book_stack", pos: { x: r2((st.x0 + st.x1) / 2), z: r2((st.z0 + st.z1) / 2) }, y: SIDE_TABLE_HEIGHT, yaw: 0 });
+  SCONCE.seams.forEach((k, i) => {
+    out.push({ id: `sconce-${i + 1}`, asset: "sconce_wall", pos: { x: r2(LIB_SHELF_N.x0 + SHELF.bay * k), z: LIB_SHELF_N.z1 }, y: SCONCE.y, yaw: 0 });
+  });
+  return out;
+};
+export const LIB_DECOR_M2B: Decor[] = libDecorM2b();
+
 const lounger = (id: string, x: number): Obstacle => ({ id, kind: "lounger", rect: rect(x - 0.35, 7.5, x + 0.35, 9.4), height: 0.35 });
 
 export const LAYOUT: Layout = {
@@ -386,11 +453,14 @@ export const LAYOUT: Layout = {
   // 椅子、凳子、豆袋故意不算障碍物：玩家走到 seat.approach，可以穿过空椅子。
   obstacles: [
     { id: "counter-window", kind: "counter", rect: LIB_COUNTER, height: DIMS.tableHeight },
-    { id: "table-a", kind: "table", rect: rect(2.8, 4.45, 6.4, 5.55), height: DIMS.tableHeight },
-    { id: "table-b", kind: "table", rect: rect(7.6, 4.45, 11.2, 5.55), height: DIMS.tableHeight },
-    { id: "side-table", kind: "table", rect: rect(1.9, 2.25, 2.5, 2.85), height: 0.5 },
-    { id: "bookshelf", kind: "shelf", rect: rect(0.1, 0.1, 13.6, 0.55), height: 3.5 },
-    { id: "bookshelf-west", kind: "shelf", rect: rect(0.1, 0.55, 0.55, 1.9), height: 3.5 },
+    { id: "table-a", kind: "table", rect: LIB_TABLE_A, height: DIMS.tableHeight },
+    { id: "table-b", kind: "table", rect: LIB_TABLE_B, height: DIMS.tableHeight },
+    { id: "side-table", kind: "table", rect: LIB_SIDE_TABLE, height: SIDE_TABLE_HEIGHT },
+    { id: "bookshelf", kind: "shelf", rect: LIB_SHELF_N, height: SHELF.height },
+    { id: "bookshelf-west", kind: "shelf", rect: LIB_SHELF_W, height: SHELF.height },
+    // 龟背竹：西墙边、地板光斑北缘（z = 5.75）以北——叶子薄、不投影，所以不放在阳光里。梯子：靠在两张长桌之间过道尽头的书架上。
+    { id: "plant-monstera", kind: "planter", rect: rect(0.25, 4.65, 0.75, 5.15), height: 1.3 },
+    { id: "ladder", kind: "shelf", rect: rect(6.65, 0.55, 7.15, 1.15), height: 2.6 },
     { id: "tea-counter", kind: "counter", rect: rect(15, 0.1, 18, 0.7), height: 0.9 },
     { id: "sofa-a", kind: "sofa", rect: rect(18.1, 0.2, 20.1, 1.1), height: 0.75 },
     { id: "sofa-b", kind: "sofa", rect: rect(14.2, 1.2, 15.1, 3.2), height: 0.75 },
