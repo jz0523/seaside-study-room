@@ -1096,6 +1096,318 @@ def plant_monstera():
     return parts
 
 
+# ── M2c 批次 A：休息室 ──
+
+def _splayed_legs(top_x, top_y, top_z, splay, r_bot=0.016, r_top=0.024, verts=8, slot="woodHoney"):
+    """四条外撇的锥形圆腿（kit.rod：侧面平滑、每条 28 个三角面，没有车削珠节——吧台凳和茶几用）。腿顶的轴心在 (±top_x, ±top_y, top_z)，
+    向下在 x、y 两个方向各外撇 splay 度；最低的边沿落在 z = 0。高度 z 处腿心离轴线的距离（每个方向）= top + (top_z - z) * tan(splay)。零件名 leg0–3。"""
+    tn = math.tan(math.radians(splay))
+    parts = []
+    for i, (sx, sy) in enumerate([(-1, -1), (1, -1), (-1, 1), (1, 1)]):
+        leg = kit.rod(f"leg{i}", (sx * (top_x + top_z * tn), sy * (top_y + top_z * tn), 0), (sx * top_x, sy * top_y, top_z), r_bot, slot, verts=verts, radius_top=r_top)
+        kit.centre([leg], x=False, y=False, floor=True)
+        parts.append(leg)
+    return parts
+
+@builder("sofa_two", seat_y=kit.seat_height("sofa"))
+def sofa_two():
+    """休息室的双人沙发（占地读布局的 sofa-a：2.0 × 0.9，高 0.75）：亚麻色的座、靠背、两个卷边扶手（和阅读角扶手椅同一种做法：扶手落到座的底面，
+    座夹在两个扶手之间）+ 两块奶油色坐垫（cushion / cushionR，顶面 = 座高 0.38，中间一道 2 cm 的缝）+ 两只靠枕（海青、珊瑚）+ 六只木脚。
+    坐的人面朝 -Y，靠背在 +Y；背面和侧面都是整块的面（玩家会从门口走过来看到）。"""
+    w, d, h = kit.obstacle("sofa-a")
+    seat = kit.seat_height("sofa")
+    hw = w / 2
+    xa = hw - 0.105                                    # 扶手盒中心：x 0.805–0.985；卷边的外侧到 0.99
+    xb = xa - 0.09 + 0.025                             # 座 / 靠背的半宽：两侧各埋进扶手 2.5 cm
+    parts = [kit.rbox("back", (2 * xb, 0.20, 0.54), (0, 0.32, h - 0.285), "linen", bevel=0.06, segments=3, rot=(-6, 0, 0))]  # 向后仰 6°：顶约 0.744
+    parts.append(kit.rbox("base", (2 * xb, 0.84, 0.20), (0, 0, 0.18), "linen", bevel=0.03, segments=2))                    # 0.08–0.28
+    for i, sx in enumerate((-1, 1)):
+        parts.append(kit.rbox(f"arm{i}", (0.18, 0.87, 0.44), (sx * xa, -0.005, 0.30), "linen", bevel=0.045, segments=2))    # z 0.08–0.52
+        parts.append(kit.cyl(f"armRoll{i}", 0.095, 0.86, (sx * xa, -0.012, 0.50), "linen", verts=12, bevel=0.03, rot=(90, 0, 0)))  # 卷边：顶 0.595
+        # 坐垫：x 0.01–0.825（埋进扶手 2 cm），y -0.435–0.24（埋进靠背 ≥ 2.7 cm），z 0.24–seat（埋进座 4 cm）
+        parts.append(kit.rbox("cushion" if sx < 0 else "cushionR", (0.815, 0.675, 0.14), (sx * 0.4175, -0.0975, seat - 0.07), "fabricCream", bevel=0.05, segments=3))
+    # 靠枕：斜靠在靠背和扶手的夹角里，下沿沉进坐垫约 3 cm
+    parts.append(kit.rbox("pillow0", (0.34, 0.13, 0.34), (-0.57, 0.14, seat + 0.15), "seaCloth", bevel=0.055, segments=3, rot=(-20, 0, 8)))
+    parts.append(kit.rbox("pillow1", (0.31, 0.12, 0.31), (0.59, 0.145, seat + 0.135), "fabricCoral", bevel=0.05, segments=3, rot=(-16, 0, -11)))
+    for i, (fx, fy) in enumerate([(-0.86, -0.34), (0.86, -0.34), (-0.86, 0.34), (0.86, 0.34), (0, -0.34), (0, 0.34)]):
+        parts.append(kit.rod(f"foot{i}", (fx, fy, 0), (fx, fy, 0.12), 0.022, "woodHoney", verts=8, radius_top=0.034))       # 0–0.12：插进座 / 扶手 4 cm
+    kit.centre(parts, x=False)
+    lo, hi = kit.bounds(parts)
+    assert hi.x - lo.x <= w and hi.y - lo.y <= d and hi.z <= h, f"sofa_two: bounds {lo} {hi} exceed the layout's sofa-a box"
+    return parts
+
+
+@builder("beanbag")
+def beanbag():
+    """懒人沙发：一只压扁的水滴，顶上有一个坐出来的窝（窝底 = 座高 0.25，正在原点上方）。后面（+Y）高起来当靠背（0.60），前面的沿只有 0.40。
+    做法：每个方位角一条 (半径, 高度) 的截面线，从底面中心绕到窝底；前、后两条截面按方位角混合。一个零件，全部平滑着色，底面是平的。"""
+    seat = kit.seat_height("bean")
+    back = [(0.0, 0.0), (0.30, 0.0), (0.42, 0.05), (0.45, 0.18), (0.42, 0.36), (0.34, 0.52), (0.25, 0.60), (0.16, 0.54), (0.08, 0.34), (0.0, seat)]
+    front = [(0.0, 0.0), (0.30, 0.0), (0.42, 0.05), (0.45, 0.16), (0.43, 0.27), (0.37, 0.35), (0.28, 0.40), (0.18, 0.36), (0.09, 0.28), (0.0, seat)]
+    per = [1, 1, 1, 2, 2, 2, 2, 2, 1]
+    pb, pf = _smooth_profile(back, per), _smooth_profile(front, per)
+    assert len(pb) == len(pf)
+    steps = 20
+    bm = bmesh.new()
+    rings = []
+    for (rb, zb), (rf, zf) in zip(pb, pf):
+        if rb < 1e-6 and rf < 1e-6:
+            rings.append([bm.verts.new((0.0, 0.0, (zb + zf) / 2))])
+            continue
+        ring = []
+        for i in range(steps):
+            a = 2 * math.pi * i / steps
+            u = 0.5 + 0.5 * math.sin(a)             # 0 = 正前（-Y），1 = 正后（+Y）
+            u = u * u * (3 - 2 * u)
+            r, z = rf + (rb - rf) * u, zf + (zb - zf) * u
+            r *= 1.0 + 0.035 * math.cos(3 * a + 0.6)  # 不是正圆：三道很浅的鼓包（包围盒仍由最大半径 0.45 × 1.035 之内的点决定，下面再量）
+            ring.append(bm.verts.new((r * math.cos(a), r * math.sin(a), max(0.0, z))))
+        rings.append(ring)
+    for a, b in zip(rings, rings[1:]):
+        for i in range(steps):
+            j = (i + 1) % steps
+            if len(a) == 1:
+                bm.faces.new((a[0], b[i], b[j]))
+            elif len(b) == 1:
+                bm.faces.new((a[i], b[0], a[j]))
+            else:
+                bm.faces.new((a[i], b[i], b[j], a[j]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    body = kit.mesh_object("body", bm, "seaCloth", 60.0)
+    # 占地缩到 0.90 × 0.90 以内（鼓包让最大半径略超过 0.45）
+    lo, hi = kit.bounds([body])
+    k = 0.9 / max(hi.x - lo.x, hi.y - lo.y)
+    body.data.transform(Matrix.Diagonal((k, k, 1.0, 1.0)))
+    body.data.update()
+    return kit.centre([body])
+
+
+@builder("stool_bar")
+def stool_bar():
+    """吧台凳：圆木座 + 海青色的薄坐垫（cushion，顶面 = 座高 0.62）+ 四条外撇的锥形腿 + 一圈黄铜脚踏。"""
+    seat = kit.seat_height("stool")
+    parts = [kit.lathe("cushion", [(0, seat - 0.035), (0.150, seat - 0.035), (0.165, seat - 0.025), (0.165, seat - 0.012), (0.150, seat), (0, seat)], "seaCloth", steps=16)]
+    parts.append(kit.lathe("seat", [(0, seat - 0.075), (0.156, seat - 0.075), (0.172, seat - 0.062), (0.172, seat - 0.028), (0.160, seat - 0.015), (0, seat - 0.015)], "woodHoney", steps=16))
+    L, splay, top = seat - 0.05, 7.0, 0.085
+    parts += _splayed_legs(top, top, L, splay, r_bot=0.016, r_top=0.022)   # 腿顶 0.57：插进座板 2.5 cm
+    # 脚踏圈：离地 0.22，穿过四条腿的中心（圆的半径 = 腿心到轴线的距离）；截面直径 2.2 cm
+    zr = 0.22
+    R = (top + (L - zr) * math.tan(math.radians(splay))) * math.sqrt(2)
+    r = 0.011
+    parts.append(kit.lathe("ring", [(R + r * math.cos(a), zr + r * math.sin(a)) for a in (2 * math.pi * k / 5 for k in range(5))], "brass", steps=16, smooth=80.0, loop=True))
+    return parts
+
+
+@builder("bar_counter")
+def bar_counter():
+    """面海的窄吧台（宽、深、高读布局的 bar-counter）：6 cm 厚的台面 + 两端和中间三块立板 + 靠海一侧（-Y = glTF +Z）台面下和离地 15 cm 的两根横档。
+    朝凳子的一侧（+Y = glTF -Z）是敞开的：坐的人的腿伸进去。"""
+    w, d, h = kit.obstacle("bar-counter")
+    th = 0.06
+    parts = [kit.chamfer_box("top", (w, d, th), (0, 0, h - th / 2), "woodHoney", 0.02)]
+    xs = (-(w / 2 - 0.12), 0.0, w / 2 - 0.12)
+    for i, x in enumerate(xs):
+        parts.append(kit.rbox(f"panel{i}", (0.05, d - 0.07, h - th + 0.02), (x, -0.005, (h - th + 0.02) / 2), "woodHoney", bevel=0.006, segments=1))   # 上端插进台面 2 cm
+    span = xs[2] - xs[0]
+    y_rail = -(d / 2 - 0.07)
+    parts.append(kit.rbox("railTop", (span, 0.03, 0.11), (0, y_rail, h - th - 0.035), "woodHoney", bevel=0.004, segments=1))   # 0.80–0.91：上沿插进台面 2 cm，两头埋在端板里
+    parts.append(kit.rbox("railLow", (span, 0.03, 0.06), (0, y_rail, 0.18), "woodHoney", bevel=0.004, segments=1))
+    return parts
+
+
+def _cabinet_doors(n, x0, x1, z0, z1, y_frame, bar=0.07, reveal=0.007, gap=0.006, slot="woodHoney", line_slot="woodDark"):
+    """一排 n 扇平开门（和书架矮柜同一种做法）：门框各一个（_noline，凸出芯板 8 mm、埋进 2 cm）+ 门框后面一层深色的实体"门缝线"（一个零件，_noline + _nocast）+
+    成对的门相邻的边条上各一颗黄铜钮。门洞是 x0–x1、z0–z1，门框正面在 y_frame（芯板的正面在 y_frame + 8 mm，调用者自己建）。返回零件列表。"""
+    parts = []
+    y_panel = y_frame + 0.008
+    pitch = (x1 - x0) / n
+    dw = pitch - gap
+    bm = bmesh.new()
+    def box(xa, xb, za, zb):
+        ya, yb = y_frame + 0.004, y_panel + 0.012
+        bmesh.ops.create_cube(bm, size=1.0, matrix=Matrix.Translation(((xa + xb) / 2, (ya + yb) / 2, (za + zb) / 2)) @ Matrix.Diagonal((xb - xa, yb - ya, zb - za, 1.0)))
+    for i in range(n):
+        cx = x0 + pitch * (i + 0.5)
+        parts.append(kit.frame(kit.noline(f"doorFrame{i}"), dw, z1 - z0, bar, 0.028, (cx, y_frame + 0.014, (z0 + z1) / 2), slot))
+        side = 1 if i % 2 == 0 else -1          # 成对开：偶数扇的钮在右边条上，奇数扇的在左边条上
+        parts.append(kit.blob(kit.nocast(f"knob{i}"), 0.014, (cx + side * (dw / 2 - bar / 2), y_frame - 0.004, z0 + (z1 - z0) * 0.62), "brass", subdiv=1))
+    half = gap / 2 + bar + reveal
+    for i in range(n + 1):                       # 每条门缝一根竖条（两端的只有半根）
+        x = x0 + pitch * i
+        box(max(x - half, x0 - 0.008), min(x + half, x1 + 0.008), z0 - 0.012, z1 + 0.012)
+    box(x0 - 0.008, x1 + 0.008, z1 - bar - reveal, z1 + 0.012)
+    box(x0 - 0.008, x1 + 0.008, z0 - 0.012, z0 + bar + reveal)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    parts.append(kit.mesh_object(kit.nocast(kit.noline("doorLines")), bm, line_slot, 0))
+    return parts
+
+
+@builder("tea_counter")
+def tea_counter():
+    """茶水台（宽、深、高读布局的 tea-counter）：带四扇门的矮柜（门的做法同书架矮柜）+ 退进的深色踢脚 + 4.5 cm 厚、前沿挑出的蜜色台面。
+    正面朝 -Y（glTF +Z，朝房间），背面贴墙（与布局矩形的后沿齐平）。"""
+    w, d, h = kit.obstacle("tea-counter")
+    F = -d / 2
+    th = 0.045
+    y_frame = F + 0.022                       # 门框正面：台面前沿挑出 2.2 cm
+    y_panel = y_frame + 0.008
+    parts = [kit.chamfer_box("top", (w, d, th), (0, 0, h - th / 2), "woodHoney", 0.015, max_seg=0.75)]
+    zb0, zb1 = 0.06, h - th + 0.02            # 柜身：上端插进台面 2 cm
+    parts.append(kit.rbox("body", (w - 0.04, d / 2 - y_panel, zb1 - zb0), (0, (y_panel + d / 2) / 2, (zb0 + zb1) / 2), "woodHoney", bevel=0))
+    parts.append(kit.rbox("kick", (w - 0.12, d - 0.10, 0.10), (0, 0.03, 0.05), "woodDark", bevel=0))   # 0–0.10：比门框退进 5.8 cm，插进柜身 4 cm
+    parts += _cabinet_doors(4, -(w / 2 - 0.06), w / 2 - 0.06, 0.12, h - th - 0.03, y_frame)
+    return parts
+
+
+def _cup_profile(k=1.0):
+    """茶杯的截面（半径, 高度）：实心的旋转体，杯口里面凹下去一截（杯里的"茶面"在 0.75 高处）。k = 整体缩放。"""
+    return [(r * k, z * k) for r, z in [(0, 0), (0.024, 0), (0.037, 0.05), (0.037, 0.056), (0.031, 0.05), (0, 0.042)]]
+
+
+def _cup_handle(name, centre, yaw_deg, z0, slot="ceramic"):
+    """杯把：一条扁带（径向厚 1 cm、宽 2.1 cm，所以包围盒最薄处 ≥ 2 cm，可以投影）弯成的环，两头埋进杯壁。centre = 杯的轴线 (x, y)，z0 = 杯底高度。"""
+    a = math.radians(yaw_deg)
+    c, s = math.cos(a), math.sin(a)
+    path = [(0.028, 0.044), (0.047, 0.044), (0.052, 0.03), (0.044, 0.016), (0.026, 0.014)]
+    return kit.tube(name, [(centre[0] + r * c, centre[1] + r * s, z0 + z) for r, z in path], 0.005, 0.0105, slot, seg=4, ref=(-s, c, 0))
+
+
+@builder("tea_set")
+def tea_set():
+    """茶水台上的茶具：深色木托盘 + 白瓷茶壶（壶身和壶盖一个旋转体、壶嘴、扁带壶把）+ 三只白瓷杯。总高约 0.19。"""
+    tz = 0.022
+    parts = [kit.rbox("tray", (0.42, 0.30, tz), (0, 0, tz / 2), "woodDark", bevel=0.008, segments=1)]
+    pot = [kit.lathe("pot", [(0, 0), (0.045, 0), (0.068, 0.025), (0.076, 0.06), (0.068, 0.095), (0.048, 0.112), (0.044, 0.118), (0.047, 0.124),
+                             (0.03, 0.136), (0.01, 0.142), (0.014, 0.152), (0.009, 0.162), (0, 0.165)], "ceramic", steps=12, smooth=70.0)]
+    pot.append(kit.tube("spout", [(-0.05, 0, 0.045), (-0.088, 0, 0.06), (-0.108, 0, 0.09), (-0.122, 0, 0.118)], 0.012, 0.012, "ceramic", seg=6, ref=(0, 1, 0)))
+    pot.append(kit.tube("potHandle", [(0.055, 0, 0.102), (0.094, 0, 0.106), (0.112, 0, 0.078), (0.096, 0, 0.046), (0.06, 0, 0.036)], 0.007, 0.0105, "ceramic", seg=6, ref=(0, 1, 0)))
+    kit.rotate(pot, "Z", 22)                  # 壶嘴略朝房间转
+    kit.move(pot, (-0.07, 0.02, tz))
+    parts += pot
+    for i, (cx, cy, yaw) in enumerate([(0.10, -0.08, -40), (0.165, 0.02, 20), (0.095, 0.092, 75)]):
+        parts.append(kit.lathe(f"cup{i}", _cup_profile(0.88), "ceramic", steps=10, smooth=60.0, offset=(cx, cy, tz)))
+    lo, hi = kit.bounds(parts)
+    assert hi.x <= 0.21 + 1e-6 and lo.x >= -0.21 - 1e-6, f"tea_set: something hangs over the tray in x ({lo.x:.3f} .. {hi.x:.3f})"
+    return parts
+
+
+@builder("tea_cup")
+def tea_cup():
+    """单只白瓷茶杯带小碟（吧台、茶几、露台边桌各一只）：碟 + 杯 + 扁带杯把。全部不描边（十来厘米的东西，墨线会糊成一团）。"""
+    saucer = kit.lathe(kit.noline("saucer"), [(0, 0), (0.04, 0), (0.06, 0.017), (0.06, 0.021), (0, 0.008)], "ceramic", steps=8, smooth=60.0)
+    cup = kit.lathe(kit.noline("cup"), _cup_profile(), "ceramic", steps=8, smooth=60.0, offset=(0, 0, 0.006))
+    handle = _cup_handle(kit.noline("handle"), (0, 0), 0, 0.006)
+    return [saucer, cup, handle]
+
+
+@builder("snack_plate")
+def snack_plate():
+    """高脚点心盘：白瓷的脚、细颈和浅盘（一个旋转体）+ 四块马卡龙色的小点心（扁圆，各一个颜色；一块叠在上面）。全部不描边，点心不投影。"""
+    parts = [kit.lathe(kit.noline("plate"), [(0, 0), (0.055, 0), (0.018, 0.02), (0.018, 0.048), (0.125, 0.06), (0.13, 0.068), (0, 0.062)], "ceramic", steps=16, smooth=60.0)]
+    mac = [(0.0, 0.0), (0.024, 0.003), (0.028, 0.014), (0.024, 0.025), (0.0, 0.028)]
+    spots = [(-0.05, -0.04, 0.060, "bookRose"), (0.055, -0.03, 0.060, "petalLilac"), (0.0, 0.055, 0.060, "bookOchre"), (0.004, 0.0, 0.084, "petalBlue")]
+    for i, (x, y, z, slot) in enumerate(spots):
+        parts.append(kit.lathe(kit.nocast(kit.noline(f"macaron{i}")), mac, slot, steps=8, smooth=70.0, offset=(x, y, z)))
+    return parts
+
+
+@builder("shelf_wall")
+def shelf_wall():
+    """茶水台上方的搁板 + 两只托架。原点是例外（规格里 origin "wall"）：在安装平面（墙面）上、背板 plate 的中心；墙在 +Y（glTF -Z），板伸向 -Y。
+    板的顶面比原点高 wallShelf.rise、从墙面挑出 wallShelf.depth（layout.json）。plate 是埋在墙里的一条挂板（看不见；资产门靠它定原点），
+    板和托架的后端各插进墙 2 cm。"""
+    S = kit.WALL_SHELF
+    rise, depth = S["rise"], S["depth"]
+    E = kit.TRIM_EMBED
+    bt = 0.035
+    parts = [kit.rbox("plate", (1.5, 0.025, 2 * rise), (0, 0.002 + 0.0125, 0), "woodHoney", bevel=0)]            # 墙面后 2 mm–2.7 cm
+    parts.append(kit.rbox("board", (1.6, depth + E, bt), (0, -(depth - E) / 2, rise - bt / 2), "woodHoney", bevel=0.006, segments=1))
+    poly = [(E, -rise), (E, rise - bt + E), (-(depth - 0.04), rise - bt + E), (-(depth - 0.04), rise - bt - 0.02), (-0.03, -rise)]   # 上沿插进板 2 cm
+    for i, x in enumerate((-0.6, 0.6)):
+        parts.append(kit.extrude_profile(f"bracket{i}", poly, 0.03, "woodHoney", center=x, bevel=0))
+    return parts
+
+
+@builder("coffee_table")
+def coffee_table():
+    """沙发 A 前的矮茶几（宽、深、高读布局的 coffee-table）：4 cm 厚的台面 + 四条外撇的锥形腿 + 台面下一圈牙板 + 一块搁在腿之间的矮层板。"""
+    w, d, h = kit.obstacle("coffee-table")
+    th = 0.04
+    parts = [kit.chamfer_box("top", (w, d, th), (0, 0, h - th / 2), "woodHoney", 0.012, max_seg=0.6)]
+    tx, ty, L, splay = w / 2 - 0.13, d / 2 - 0.10, h - 0.015, 8.0
+    parts += _splayed_legs(tx, ty, L, splay)                                               # 腿顶 0.385：插进台面 2.5 cm
+    za = h - th - 0.03                                                                     # 牙板 0.33–0.38：上沿插进台面 2 cm
+    for i, sy in enumerate((-1, 1)):
+        parts.append(kit.rbox(f"apronLong{i}", (2 * tx, 0.022, 0.05), (0, sy * ty, za + 0.025), "woodHoney", bevel=0.003, segments=1))
+    for i, sx in enumerate((-1, 1)):
+        parts.append(kit.rbox(f"apronShort{i}", (0.022, 2 * ty, 0.05), (sx * tx, 0, za + 0.025), "woodHoney", bevel=0.003, segments=1))
+    zs = 0.13
+    k = (L - zs) * math.tan(math.radians(splay))                                          # 层板高度处腿心的外撇量：层板的四角正好落在腿心上
+    parts.append(kit.rbox("shelf", (2 * (tx + k), 2 * (ty + k), 0.022), (0, 0, zs), "woodHoney", bevel=0.004, segments=1))
+    return parts
+
+
+@builder("rug_lounge")
+def rug_lounge():
+    """休息室的地毯（3.4 × 2.0，厚 2 cm）：海青色的底、奶油色的边、两端各一道奶油色细条。一个封闭的薄板：四边向上收 1.2 cm（底面比顶面大一圈），
+    顶面按颜色分格（一个网格两种材质）。不投影、不描边。运行时它不进拾取索引（world/assetSpecs.ts 的 underfoot）：点它等于点它下面的地板。"""
+    W, D, T, e = 3.4, 2.0, 0.02, 0.012
+    border, off, stripe = 0.10, 0.14, 0.05
+    xs = [-W / 2, -W / 2 + border, -W / 2 + border + off, -W / 2 + border + off + stripe]
+    inner = xs[-1]
+    xs = xs + [inner + (-2 * inner) * k / 4 for k in (1, 2, 3)] + [-x for x in reversed(xs)]
+    ys = [-D / 2, -D / 2 + border, -D / 6 * 1.0, D / 6 * 1.0, D / 2 - border, D / 2]
+    def top_xy(x, y):   # 顶面的外圈顶点向里收 e
+        return (max(-W / 2 + e, min(W / 2 - e, x)), max(-D / 2 + e, min(D / 2 - e, y)))
+    bm = bmesh.new()
+    top = {(i, j): bm.verts.new((*top_xy(x, y), T)) for i, x in enumerate(xs) for j, y in enumerate(ys)}
+    nx, ny = len(xs), len(ys)
+    cream = set()
+    for i in range(nx - 1):
+        for j in range(ny - 1):
+            f = bm.faces.new((top[i, j], top[i + 1, j], top[i + 1, j + 1], top[i, j + 1]))
+            xm, ym = (xs[i] + xs[i + 1]) / 2, (ys[j] + ys[j + 1]) / 2
+            on_border = abs(xm) > W / 2 - border or abs(ym) > D / 2 - border
+            on_stripe = W / 2 - border - off - stripe < abs(xm) < W / 2 - border - off
+            if on_border or on_stripe:
+                cream.add(f)
+    peri = [(i, 0) for i in range(nx)] + [(nx - 1, j) for j in range(1, ny)] + [(i, ny - 1) for i in range(nx - 2, -1, -1)] + [(0, j) for j in range(ny - 2, 0, -1)]
+    bot = [bm.verts.new((xs[i], ys[j], 0.0)) for i, j in peri]
+    n = len(peri)
+    for k in range(n):
+        f = bm.faces.new((top[peri[(k + 1) % n]], top[peri[k]], bot[k], bot[(k + 1) % n]))
+        cream.add(f)
+    centre = bm.verts.new((0.0, 0.0, 0.0))     # 底面从中心扇形展开（一个 30 边形里有共线的点，三角化会出零面积的面）
+    for k in range(n):
+        cream.add(bm.faces.new((centre, bot[(k + 1) % n], bot[k])))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.faces.index_update()
+    cream_idx = {f.index for f in cream}
+    o = kit.mesh_object(kit.nocast(kit.noline("body")), bm, "seaCloth", 0)
+    o.data.materials.append(kit.pal("fabricCream"))     # mesh_object 里 materials.clear() 之后再设面的材质序号
+    for p in o.data.polygons:
+        p.material_index = 1 if p.index in cream_idx else 0
+    return [o]
+
+
+@builder("lamp_floor")
+def lamp_floor():
+    """沙发旁的落地灯：黄铜圆底座 + 细杆（杆中间一个节）+ 和台灯同一种发光的扇贝灯罩（pal.glow，放大 1.15 倍、8 条浅棱）+ 灯罩下沿的黄铜圈 + 顶上的小帽。总高 1.6。"""
+    H = 1.6
+    zb = H - 0.192                                     # 灯罩下沿 1.408；小帽顶 = zb + 0.192
+    base = kit.lathe("base", [(0, 0), (0.14, 0), (0.15, 0.02), (0.12, 0.04), (0.03, 0.06), (0, 0.06)], "brass", steps=12, smooth=50.0)
+    pole = kit.lathe("pole", [   # 下端插进底座 3 cm，上端在灯罩里
+        (0, 0.03), (0.014, 0.03), (0.014, 0.79), (0.024, 0.80), (0.014, 0.82), (0.014, zb - 0.008), (0.03, zb + 0.002), (0.03, zb + 0.042), (0, zb + 0.042),
+    ], "brass", steps=6, smooth=65.0)
+    rim = kit.lathe("rim", [(0, zb - 0.014), (0.19, zb - 0.014), (0.198, zb), (0.19, zb + 0.02), (0, zb + 0.02)], "brass", steps=16)
+    shade = kit.lathe("shade", [
+        (0, zb), (0.178, zb), (0.184, zb + 0.014), (0.176, zb + 0.05), (0.15, zb + 0.09), (0.10, zb + 0.122), (0.04, zb + 0.138), (0, zb + 0.14),
+    ], "glow", steps=16, ribs=(8, 0.06))
+    z0 = zb + 0.109
+    finial = kit.lathe("finial", [(0, z0), (0.017, z0), (0.017, z0 + 0.035), (0.03, z0 + 0.052), (0.02, z0 + 0.072), (0, z0 + 0.083)], "brass", steps=6, smooth=65.0)
+    return [base, pole, rim, shade, finial]
+
+
 # ── 构建与预览 ──
 
 def build(only=None):

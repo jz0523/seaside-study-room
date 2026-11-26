@@ -12,27 +12,50 @@ export type Placement = {
   replaces: string | null;
 };
 
-/** 哪种座位家具已经有模型了。没列出的继续用灰盒占位（休息室和露台的在 M2c 补齐）。 */
-export const FIXTURE_ASSET: Partial<Record<Fixture, AssetId>> = { chairLow: "chair_spindle_low", chair: "chair_windsor", armchair: "armchair_reading" };
 /**
- * 哪个障碍物已经有模型了：矩形中心、yaw 0 摆一件。
+ * 哪种座位家具已经有模型了。没列出的继续用灰盒占位（躺椅在 M2c 批次 B 补）。
+ * 沙发不在这里：它的两个座位在 sofa_two 本体上，本体取代的是障碍物 sofa-a / sofa-b（OBSTACLE_ASSET）。
+ */
+export const FIXTURE_ASSET: Partial<Record<Fixture, AssetId>> = {
+  chairLow: "chair_spindle_low",
+  chair: "chair_windsor",
+  armchair: "armchair_reading",
+  stool: "stool_bar",
+  bean: "beanbag",
+};
+/**
+ * 哪个障碍物已经有模型了：矩形中心摆一件。只写资产名 = yaw 0；要转的写 { asset, yaw }。
  * 书架（bookshelf / bookshelf-west）不在这里：它们一跨一件，由 world/shelves.ts 生成（replaces 仍是障碍物 id）。
  * 梯子 yaw 0 时梯顶靠向北墙；龟背竹的原点在盆底中心、收着的一侧朝西墙（blender/README.md 的"坐标"）。
+ * M2c：沙发 A 靠北墙、朝海（yaw 0）；沙发 B 靠西墙、朝东（yaw π/2：资产转 90° 后的占地 = 它的 0.9 × 2.0 矩形，资产门核对）；
+ *   休息室东北角的龟背竹转 180°：收着的一侧朝东墙。
  */
-export const OBSTACLE_ASSET: Record<string, AssetId> = {
+export const OBSTACLE_ASSET: Record<string, AssetId | { asset: AssetId; yaw: number }> = {
   "counter-window": "counter_window",
   "table-a": "table_long",
   "table-b": "table_long",
   "side-table": "side_table_round",
   ladder: "ladder_library",
   "plant-monstera": "plant_monstera",
+  "tea-counter": "tea_counter",
+  "bar-counter": "bar_counter",
+  "sofa-a": "sofa_two",
+  "sofa-b": { asset: "sofa_two", yaw: Math.PI / 2 },
+  "coffee-table": "coffee_table",
+  "floor-lamp": "lamp_floor",
+  "plant-lounge": { asset: "plant_monstera", yaw: Math.PI },
 };
+/** 障碍物 id → 它的资产和 yaw；没有模型的返回 null。 */
+export function obstacleAsset(id: string): { asset: AssetId; yaw: number } | null {
+  const a = OBSTACLE_ASSET[id];
+  return a === undefined ? null : typeof a === "string" ? { asset: a, yaw: 0 } : a;
+}
 
 const isAssetId = (s: string): s is AssetId => Object.prototype.hasOwnProperty.call(ASSET_SPECS, s);
 
 /**
  * 布局 → 摆放清单。座位 → 椅子（位置 = seat.pos，yaw = seat.yaw：资产正面朝 +Z，yaw 0 面朝海，椅子不用转）；
- * 障碍物 → 矩形中心、yaw 0（贴墙台面的背板在 +Z，靠海一侧的墙）；layout.decor 原样（资产名不在 ASSET_SPECS 里就抛错）；
+ * 障碍物 → 矩形中心、OBSTACLE_ASSET 给的 yaw（多数是 0：贴墙台面的背板在 +Z，靠海一侧的墙）；layout.decor 原样（资产名不在 ASSET_SPECS 里就抛错）；
  * 最后是书架和层板上的东西（world/shelves.ts）。
  */
 export function furniturePlacements(layout: Layout): Placement[] {
@@ -42,8 +65,8 @@ export function furniturePlacements(layout: Layout): Placement[] {
     if (asset) out.push({ asset, x: s.pos.x, y: 0, z: s.pos.z, yaw: s.yaw, replaces: s.id });
   }
   for (const o of layout.obstacles) {
-    const asset = OBSTACLE_ASSET[o.id];
-    if (asset) out.push({ asset, x: (o.rect.x0 + o.rect.x1) / 2, y: 0, z: (o.rect.z0 + o.rect.z1) / 2, yaw: 0, replaces: o.id });
+    const a = obstacleAsset(o.id);
+    if (a) out.push({ asset: a.asset, x: (o.rect.x0 + o.rect.x1) / 2, y: 0, z: (o.rect.z0 + o.rect.z1) / 2, yaw: a.yaw, replaces: o.id });
   }
   for (const d of layout.decor) {
     if (!isAssetId(d.asset)) throw new Error(`decor ${d.id}: unknown asset "${d.asset}"`);

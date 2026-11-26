@@ -3,14 +3,17 @@
 // 钩子只用来读状态和找屏幕坐标（__world / __project / __pickAt / __pickPoint / __seatScreen / __uiText）；所有动作都是真实输入。
 // 脚本不写死任何布局：出生点、座位、站位点都从 __world() 读，座位在运行时挑第一个从当前视角点得到的。任何一条不过，退出码为 1。
 // 窗边座位（group "win"，M2a 起是真模型）另有专门的一步：必须有一把点得中、坐得下，正常页和降级页（?assets=fail）各跑一遍。
+// M2c 起休息室的三类座位（沙发、懒人沙发、吧台凳）也各有一步：先用真实的点击从图书馆走进休息室，再点座位；最后点地面走到茶水台前的站位点。
 import fs from "node:fs";
 import path from "node:path";
 import { ROOT, openPage, serveDist, withPage } from "./lib/harness.mjs";
 
+// 总时限 120 → 180 s（M2c 批次 A）：多了从图书馆走进休息室的一段、三类座位和茶水台站位点；空闲的机器上整个脚本实测 69 s（含构建），
+// 机器忙的时候 M2b 的版本就到过 80–120 s（tools/gate.json 的 changelog），所以把余量留回来。
 setTimeout(() => {
-  console.error("tool timed out after 120 s");
+  console.error("tool timed out after 180 s");
   process.exit(2);
-}, 120_000).unref();
+}, 180_000).unref();
 
 const fails = [];
 const check = (ok, msg) => {
@@ -217,21 +220,28 @@ async function stepStart(c) {
 const ASSET_IDS = Object.keys(JSON.parse(fs.readFileSync(path.join(ROOT, "public/assets/models/furniture.manifest.json"), "utf8")));
 
 // 有真模型的座位家具类型（src/world/placements.ts 的 FIXTURE_ASSET）：每一类都要点得中、坐得下，"挑一个能用的"不算覆盖
-const MODEL_FIXTURES = ["chairLow", "chair", "armchair"];
+const MODEL_FIXTURES = ["chairLow", "chair", "armchair", "stool", "bean"];
+// 图书馆里的三类从出生点附近就点得到；休息室的要先走过去（按这个顺序：沙发在北墙和西墙，懒人沙发在中间，吧台凳在南窗前）
+const LIBRARY_FIXTURES = ["chairLow", "chair", "armchair"];
+const LOUNGE_FIXTURES = ["sofa", "bean", "stool"];
+// 沙发的座位在沙发本体上（没有 FIXTURE_ASSET）：被真模型取代的是这两个障碍物
+const SOFA_OBSTACLES = ["sofa-a", "sofa-b"];
 
 async function stepAssets(c) {
   const a = await c.page.evaluate(() => window.__assets());
   check(a.loaded === true, `the furniture GLB is loaded (loaded ${a.loaded})`);
   const missing = ASSET_IDS.filter((id) => !a.ids.includes(id));
-  check(ASSET_IDS.length === 24 && missing.length === 0, `all ${ASSET_IDS.length} assets are in the library (missing: ${missing.join(", ") || "none"})`);
+  check(ASSET_IDS.length === 36 && missing.length === 0, `all ${ASSET_IDS.length} assets are in the library (missing: ${missing.join(", ") || "none"})`);
   // 逐件降级：有真模型的座位 / 障碍物不能再画灰盒占位（否则两样东西叠在一起，画面里是淡紫色的盒子套着木椅子）。
   // covered = 被真模型取代的布局 id，graybox = 灰盒实际画了占位盒的布局 id，都由页面报告；这里不写死任何 id。
-  // 图书馆的三类座位（窗边椅、长桌椅、扶手椅）全部是真模型：按 fixture 从 __world() 取，不写死 id
+  // 图书馆的三类座位（窗边椅、长桌椅、扶手椅）和休息室的吧台凳、懒人沙发全部是真模型：按 fixture 从 __world() 取，不写死 id
   for (const fixture of MODEL_FIXTURES) {
     const ids = c.world.seats.filter((s) => s.fixture === fixture).map((s) => s.id);
     const notCovered = ids.filter((id) => !a.covered.includes(id));
     check(ids.length > 0 && notCovered.length === 0, `every "${fixture}" seat has a real model (${ids.length} seats; without one: ${notCovered.join(", ") || "none"})`);
   }
+  const sofasMissing = SOFA_OBSTACLES.filter((id) => !a.covered.includes(id));
+  check(sofasMissing.length === 0, `both sofas are real models (without one: ${sofasMissing.join(", ") || "none"})`);
   const both = a.graybox.filter((id) => a.covered.includes(id));
   check(a.graybox.length > 0 && both.length === 0, `no graybox placeholder is drawn for an item that has a real model (${a.covered.length} covered, ${a.graybox.length} graybox; both: ${both.join(", ") || "none"})`);
 }
@@ -363,19 +373,59 @@ async function checkSeatedView(c, seat) {
 // 座位 id 和坐标都不写死：按 fixture 从 __world() 取。
 // 为什么要单独一步：前面的 Hover / Click to sit 挑的是"第一个点得中的 study 座位"——如果窗边椅一把都点不中（例如批次没进拾取目标、
 // 或 pickFurniture 什么都打不中），它会悄悄绕到长桌座位，整个脚本照样全绿（最终审查的变异 N；M2b Task 1 用"pickFurniture 恒返回 null"又证了一次）。
-async function stepSeatClass(c, fixture, what) {
-  const wins = c.world.seats.filter((x) => x.fixture === fixture);
-  check(wins.length > 0, `the layout has "${fixture}" seats: ${wins.length}`);
-  if (!wins.length) return;
+// 上一步结束时还坐着：先起身（按钮），等回到自由状态、镜头拉回第三人称。返回起身后的状态。
+async function standIfSeated(c) {
   let s0 = await c.state();
   if (s0.phase === "seated") {
-    // 上一类的步骤结束时还坐着：先起身（按钮），等回到自由状态、镜头拉回第三人称
     await c.standBtn.click();
     await c.sampleUntil((x) => x.phase === "free", { stepMs: 50, limitMs: 15000 });
     await c.page.waitForTimeout(800);
     s0 = await c.state();
   }
+  return s0;
+}
+
+// 用真实的点击走到离 target（世界 x、z）不超过 radius 的地方：每一段先把镜头拖向目标，再在屏幕上扫一遍地面点，点离目标最近的那个，等走完。
+// 给休息室的步骤用：从图书馆看过去，休息室的座位隔着门洞和长桌，不保证点得到；走进去再点。走不到（连续两段没有靠近）就中止。
+async function walkNear(c, target, radius, what) {
+  let s = await c.state();
+  for (let leg = 0; leg < 8 && dist(s, target) > radius; leg++) {
+    const turn = adiff(Math.atan2(target.x - s.x, target.z - s.z), s.camYaw); // 镜头前方是 (sin yaw, cos yaw)
+    if (Math.abs(turn) > 0.2) {
+      const px = Math.max(-600, Math.min(600, -turn / DRAG_RAD_PER_PX)); // 拖 dx 像素，镜头转 −dx × DRAG_RAD_PER_PX
+      await c.drag(640 - px / 2, 330, 640 + px / 2, 330);
+      await c.page.waitForTimeout(350);
+    }
+    let best = null;
+    for (const y of [700, 650, 600, 550, 500, 450, 400, 360]) {
+      for (let x = 100; x <= 1180; x += 90) {
+        const t = await c.pickPoint(x, y);
+        if (!t || !(await c.reachable(x, y))) continue;
+        if (!best || dist(t, target) < dist(best.t, target)) best = { x, y, t };
+      }
+    }
+    if (!best || dist(best.t, target) > dist(s, target) - 0.4) throw new Abort(`cannot get closer to ${what} by clicking the floor (at ${f2(s.x)}, ${f2(s.z)}, ${f2(dist(s, target))} m away)`);
+    await c.page.mouse.click(best.x, best.y);
+    await c.sampleUntil((x) => x.phase === "free" && x.t > 150, { stepMs: 50, limitMs: 15000 });
+    await c.page.waitForTimeout(600); // 镜头跟上
+    s = await c.state();
+  }
+  if (dist(s, target) > radius) throw new Abort(`still ${f2(dist(s, target))} m from ${what} after 8 walks`);
+  return s;
+}
+
+async function stepSeatClass(c, fixture, what, { walkFirst = false } = {}) {
+  const wins = c.world.seats.filter((x) => x.fixture === fixture);
+  check(wins.length > 0, `the layout has "${fixture}" seats: ${wins.length}`);
+  if (!wins.length) return;
+  let s0 = await standIfSeated(c);
   if (s0.phase !== "free") throw new Abort(`the "${fixture}" seat step needs a free player (phase ${s0.phase}, seat ${s0.seatId})`);
+  if (walkFirst) {
+    // 走到离这一类最近的座位的入座点 3 m 以内（真实点击地面）
+    const near = wins.reduce((b, x) => (dist(x.approach, s0) < dist(b.approach, s0) ? x : b));
+    s0 = await walkNear(c, near.approach, 3, `the "${fixture}" seats`);
+    console.log(`  info walked to (${f2(s0.x)}, ${f2(s0.z)}), ${f2(dist(s0, near.approach))} m from ${near.id}'s approach point`);
+  }
   const pick = async () => {
     for (const s of wins) {
       const q = await c.seatScreen(s.id);
@@ -400,6 +450,39 @@ async function stepSeatClass(c, fixture, what) {
   const s = await c.state();
   check(s.phase === "seated" && s.seatId === seat.id, `the "${fixture}" seat ${seat.id} (${what}) is clickable and sit-able (phase ${s.phase}, seat ${s.seatId})`);
   await checkSeatedView(c, seat);
+}
+
+// 茶水台前的站位点（spot "tea"）：休息室摆满之后（茶几、沙发、地毯）仍然点得到地面、走得到。地毯不挡点击（它不进拾取索引）。
+async function stepTeaSpot(c) {
+  const spot = c.world.spots.find((x) => x.id === "tea");
+  check(!!spot, "the layout has a tea spot");
+  if (!spot) return;
+  const s0 = await standIfSeated(c);
+  if (s0.phase !== "free") throw new Abort(`the tea spot step needs a free player (phase ${s0.phase})`);
+  await walkNear(c, spot.stand, 4, "the tea spot");
+  const find = async () => {
+    const q = await c.project([spot.stand.x, 0, spot.stand.z]);
+    if (!q.onScreen || !(await c.reachable(q.x, q.y))) return null;
+    const t = await c.pickPoint(q.x, q.y);
+    return t && dist(t, spot.stand) < 0.3 ? { q, t } : null;
+  };
+  const hit = await c.withRotation(find, "the floor at the tea spot is not clickable from the lounge, even after turning the camera a full circle");
+  await c.page.mouse.click(hit.q.x, hit.q.y);
+  const walk = await c.sampleUntil((x) => x.phase === "free" && x.t > 150, { stepMs: 50, limitMs: 15000 });
+  const end = walk.at(-1);
+  check(dist(end, spot.stand) < 0.35, `clicking the floor in front of the tea counter walks there: arrived at (${f2(end.x)}, ${f2(end.z)}), ${f2(dist(end, spot.stand))} m from the tea spot (${f2(spot.stand.x)}, ${f2(spot.stand.z)})`);
+  // 地毯：点它中间一块空的地方（离两只懒人沙发都 ≥ 1 m）得到的是地面，不是"点不动的家具"
+  const beans = c.world.seats.filter((x) => x.fixture === "bean");
+  if (beans.length === 2) {
+    const mid = { x: (beans[0].pos.x + beans[1].pos.x) / 2, z: (beans[0].pos.z + beans[1].pos.z) / 2 };
+    const onRug = async () => {
+      const q = await c.project([mid.x, 0.02, mid.z]);
+      if (!q.onScreen || !(await c.reachable(q.x, q.y))) return null;
+      return { pick: await c.pickAt(q.x, q.y) };
+    };
+    const r = await c.withRotation(onRug, "the middle of the rug is never on screen");
+    check(r.pick === "floor", `a click on the rug between the beanbags is a floor click (pick = ${r.pick})`);
+  }
 }
 
 async function stepSeated(c) {
@@ -580,7 +663,9 @@ try {
       await runStep(c, "HUD", stepHud);
       await runStep(c, "Click to walk", stepClickToWalk);
       await runStep(c, "Wall click", stepWallClick);
-      for (const fixture of MODEL_FIXTURES) await runStep(c, `Seat class "${fixture}" (real model)`, (c) => stepSeatClass(c, fixture, "real model"));
+      for (const fixture of LIBRARY_FIXTURES) await runStep(c, `Seat class "${fixture}" (real model)`, (c) => stepSeatClass(c, fixture, "real model"));
+      for (const fixture of LOUNGE_FIXTURES) await runStep(c, `Seat class "${fixture}" (real model, lounge)`, (c) => stepSeatClass(c, fixture, "real model", { walkFirst: true }));
+      await runStep(c, "Tea spot and the rug", stepTeaSpot);
     });
     // WebGL 上下文丢失再恢复：阴影贴图是一次性烘出来的，恢复后必须重画。放在最后，用参考场景的背阴地板探针
     //（参考场景的灯光读数与 gate 同源），单独开一个页面，不影响其它检查。

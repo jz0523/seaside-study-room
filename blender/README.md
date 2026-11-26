@@ -10,7 +10,7 @@ npm run assets -- -- --preview  # Workbench 预览图 → blender/out/preview/<i
 node blender/inspect_glb.mjs public/assets/models/furniture.glb --nodes [--part <名字片段>]   # 检查 GLB 的 JSON/节点/包围盒
 ```
 
-文件：`lib/kit.py`（建模工具；读 `layout.json` 的 `dims` / `obstacles` / `shelf` / `chairWindsorTop`）、`build_furniture.py`（全部资产 + 构建/预览入口）、`palette.json` / `layout.json`（生成物，`src/exports.test.ts` 校验它们与源码一致）。
+文件：`lib/kit.py`（建模工具；读 `layout.json` 的 `dims` / `obstacles` / `seats`（座高）/ `shelf` / `chairWindsorTop` / `wallShelf`）、`build_furniture.py`（全部资产 + 构建/预览入口）、`palette.json` / `layout.json`（生成物，`src/exports.test.ts` 校验它们与源码一致）。
 
 ## 资产清单
 
@@ -34,6 +34,16 @@ node blender/inspect_glb.mjs public/assets/models/furniture.glb --nodes [--part 
 | `book_open` | 桌上摊开的书 | 书脊沿 Y，读的人在 −Y 一侧 |
 | `plant_trailing` | 层板上的垂叶绿植 | 原点例外（见"坐标"）；藤和叶 `_noline` + `_nocast`，盆照常描边 |
 | `plant_monstera` | 西墙边的大龟背竹（Blender 脚本做的，不是 Tripo；`blender/import_tripo.py` 没有建） | 原点在盆底中心（`origin: "pot"`）；`_pot`（白瓷）+ `_soil`（`woodDark`）+ `_stems_nocast`（`vineStem`）+ `_leaves_<槽位>_nocast`（`leaf` / `leafOlive` / `leafLight`）；最茂盛的一面朝 glTF +Z，朝 −X 的一侧收着（yaw 0 时那边是西墙） |
+| `sofa_two` | 休息室的双人沙发（沙发 A yaw 0、沙发 B 转 90°） | 占地读布局的 `sofa-a`（转 90° = `sofa-b`）；`linen` 的座 / 靠背 / 卷边扶手（做法同 `armchair_reading`）+ 两块 `fabricCream` 坐垫 `_cushion` / `_cushionR`（顶面 = 沙发座高 0.38）+ 靠枕 `_pillow0`（`seaCloth`）、`_pillow1`（`fabricCoral`）+ 六只木脚；背面和侧面都是整块的面 |
+| `beanbag` | 懒人沙发 | 一个零件 `_body`（`seaCloth`）：每个方位角一条截面线，前（+Z）沿 0.40、后（−Z）背 0.60，窝底在原点正上方 = 懒人沙发座高 0.25（资产门核对）；没有 `_cushion`，规格里不写 `seatY` |
+| `stool_bar` | 吧台凳 | 圆木座 + `seaCloth` 薄坐垫 `_cushion`（顶 = 0.62 = 整件最高点；没有靠背，规格里不写 `seatY`）+ 四条外撇的腿（`_splayed_legs`）+ 黄铜脚踏圈 `_ring` |
+| `bar_counter` | 面海的窄吧台 | 宽 / 深 / 高读布局的 `bar-counter`；台面 `_top` + 三块立板 `_panel0–2` + 两根横档 `_railTop` / `_railLow`（都在 glTF +Z = 靠海一侧；朝凳子的 −Z 一侧敞开） |
+| `tea_counter` | 茶水台 | 宽 / 深 / 高读布局的 `tea-counter`；四扇门（`_cabinet_doors`：门框 `_doorFrame<i>_noline`、深色门缝线 `_doorLines`（`_noline` + `_nocast`）、黄铜钮，做法同书架矮柜）在 glTF +Z（朝房间）；背面与布局矩形的后沿（墙面）齐平 |
+| `tea_set`、`tea_cup`、`snack_plate` | 茶水台 / 茶几 / 吧台上的小件 | `tea_set`：`woodDark` 托盘 + 白瓷壶 + 三只杯，全在托盘的占地里；`tea_cup`（碟 + 杯 + 扁带杯把）和 `snack_plate`（高脚盘 + 四块点心）全部 `_noline`，点心 `_nocast`；`tea_cup` 高 ≤ 0.12（吧台上的东西的上限，看海规则） |
+| `shelf_wall` | 茶水台上方的搁板 | 原点例外（见"坐标"）；板顶比原点高 `wallShelf.rise`、从墙面挑出 `wallShelf.depth` |
+| `coffee_table` | 沙发 A 前的茶几 | 宽 / 深 / 高读布局的 `coffee-table`；台面 + 四条外撇的腿 + 牙板 + 腿之间的矮层板 |
+| `rug_lounge` | 休息室的地毯 | 一个 2 cm 厚的薄板 `_body_noline_nocast`，一个网格两种材质（`seaCloth` 的底、`fabricCream` 的边和两道细条：导出后是两个图元，运行时算两个零件）；规格里 `underfoot`：不进拾取索引、不垫接触贴片 |
+| `lamp_floor` | 沙发旁的落地灯 | 高读布局的 `floor-lamp`（1.6）；`_shade` 是唯一的 `pal.glow` 零件（台灯的灯罩放大 1.15 倍）；运行时脚下有一个半径 0.5 m 的光圈（`contact.ts` 的 `LAMP_POOL_RADIUS`） |
 
 有座位的资产（`seatY`）：零件 `<id>_cushion` 的顶面 = 座高，最高的零件在 glTF −Z 一侧（资产门的通用检查）。
 
@@ -75,6 +85,7 @@ Blender Z 向上、资产正面朝 −Y；导出器（`export_yup=True`）做 `(
 
 - `ladder_library`：贴墙家具。yaw 0 摆在布局的 `ladder` 矩形中心时梯顶靠向北墙（世界 −z = glTF −Z = Blender +Y）：梯脚在 glTF +Z 一侧、顶端在 −Z 一侧的 2.6 m 高处，包围盒的北沿正好是书架的正面平面。
 - `sconce_wall`：原点不在地面，而在**背板中心的安装平面上**。摆放的 y = 背板中心的高度，z = 书架的正面平面（`LIB_DECOR_M2B` 就是这么给的）；墙在 glTF −Z，灯伸向 +Z。背板在安装平面后面 0.8–4 cm（`SCONCE_EMBED`：立板正面退进 2 cm，再埋进立板 2 cm）。规格里 `origin: "wall"`，资产门改查背板。
+- `shelf_wall`：原点在**墙面上、背板中心**（规格里 `origin: "wall"`，和壁灯一样）。摆放的 y = 背板中心的高度（板顶再高 `wallShelf.rise`），z = 它贴的那面墙的室内面；墙在 glTF −Z，板伸向 +Z。零件 `_plate` 是埋在墙里的一条挂板（墙面后 2 mm – 2.7 cm，看不见，只给资产门定原点）；板和托架的后端各插进墙 2 cm。
 - `plant_trailing`：原点在**盆底中心**；藤从盆沿伸向 glTF +Z（朝房间），垂到盆底以下 0.3–0.6 m。低于盆底的东西全部在 z ≥ +0.115（`TRAILING_DROP` − 1 cm），所以盆的原点放在离层板前沿 ≤ 10 cm 处，藤就从层板外面垂下去、不蹭层板。规格里 `origin: "pot"`。
 - `plant_monstera`：原点在**盆底中心**（规格里 `origin: "pot"`），叶子的包围盒不以它居中：x −0.29 … +0.42、z −0.38 … +0.42（glTF）。摆在布局的 `plant-monstera` 矩形中心、yaw 0 时，−x 一侧离西墙室内面还有约 11 cm。
 - `counter_window`、`curtain_l` / `curtain_r`：见下。

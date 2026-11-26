@@ -29,6 +29,18 @@ const fp = new Map<AssetId, Footprint>([
   ["book_open", box(0.34, 0.24)],
   ["plant_trailing", { minX: -0.184, maxX: 0.191, minZ: -0.072, maxZ: 0.178 }],
   ["plant_monstera", { minX: -0.285, maxX: 0.423, minZ: -0.375, maxZ: 0.42 }],
+  ["sofa_two", box(1.98, 0.883)],
+  ["beanbag", box(0.9, 0.9)],
+  ["stool_bar", box(0.384, 0.384)],
+  ["bar_counter", box(2.7, 0.35)],
+  ["tea_counter", box(3.0, 0.6)],
+  ["tea_set", box(0.42, 0.3)],
+  ["tea_cup", box(0.12, 0.12)],
+  ["snack_plate", box(0.26, 0.26)],
+  ["shelf_wall", { minX: -0.8, maxX: 0.8, minZ: -0.027, maxZ: 0.2 }],
+  ["coffee_table", box(1.0, 0.55)],
+  ["rug_lounge", box(3.4, 2.0)],
+  ["lamp_floor", box(0.396, 0.396)],
 ]);
 
 /** Axis-aligned world rectangle of a placement (square of the larger side so any yaw fits). */
@@ -83,6 +95,15 @@ describe("lineupPlacements", () => {
     for (const p of front.slice(0, 6)) expect(p.x).toBeLessThan(small.maxX);
     for (const p of front.slice(6)) expect(p.x).toBeGreaterThan(small.maxX);
     expect(groups.furniture.minX).toBeGreaterThan(small.maxX);
+  });
+
+  it("the lounge bands (M2c) stand to the right of everything else, their front row on the same line as the small assets, the long pieces behind the seating", () => {
+    const others = placements.filter((p) => !([...LINEUP_GROUPS.lounge, ...LINEUP_GROUPS.loungeLong] as AssetId[]).includes(p.asset));
+    const right = Math.max(...others.map((p) => rect(p).x1));
+    expect(groups.lounge.minX).toBeGreaterThan(right + 0.5);
+    expect(groups.loungeLong.minX).toBe(groups.lounge.minX);
+    for (const p of placements.filter((q) => q.yaw === 0 && (LINEUP_GROUPS.lounge as readonly AssetId[]).includes(q.asset))) expect(p.z, p.asset).toBe(0);
+    expect(groups.loungeLong.maxZ).toBeLessThan(groups.lounge.minZ);
   });
 
   it("adjacent columns keep at least the gap between their footprints", () => {

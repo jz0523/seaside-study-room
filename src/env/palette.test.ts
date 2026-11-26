@@ -8,7 +8,7 @@ const luma = (hex: number) => {
 };
 const entries = Object.entries(SLOTS) as Array<[SlotName, Cel]>;
 /** 冷色或中性槽位：不要求 R ≥ B。 */
-const COOL: ReadonlySet<SlotName> = new Set(["fabricSage", "leaf", "petalBlue", "petalLilac", "bookBlue", "bookTeal", "refGrey", "placeholder", "placeholderAvatar"]);
+const COOL: ReadonlySet<SlotName> = new Set(["fabricSage", "leaf", "petalBlue", "petalLilac", "bookBlue", "bookTeal", "seaCloth", "refGrey", "placeholder", "placeholderAvatar"]);
 
 describe("sheer slots", () => {
   it("fabricSheer is the brightest cloth: its shade band is lighter than the cream curtain and its deep band is at least luma 205", () => {
@@ -86,6 +86,40 @@ describe("M2b: table top and book spines", () => {
       expect(luma(SLOTS[s].shade), s).toBeLessThanOrEqual(215);
       expect(luma(SLOTS[s].deep), s).toBeGreaterThanOrEqual(120);
       expect(luma(SLOTS[s].shade), s).toBeLessThan(luma(SLOTS.wall.shade));
+    }
+  });
+});
+
+describe("M2c: lounge and terrace cloth, the palm trunk", () => {
+  it("linen is a cream that reads against the cream wall: every band darker than the wall's and greyer (smaller R-B) than fabricCream, but warmer than woodWhite and still light (shade luma >= 195)", () => {
+    for (const band of ["lit", "shade", "deep"] as const) {
+      expect(luma(SLOTS.linen[band]), band).toBeLessThan(luma(SLOTS.wall[band]) - 4);
+      const l = rgb(SLOTS.linen[band]);
+      const w = rgb(SLOTS.woodWhite[band]);
+      expect(l.r - l.b, `${band} warmer than woodWhite`).toBeGreaterThan(w.r - w.b + 10);
+    }
+    const [l, c] = [rgb(SLOTS.linen.shade), rgb(SLOTS.fabricCream.shade)];
+    expect(l.r - l.b).toBeLessThan(c.r - c.b);
+    expect(luma(SLOTS.linen.shade)).toBeGreaterThanOrEqual(195);
+  });
+  it("seaCloth grows out of the near-shore water: a blue-green (G and B above R in every band) that is greyer than FLAT.seaGreen and darker than the wall, so it is the room's cool accent", () => {
+    const sat = (hex: number) => {
+      const { r, g, b } = rgb(hex);
+      return (Math.max(r, g, b) - Math.min(r, g, b)) / Math.max(r, g, b);
+    };
+    for (const band of ["lit", "shade", "deep"] as const) {
+      const c = rgb(SLOTS.seaCloth[band]);
+      expect(Math.min(c.g, c.b) - c.r, band).toBeGreaterThanOrEqual(30);
+      expect(Math.abs(c.g - c.b), `${band}: between green and blue`).toBeLessThanOrEqual(12);
+      expect(sat(SLOTS.seaCloth[band]), band).toBeLessThan(sat(FLAT.seaGreen) * 0.7);
+      expect(luma(SLOTS.seaCloth[band]), band).toBeLessThan(luma(SLOTS.wall[band]));
+    }
+  });
+  it("palmTrunk is a grey-brown: lighter and greyer than woodDark in every band", () => {
+    for (const band of ["lit", "shade", "deep"] as const) {
+      const [p, d] = [rgb(SLOTS.palmTrunk[band]), rgb(SLOTS.woodDark[band])];
+      expect(luma(SLOTS.palmTrunk[band]), band).toBeGreaterThan(luma(SLOTS.woodDark[band]) + 15);
+      expect(p.r - p.b, band).toBeLessThan(d.r - d.b);
     }
   });
 });

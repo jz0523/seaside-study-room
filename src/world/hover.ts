@@ -4,6 +4,9 @@ import { FLAT } from "../env/palette";
 import { RENDER_ORDER } from "../env/renderOrder";
 import { FIXTURES } from "./fixtures";
 
+/** 悬停圈离地多高（m）：在接触贴片（0.004）和休息室的地毯顶面（0.02）之上——懒人沙发的圈落在入座点上，那里铺着地毯。 */
+export const HOVER_RING_Y = 0.028;
+
 /** 悬停在可入座的座位上时显示的地面圆环。 */
 export function createHoverRing(): THREE.Mesh {
   const ring = new THREE.Mesh(
@@ -11,7 +14,7 @@ export function createHoverRing(): THREE.Mesh {
     new THREE.MeshBasicMaterial({ color: FLAT.hoverRing, transparent: true, opacity: 0.85, depthTest: true, depthWrite: false }),
   );
   ring.name = "hover-ring";
-  ring.position.y = 0.02;
+  ring.position.y = HOVER_RING_Y;
   ring.renderOrder = RENDER_ORDER.hoverRing;
   ring.visible = false;
   return ring;

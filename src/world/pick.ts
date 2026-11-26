@@ -1,4 +1,4 @@
-import { type AssetId } from "./assetSpecs";
+import { ASSET_SPECS, type AssetId } from "./assetSpecs";
 import { type AssetLibrary } from "./assets";
 import { type Placement } from "./placements";
 
@@ -14,7 +14,7 @@ import { type Placement } from "./placements";
 type Vec3 = { x: number; y: number; z: number };
 
 export type PickIndex = {
-  /** 条目数 = 资产在库里的摆放数（库里没有的资产没有条目，和 buildStaticBatch 跳过的是同一批）。 */
+  /** 条目数 = 资产在库里、且不是"踩在脚下的东西"（ASSET_SPECS 的 underfoot：地毯）的摆放数。库里没有的资产没有条目，和 buildStaticBatch 跳过的是同一批。 */
   count: number;
   /** 条目 → 在传入的 placements 数组里的下标。 */
   placement: Int32Array;
@@ -74,11 +74,12 @@ function boundsOf(tris: Float32Array): Float64Array {
 /**
  * 建拾取索引。摆放的变换与 buildStaticBatch 相同：先绕 Y 转 yaw，再平移到 (x, y, z)。
  * 库里没有的资产跳过（不警告：批次那边已经警告过一次）。
+ * 地毯（ASSET_SPECS[...].underfoot）也跳过：射线穿过它打到下面的地板，点地毯 = 走到那里；否则它是"一件点不出座位的家具"，整块地毯都点不动。
  */
 export function buildPickIndex(lib: AssetLibrary, placements: readonly Placement[]): PickIndex {
   const perAsset = new Map<AssetId, { tris: Float32Array; box: Float64Array }>();
   const which: number[] = [];
-  for (let i = 0; i < placements.length; i++) if (lib.has(placements[i]!.asset)) which.push(i);
+  for (let i = 0; i < placements.length; i++) if (lib.has(placements[i]!.asset) && !ASSET_SPECS[placements[i]!.asset]?.underfoot) which.push(i);
   const count = which.length;
   const index: PickIndex = {
     count,

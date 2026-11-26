@@ -40,6 +40,15 @@ export const SLOTS = {
   fabricSheerFold: cel(0xf2d3a4, 0xe6bd88, 0xd9ab74),
   fabricSage: cel(0xc5d6a6, 0xa3bb86, 0x87a06e),
   fabricCoral: cel(0xf0a892, 0xd98c78, 0xc07664),
+  /**
+   * M2c：休息室和露台的布。linen = 奶油亚麻色（沙发、躺椅垫、伞面）：比 woodWhite 暖、比墙深一档、比 fabricCream 灰，
+   * 所以靠着奶油色的墙（shade #f1d5ac）读得出来；seaCloth = 海青色的布（靠枕、懒人沙发、地毯、毛巾条纹、伞面）：近岸海水的浅青（FLAT.seaNear / seaGreen）往灰里收。
+   * 珊瑚色的点缀用上面已有的 fabricCoral，不另加槽位。
+   */
+  linen: cel(0xf4e4c6, 0xe3c9a2, 0xcdae86),
+  seaCloth: cel(0xa6d2d2, 0x82b4b8, 0x6898a0),
+  /** 椰子树干（M2c 批次 B）：灰褐，比 woodDark 浅、偏灰。 */
+  palmTrunk: cel(0xd8c0a0, 0xb49878, 0x94795c),
   /** 藤叶（窗外的藤架）：从室内看叶子永远是背光的，露出来的是 shade / deep，所以这两档也要亮——参考图里的叶子从橄榄色到半透明的黄（#92932d … #f5e98a）。绣球花的叶子也用 leaf。 */
   leafLight: cel(0xf2f0a6, 0xdfe48a, 0xc8d870),
   leaf: cel(0xdcea96, 0xc2dc78, 0xa4c860),

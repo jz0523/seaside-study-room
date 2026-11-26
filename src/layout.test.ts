@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { BOARDS, DIMS, LAYOUT, SHELF, TRIM, forward, seatById, type Rect } from "./layout";
+import { BAR_DECOR_MAX, BOARDS, DIMS, LAYOUT, LOUNGE_DECOR, SHELF, TRIM, WALL_SHELF, forward, seatById, type Rect } from "./layout";
 import { sunlit } from "./env/sun";
 import { buildNav, isFree } from "./nav/nav";
 
@@ -218,6 +218,43 @@ describe("critic acceptance", () => {
   test("posts between openings are at most 0.08 m wide", () => {
     for (const w of rails())
       for (let i = 1; i < w.openings.length; i++) expect(w.openings[i].from - w.openings[i - 1].to, w.id).toBeLessThanOrEqual(0.08 + 1e-9);
+  });
+});
+
+describe("M2c batch A: the lounge", () => {
+  const ob = (id: string) => LAYOUT.obstacles.find((o) => o.id === id)!;
+  const distToRect = (r: Rect, p: { x: number; z: number }) => Math.hypot(Math.max(r.x0 - p.x, p.x - r.x1, 0), Math.max(r.z0 - p.z, p.z - r.z1, 0));
+
+  test("the coffee table stands 0.45 m in front of sofa A's approach points; the floor lamp and the second monstera keep 0.6 m from every seat; all three are low or tucked against a wall", () => {
+    const table = ob("coffee-table");
+    expect(table.rect).toEqual({ x0: 18.6, z0: 2.0, x1: 19.6, z1: 2.55 });
+    expect(table.height).toBe(0.4);
+    for (const s of LAYOUT.seats.filter((q) => q.group === "sofaA")) expect(table.rect.z0 - s.approach.z, s.id).toBeCloseTo(0.45, 6);
+    for (const id of ["floor-lamp", "plant-lounge"]) for (const s of LAYOUT.seats) expect(distToRect(ob(id).rect, s.pos), `${id} vs ${s.id}`).toBeGreaterThanOrEqual(0.6);
+    expect(ob("floor-lamp").height).toBe(1.6);
+    // 两件高的东西都靠着北墙（离墙面不到 0.5 m），不在任何朝海座位的前方
+    for (const id of ["floor-lamp", "plant-lounge"]) expect(ob(id).rect.z0 - DIMS.wallThickness / 2, id).toBeLessThan(0.5);
+  });
+
+  test("sofa B is sofa A turned a quarter: its rectangle is the same size with x and z swapped", () => {
+    const [a, b] = [ob("sofa-a").rect, ob("sofa-b").rect];
+    expect(b.x1 - b.x0).toBeCloseTo(a.z1 - a.z0, 9);
+    expect(b.z1 - b.z0).toBeCloseTo(a.x1 - a.x0, 9);
+    expect(ob("sofa-b").height).toBe(ob("sofa-a").height);
+  });
+
+  test("the wall shelf hangs on the north wall above the tea counter, clear of the tallest thing under it; the lounge decor is part of LAYOUT.decor with unique ids", () => {
+    const tea = ob("tea-counter");
+    const shelf = LOUNGE_DECOR.find((d) => d.asset === "shelf_wall")!;
+    expect(shelf.pos.z).toBe(DIMS.wallThickness / 2);
+    expect(shelf.y).toBe(WALL_SHELF.y);
+    expect(shelf.pos.x).toBeGreaterThan(tea.rect.x0 + 0.8);
+    expect(shelf.pos.x).toBeLessThan(tea.rect.x1 - 0.8);
+    expect(WALL_SHELF.y - WALL_SHELF.rise - tea.height).toBeGreaterThanOrEqual(0.5); // 板下净高：茶壶（0.19）放得进、够得着
+    expect(WALL_SHELF.depth).toBeLessThan(tea.rect.z1 - tea.rect.z0);
+    for (const d of LOUNGE_DECOR) expect(LAYOUT.decor, d.id).toContain(d);
+    expect(new Set(LAYOUT.decor.map((d) => d.id)).size).toBe(LAYOUT.decor.length);
+    expect(BAR_DECOR_MAX).toBeLessThanOrEqual(seatById("stool-1").seatHeight + DIMS.eyeSeatOffset - 0.15 - ob("bar-counter").height);
   });
 });
 

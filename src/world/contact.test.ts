@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { PAINT_UNIFORMS, celDecalMaterial, celMaterial } from "../env/cel";
 import { FLAT } from "../env/palette";
 import { type Layout } from "../layout";
-import { CONTACT, POOL, WALL_GLOW, contactPatches, lampPools, patchGeometry } from "./contact";
+import { CONTACT, LAMP_POOL_RADIUS, POOL, WALL_GLOW, contactPatches, lampPools, patchGeometry } from "./contact";
 import { type Footprint } from "./assets";
 import { type AssetId } from "./assetSpecs";
 import { type Placement } from "./placements";
@@ -103,6 +103,28 @@ describe("lampPools", () => {
     const a = g.getAttribute("position");
     for (let i = 0; i < a.count; i += 3) f(new THREE.Vector3().fromBufferAttribute(a, i), new THREE.Vector3().fromBufferAttribute(a, i + 1), new THREE.Vector3().fromBufferAttribute(a, i + 2));
   };
+
+  it("the floor lamp (M2c) gets a wider pool on the floor (radius 0.5 m, 3 mm up) and no dark contact patch; a rug (underfoot) gets no contact patch either", () => {
+    expect(LAMP_POOL_RADIUS).toEqual({ lamp_brass: POOL.radius, lamp_floor: 0.5 });
+    const floor = lampPools([p("lamp_floor", 20.5, 0, 0.45)])!;
+    const fpos = floor.geometry.getAttribute("position");
+    expect(fpos.count / 3).toBe(20);
+    let rmax = 0;
+    for (let i = 0; i < fpos.count; i++) {
+      expect(fpos.getY(i)).toBeCloseTo(POOL.lift, 6);
+      rmax = Math.max(rmax, Math.hypot(fpos.getX(i) - 20.5, fpos.getZ(i) - 0.45));
+    }
+    expect(rmax).toBeCloseTo(0.5, 5);
+    // aLocal 按这盏灯自己的半径归一：边上的顶点 |aLocal| = 1，渐变正好在半径处落到 0
+    const loc = floor.geometry.getAttribute("aLocal");
+    let lmax = 0;
+    for (let i = 0; i < loc.count; i++) lmax = Math.max(lmax, Math.hypot(loc.getX(i), loc.getY(i)));
+    expect(lmax).toBeCloseTo(1, 5);
+    const box = { minX: -0.2, maxX: 0.2, minZ: -0.2, maxZ: 0.2 };
+    const feet = new Map<AssetId, Footprint>([["lamp_floor", box], ["rug_lounge", { minX: -1.7, maxX: 1.7, minZ: -1, maxZ: 1 }], ["chair_spindle_low", box]]);
+    expect(contactPatches([p("lamp_floor", 20.5, 0, 0.45), p("rug_lounge", 17.4, 0, 4.6)], feet)).toBeNull();
+    expect(contactPatches([p("lamp_floor", 20.5, 0, 0.45), p("rug_lounge", 17.4, 0, 4.6), p("chair_spindle_low", 1, 0, 1)], feet)!.geometry.getAttribute("position").count / 3 / 8).toBe(1);
+  });
 
   it("one 20-gon (20 triangles) per lamp and nothing for other assets", () => {
     expect(POOL.sides).toBe(20);

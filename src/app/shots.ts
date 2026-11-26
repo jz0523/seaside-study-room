@@ -13,6 +13,7 @@ export const SHOT_NAMES = [
   "reading-corner",
   "bookshelf",
   "lounge-window",
+  "lounge-tea",
   "terrace",
   "sea",
   "wall",
@@ -62,6 +63,11 @@ export function shotPose(name: ShotName, layout: Layout, wallNav: Nav): Pose {
     case "lounge-window": {
       const r = room("lounge");
       return { pos: { x: r.x0 + 0.8, y: 1.5, z: r.z0 + 0.8 }, target: { x: r.x0 + (r.x1 - r.x0) * 0.7, y: 0.9, z: r.z1 } };
+    }
+    case "lounge-tea": {
+      // 站在休息室中间偏南朝北偏西看：茶水台和它上方的搁板、靠北墙的沙发 A（茶几、落地灯）、靠西墙的沙发 B
+      const tea = layout.obstacles.find((o) => o.id === "tea-counter")!;
+      return { pos: { x: 18.2, y: DIMS.eyeStand, z: 4.9 }, target: { x: (tea.rect.x0 + tea.rect.x1) / 2 + 0.5, y: 0.8, z: tea.rect.z0 } };
     }
     case "terrace": {
       const r = room("terrace");

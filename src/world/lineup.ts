@@ -10,8 +10,8 @@ export type Lineup = {
   placements: Placement[];
   /** M2a 的六件小资产占的 x–z 范围：参考立方和尺子靠它摆，lineup-detail 机位只看它。 */
   small: LineupRect;
-  /** M2b 各组占的 x–z 范围（取景用）：furniture = 接在小件右边的那一排，long = 长桌，shelf = 书架和书排。 */
-  groups: { furniture: LineupRect; long: LineupRect; shelf: LineupRect };
+  /** M2b / M2c 各组占的 x–z 范围（取景用）：furniture = 接在小件右边的那一排，long = 长桌，shelf = 书架和书排，lounge / loungeLong = 休息室的两带。 */
+  groups: { furniture: LineupRect; long: LineupRect; shelf: LineupRect; lounge: LineupRect; loungeLong: LineupRect };
 };
 
 /**
@@ -21,6 +21,8 @@ export type Lineup = {
  *   counter   12.4 m 长的窗边台面：小件后面，yaw 0 / π 两行，90° / 270° 的两根竖着立在最右边；
  *   long      长桌：台面后面，四个朝向沿 x 排开；
  *   shelf     书架和书排（占地约 1.3 m，书架 3.4 m 高）：排在最后面，不挡别的。
+ *   lounge    M2c 休息室的座位家具和小件：单独一带，在所有东西的右边（两根竖着的窗边台面再往右），最前一行和小件同一条线；
+ *   loungeLong 休息室的长件（吧台、茶水台、地毯，2.7–3.4 m）：lounge 那一带的后面。
  */
 export const LINEUP_GROUPS = {
   small: ["chair_spindle_low", "lamp_brass", "vase_hydrangea", "book_stack", "curtain_l", "curtain_r"],
@@ -28,10 +30,12 @@ export const LINEUP_GROUPS = {
   counter: ["counter_window"],
   long: ["table_long"],
   shelf: ["bookshelf_bay", "book_row_a", "book_row_b", "book_row_c", "book_row_d", "book_row_e", "book_row_f"],
+  lounge: ["sofa_two", "beanbag", "stool_bar", "coffee_table", "lamp_floor", "shelf_wall", "tea_set", "snack_plate", "tea_cup"],
+  loungeLong: ["bar_counter", "tea_counter", "rug_lounge"],
 } as const satisfies Record<string, readonly AssetId[]>;
 
-/** 原点不在地面上的资产（壁灯：原点在背板中心；垂叶绿植：藤垂到盆底以下）在排排站里抬高多少（m）。 */
-export const LINEUP_LIFT: Partial<Record<AssetId, number>> = { sconce_wall: 0.4, plant_trailing: 0.7 };
+/** 原点不在地面上的资产（壁灯、搁板：原点在背板中心；垂叶绿植：藤垂到盆底以下）在排排站里抬高多少（m）。 */
+export const LINEUP_LIFT: Partial<Record<AssetId, number>> = { sconce_wall: 0.4, plant_trailing: 0.7, shelf_wall: 0.6 };
 
 /**
  * 排排站：每件资产按真实尺寸、绕 y 转 0 / 90 / 180 / 270° 各摆一份。纯函数，不碰 three.js。
@@ -99,7 +103,11 @@ export function lineupPlacements(fp: ReadonlyMap<AssetId, Footprint>): Lineup {
   const xe = Math.max(len, furniture.maxX, long.maxX, shelf.maxX) + 1.8;
   placements.push({ asset: "counter_window", x: xe, y: 0, z: zBack - len / 2, yaw: Math.PI / 2, replaces: null });
   placements.push({ asset: "counter_window", x: xe + depth + LINEUP.gap + 0.6, y: 0, z: zBack - len / 2, yaw: (Math.PI * 3) / 2, replaces: null });
-  return { placements, small, groups: { furniture, long, shelf } };
+  // 休息室（M2c）：两根竖着的台面再往右。座位家具和小件一带，长件在它后面一带
+  const xl = xe + depth + LINEUP.gap + 0.6 + depth / 2 + 1.5;
+  const lounge = band(LINEUP_GROUPS.lounge, xl, 0, LINEUP.rowPitch);
+  const loungeLong = band(LINEUP_GROUPS.loungeLong, xl, lounge.minZ - LINEUP.bandGap - Math.max(0, ...LINEUP_GROUPS.loungeLong.map(pitchOf)) / 2, 0);
+  return { placements, small, groups: { furniture, long, shelf, lounge, loungeLong } };
 }
 
 export const LINEUP_ASSETS = Object.keys(ASSET_SPECS) as AssetId[];

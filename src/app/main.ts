@@ -4,7 +4,7 @@ import { PlayerController, type Phase } from "../player/controller";
 import { CameraRig } from "../camera/rig";
 import { type Pose } from "../camera/math";
 import { Input } from "../input/input";
-import { hoverRingAnchor } from "../world/hover";
+import { HOVER_RING_Y, hoverRingAnchor } from "../world/hover";
 import { Picker } from "../world/picking";
 import { detectLang, t } from "../i18n/strings";
 import { mountUi, unmountUi } from "../ui/mount";
@@ -162,7 +162,7 @@ async function boot(): Promise<App> {
       if (hoverSeat) {
         overSeat = true;
         const at = hoverRingAnchor(seatById(hoverSeat));
-        ring.position.set(at.x, 0.02, at.z);
+        ring.position.set(at.x, HOVER_RING_Y, at.z);
       }
     } else {
       hoverTick = 0; // 指针重新进来的第一帧立刻拾取

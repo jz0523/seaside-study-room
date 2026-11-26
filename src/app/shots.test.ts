@@ -69,6 +69,27 @@ test("each room shot looks at its subject from where it should", () => {
   expect(long.pos).toEqual({ x: seat.pos.x, y: seat.seatHeight + DIMS.eyeSeatOffset, z: seat.pos.z });
 });
 
+test("the lounge-tea shot stands on walkable floor in the middle of the lounge at standing eye height and has the tea counter, the wall shelf, sofa A and sofa B in frame", () => {
+  const nav = buildNav(LAYOUT);
+  const p = shotPose("lounge-tea", LAYOUT, wallNav);
+  const lounge = LAYOUT.rooms.find((r) => r.id === "lounge")!.rect;
+  expect(p.pos.x > lounge.x0 && p.pos.x < lounge.x1 && p.pos.z > lounge.z0 && p.pos.z < lounge.z1).toBe(true);
+  expect(isFree(nav, p.pos.x, p.pos.z), "camera on walkable floor").toBe(true);
+  expect(p.pos.y).toBe(DIMS.eyeStand);
+  expect(p.target.z).toBeLessThan(p.pos.z); // 朝北
+  expect(p.target.x).toBeLessThan(p.pos.x); // 偏西
+  const mid = (id: string, y: number) => {
+    const o = LAYOUT.obstacles.find((q) => q.id === id)!;
+    return { x: (o.rect.x0 + o.rect.x1) / 2, y, z: (o.rect.z0 + o.rect.z1) / 2 };
+  };
+  const shelf = LAYOUT.decor.find((d) => d.asset === "shelf_wall")!;
+  for (const [what, q] of [["tea counter", mid("tea-counter", 0.9)], ["sofa A", mid("sofa-a", 0.4)], ["sofa B", mid("sofa-b", 0.4)], ["wall shelf", { x: shelf.pos.x, y: shelf.y, z: shelf.pos.z }]] as const) {
+    const n = projectToFrame(p, q);
+    expect(Math.abs(n.x), `${what} x`).toBeLessThan(0.95);
+    expect(Math.abs(n.y), `${what} y`).toBeLessThan(0.95);
+  }
+});
+
 test("the sea shot stands on the terrace centre line, inside the rail, and looks due south at the water", () => {
   const t = LAYOUT.rooms.find((r) => r.id === "terrace")!.rect;
   const p = shotPose("sea", LAYOUT, wallNav);

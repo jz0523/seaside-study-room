@@ -432,6 +432,51 @@ const libDecorM2b = (): Decor[] => {
 };
 export const LIB_DECOR_M2B: Decor[] = libDecorM2b();
 
+/**
+ * 休息室（M2c）的台面、桌面和搁板。
+ *   茶水台 tea-counter 靠北墙（矩形的北沿 = 墙的室内面），吧台 bar-counter 面海、离落地玻璃 10 cm，茶几 coffee-table 在沙发 A 前面
+ *   （沙发 A 的入座点 z = 1.55，离茶几北沿 0.45 m）。
+ *   搁板 shelf_wall 挂在茶水台上方的北墙上：摆放的 y = 背板中心的高度（资产的原点在安装平面上，见 world/assetSpecs.ts 的 origin "wall"），
+ *   板的顶面比它高 rise、从墙面挑出 depth（blender/build_furniture.py 读这三个数；资产门核对）。底面 1.45，在茶水台上最高的摆件（花瓶顶 1.40）之上。
+ */
+const LOUNGE_TEA = rect(15, 0.1, 18, 0.7);
+const TEA_HEIGHT = 0.9;
+const LOUNGE_BAR = rect(19.9, 5.95, 22.6, 6.3);
+const BAR_HEIGHT = 0.95;
+const LOUNGE_COFFEE = rect(18.6, 2.0, 19.6, 2.55);
+const COFFEE_HEIGHT = 0.4;
+export const WALL_SHELF = { y: 1.55, rise: 0.1, depth: 0.2 } as const;
+/** 吧台上的东西不许高过它（m）：吧台凳的入座眼高 1.24，吧台 0.95；再高就切进凳子看海的视线（world/decor.test.ts 的看海规则）。 */
+export const BAR_DECOR_MAX = 0.12;
+
+/**
+ * 休息室的摆件（并在 LAYOUT.decor 的最后；world/decor.test.ts 单独测这个列表）。
+ *   地毯：懒人沙发底下，y = 0（厚 2 cm：顶面比地板高 2 cm）。它是摆件不是障碍物：可以走上去，也不进拾取索引（world/assetSpecs.ts 的 underfoot）。
+ *   茶水台上（y = 台面高）：茶具、点心盘、一瓶绣球——都在搁板底面（1.45）以下；绣球在搁板东端之外。离沙发 A 最近的座位 1.01 m ≥ VASE_SEAT_MIN。
+ *   搁板上（y = 搁板顶面）：垂叶绿植（盆心离板的前沿 10 cm：藤从板外垂下去，最长的一条垂到 1.02，茶具在它东边 5 cm 之外）、
+ *     靠墙的小画框（背面离墙 1 cm）、一摞书（进深 0.20 = 板的进深，yaw 必须是 0）。
+ *   茶几上：一本摊开的书（读的人坐在北边的沙发上，所以转 180°）和一只茶杯。吧台上：一只茶杯（≤ BAR_DECOR_MAX）。
+ */
+const loungeDecor = (): Decor[] => {
+  const north = DIMS.wallThickness / 2; // lounge-n（z = 0）的室内面
+  const top = r2(WALL_SHELF.y + WALL_SHELF.rise);
+  const mid = r2(north + WALL_SHELF.depth / 2);
+  return [
+    { id: "rug-lounge", asset: "rug_lounge", pos: { x: 17.4, z: 4.6 }, y: 0, yaw: 0 },
+    { id: "tea-set", asset: "tea_set", pos: { x: 16.4, z: 0.42 }, y: TEA_HEIGHT, yaw: 0 },
+    { id: "tea-snacks", asset: "snack_plate", pos: { x: 17.0, z: 0.42 }, y: TEA_HEIGHT, yaw: 0 },
+    { id: "tea-vase", asset: "vase_hydrangea", pos: { x: 17.65, z: 0.4 }, y: TEA_HEIGHT, yaw: 0 },
+    { id: "lounge-shelf", asset: "shelf_wall", pos: { x: 16.5, z: north }, y: WALL_SHELF.y, yaw: 0 },
+    { id: "lounge-shelf-plant", asset: "plant_trailing", pos: { x: 15.95, z: mid }, y: top, yaw: 0 },
+    { id: "lounge-shelf-frame", asset: "picture_frame", pos: { x: 16.6, z: r2(north + 0.04) }, y: top, yaw: 0 },
+    { id: "lounge-shelf-books", asset: "book_stack", pos: { x: 17.05, z: r3(mid + 0.012) }, y: top, yaw: 0 },
+    { id: "coffee-book", asset: "book_open", pos: { x: 18.9, z: 2.27 }, y: COFFEE_HEIGHT, yaw: Math.PI + 0.2 },
+    { id: "coffee-cup", asset: "tea_cup", pos: { x: 19.35, z: 2.2 }, y: COFFEE_HEIGHT, yaw: 0.6 },
+    { id: "bar-cup", asset: "tea_cup", pos: { x: 21.7, z: 6.12 }, y: BAR_HEIGHT, yaw: -0.5 },
+  ];
+};
+export const LOUNGE_DECOR: Decor[] = loungeDecor();
+
 const lounger = (id: string, x: number): Obstacle => ({ id, kind: "lounger", rect: rect(x - 0.35, 7.5, x + 0.35, 9.4), height: 0.35 });
 
 export const LAYOUT: Layout = {
@@ -462,10 +507,14 @@ export const LAYOUT: Layout = {
     // 龟背竹：西墙边、地板光斑北缘（z = 5.75）以北——叶子薄、不投影，所以不放在阳光里。梯子：靠在两张长桌之间过道尽头的书架上。
     { id: "plant-monstera", kind: "planter", rect: rect(0.25, 4.65, 0.75, 5.15), height: 1.3 },
     { id: "ladder", kind: "shelf", rect: rect(6.65, 0.55, 7.15, 1.15), height: 2.6 },
-    { id: "tea-counter", kind: "counter", rect: rect(15, 0.1, 18, 0.7), height: 0.9 },
+    { id: "tea-counter", kind: "counter", rect: LOUNGE_TEA, height: TEA_HEIGHT },
     { id: "sofa-a", kind: "sofa", rect: rect(18.1, 0.2, 20.1, 1.1), height: 0.75 },
     { id: "sofa-b", kind: "sofa", rect: rect(14.2, 1.2, 15.1, 3.2), height: 0.75 },
-    { id: "bar-counter", kind: "counter", rect: rect(19.9, 5.95, 22.6, 6.3), height: 0.95 },
+    { id: "bar-counter", kind: "counter", rect: LOUNGE_BAR, height: BAR_HEIGHT },
+    // M2c：茶几（沙发 A 前）、落地灯（沙发 A 东端）、休息室东北角的龟背竹（复用图书馆那一件，转 180°：收着的一侧朝东墙）
+    { id: "coffee-table", kind: "table", rect: LOUNGE_COFFEE, height: COFFEE_HEIGHT },
+    { id: "floor-lamp", kind: "shelf", rect: rect(20.3, 0.25, 20.7, 0.65), height: 1.6 },
+    { id: "plant-lounge", kind: "planter", rect: rect(22.3, 0.45, 22.8, 0.95), height: 1.3 },
     lounger("lounger-1", 15.2),
     lounger("lounger-2", 16.9),
     lounger("lounger-3", 21.4),
@@ -476,7 +525,7 @@ export const LAYOUT: Layout = {
     { id: "tea", stand: { x: 16.5, z: 1.25 }, yaw: LAND },
     { id: "wall", stand: { x: 22.3, z: 3.25 }, yaw: EAST },
   ],
-  decor: [...libDecor(), ...LIB_DECOR_M2B],
+  decor: [...libDecor(), ...LIB_DECOR_M2B, ...LOUNGE_DECOR],
   spawn: { pos: { x: 4.0, z: 7.4 }, yaw: 0.95 },
 };
 

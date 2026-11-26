@@ -12,7 +12,7 @@ import { contactPatches, lampPools } from "../world/contact";
 import { lineupPlacements } from "../world/lineup";
 import { FURNITURE_URL } from "./scene";
 
-const SHOTS = ["lineup", "lineup-detail", "lineup-furniture", "lineup-decor", "lineup-table", "lineup-shelf", "lineup-books"] as const;
+const SHOTS = ["lineup", "lineup-detail", "lineup-furniture", "lineup-decor", "lineup-table", "lineup-shelf", "lineup-books", "lineup-lounge", "lineup-lounge-small", "lineup-lounge-long"] as const;
 
 /**
  * ?lineup=1：只有一块地面、一个 1 m 参考立方、一把 10 cm 刻度的尺，和全部资产（各转 4 个朝向）按真实尺寸排开（分组见 world/lineup.ts）。
@@ -67,6 +67,7 @@ export async function bootLineup(canvas: HTMLCanvasElement): Promise<void> {
   // 取景：按包围球。lineup = 全部；lineup-detail = 只有 M2a 的六件小资产（窗边台面 12.4 m 长，全景里小件会很小）；
   // 其余几张各看 M2b 的几件（只框最前的两行：yaw 0 和 90°）：furniture = 椅子、扶手椅、边桌、梯子；decor = 壁灯、画框、摊开的书、两盆绿植；
   // table = 长桌；shelf = 书架和两排书；books = 其余的书排（只框 yaw 0 那一行）。
+  // M2c：lounge = 休息室的座位家具（沙发、懒人沙发、吧台凳、茶几、落地灯、搁板）；lounge-small = 茶具、点心盘、茶杯（只框 yaw 0 那一行）；lounge-long = 吧台、茶水台、地毯。
   const fit = (b: THREE.Box3, zoom = 1) => {
     const s = b.getBoundingSphere(new THREE.Sphere());
     const dir = new THREE.Vector3(0.28, 0.5, 1).normalize();
@@ -98,6 +99,9 @@ export async function bootLineup(canvas: HTMLCanvasElement): Promise<void> {
     "lineup-table": [span(["table_long"], 0.7), 0.6],
     "lineup-shelf": [span(["bookshelf_bay", "book_row_a", "book_row_b"], 3.4), 0.62],
     "lineup-books": [span(["book_row_c", "book_row_d", "book_row_e", "book_row_f"], 0.4, 1), 0.55],
+    "lineup-lounge": [span(["sofa_two", "beanbag", "stool_bar", "coffee_table", "lamp_floor", "shelf_wall"], 1.6), 0.6],
+    "lineup-lounge-small": [span(["tea_set", "snack_plate", "tea_cup"], 0.25, 1), 0.6],
+    "lineup-lounge-long": [span(["bar_counter", "tea_counter", "rug_lounge"], 1.0), 0.6],
   };
 
   const render = () => {

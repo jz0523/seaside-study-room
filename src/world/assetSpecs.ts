@@ -1,4 +1,4 @@
-import { CHAIR_WINDSOR_TOP, DIMS, SHELF } from "../layout";
+import { BAR_DECOR_MAX, CHAIR_WINDSOR_TOP, DIMS, SHELF, WALL_SHELF } from "../layout";
 
 export type AssetId =
   | "chair_spindle_low"
@@ -26,7 +26,20 @@ export type AssetId =
   | "picture_frame"
   | "book_open"
   | "plant_trailing"
-  | "plant_monstera";
+  | "plant_monstera"
+  // M2c 批次 A：休息室
+  | "sofa_two"
+  | "beanbag"
+  | "stool_bar"
+  | "bar_counter"
+  | "tea_counter"
+  | "tea_set"
+  | "tea_cup"
+  | "snack_plate"
+  | "shelf_wall"
+  | "coffee_table"
+  | "rug_lounge"
+  | "lamp_floor";
 export type AssetSpec = {
   /** 预期外形尺寸（米，glTF 坐标：x 宽、y 高、z 深），每项允许 ±tol。null = 不检查该项。 */
   size: [number | null, number | null, number | null];
@@ -42,6 +55,10 @@ export type AssetSpec = {
    * "wall"：背板（零件 <id>_plate）中心的安装平面上（壁灯：摆放的 y 是背板中心的高度，z 是它贴的那个面）。
    */
   origin?: "floor" | "pot" | "wall";
+  /**
+   * 踩在脚下的东西（地毯）：不进拾取索引（world/pick.ts）——点它等于点它下面的地板，可以走上去；也不垫接触贴片。
+   */
+  underfoot?: boolean;
 };
 
 /** 一排书：宽 ≤ SHELF.row.width、深 ≤ SHELF.row.depth（资产门核对）、最高的书 ≤ 0.34（层间净高 0.445）。a–d 整排，e–f 半排（另一半留给摆件）。 */
@@ -89,4 +106,22 @@ export const ASSET_SPECS: Record<AssetId, AssetSpec> = {
   plant_trailing: { size: [0.4, null, 0.3], tol: 0.08, maxTriangles: 900, origin: "pot" },
   // 龟背竹（Blender 脚本做的；计划 0.5 节的表里写的是 Tripo / 6000 面）：总高 1.25；占地 ≤ 0.9 × 0.9、叶子伸出布局矩形不超过 0.25 m（资产门核对）
   plant_monstera: { size: [null, 1.25, null], tol: 0.05, maxTriangles: 3000, origin: "pot" },
+  // ── M2c 批次 A：休息室。三角面上限 = 计划的表；台面类的宽 / 深 / 高另在资产门里用布局的障碍物矩形核对 ──
+  // 占地 = 布局的 sofa-a（sofa-b 是同一件转 90°）；两块坐垫的顶面 = 沙发座位的座高 0.38（cushion / cushionR）；靠背顶 ≤ 0.75（布局里障碍物的高度）
+  sofa_two: { size: [2.0, 0.75, 0.9], tol: 0.03, maxTriangles: 2000, seatY: 0.38, maxHeight: 0.75 },
+  // 坐出来的窝在原点正上方、高 0.25（资产门核对）；一个零件，没有 cushion，所以不写 seatY
+  beanbag: { size: [0.9, 0.6, 0.9], tol: 0.02, maxTriangles: 700 },
+  // 坐垫顶 = 0.62 也是整件的最高点（没有靠背，所以不写 seatY：通用检查要求最高的零件在 −Z）
+  stool_bar: { size: [0.38, 0.62, 0.38], tol: 0.02, maxTriangles: 800 },
+  bar_counter: { size: [2.7, 0.95, 0.35], tol: 0.005, maxTriangles: 700 },
+  tea_counter: { size: [3.0, 0.9, 0.6], tol: 0.005, maxTriangles: 1400 },
+  tea_set: { size: [0.42, 0.2, 0.3], tol: 0.02, maxTriangles: 900 },
+  // 吧台上也摆一只：不许高过 BAR_DECOR_MAX（看海规则）
+  tea_cup: { size: [0.12, null, 0.12], tol: 0.01, maxTriangles: 160, maxHeight: BAR_DECOR_MAX },
+  snack_plate: { size: [0.26, 0.12, 0.26], tol: 0.015, maxTriangles: 400 },
+  // 原点在墙面上、背板（埋在墙里的挂板）中心；板顶比原点高 WALL_SHELF.rise，从墙面挑出 WALL_SHELF.depth（深 0.227 里有 2.7 cm 在墙里）
+  shelf_wall: { size: [1.6, 2 * WALL_SHELF.rise, WALL_SHELF.depth + 0.02], tol: 0.02, maxTriangles: 200, origin: "wall" },
+  coffee_table: { size: [1.0, 0.4, 0.55], tol: 0.005, maxTriangles: 500 },
+  rug_lounge: { size: [3.4, 0.02, 2.0], tol: 0.002, maxTriangles: 300, underfoot: true },
+  lamp_floor: { size: [0.4, 1.6, 0.4], tol: 0.02, maxTriangles: 600 },
 };

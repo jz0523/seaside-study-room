@@ -56,6 +56,11 @@
     }
   },
   "chairWindsorTop": 0.86,
+  "wallShelf": {
+    "y": 1.55,
+    "rise": 0.1,
+    "depth": 0.2
+  },
   "rooms": [
     {
       "id": "library",
@@ -422,6 +427,39 @@
         "z1": 6.3
       },
       "height": 0.95
+    },
+    {
+      "id": "coffee-table",
+      "kind": "table",
+      "rect": {
+        "x0": 18.6,
+        "z0": 2,
+        "x1": 19.6,
+        "z1": 2.55
+      },
+      "height": 0.4
+    },
+    {
+      "id": "floor-lamp",
+      "kind": "shelf",
+      "rect": {
+        "x0": 20.3,
+        "z0": 0.25,
+        "x1": 20.7,
+        "z1": 0.65
+      },
+      "height": 1.6
+    },
+    {
+      "id": "plant-lounge",
+      "kind": "planter",
+      "rect": {
+        "x0": 22.3,
+        "z0": 0.45,
+        "x1": 22.8,
+        "z1": 0.95
+      },
+      "height": 1.3
     },
     {
       "id": "lounger-1",
@@ -1354,6 +1392,116 @@
       },
       "y": 2,
       "yaw": 0
+    },
+    {
+      "id": "rug-lounge",
+      "asset": "rug_lounge",
+      "pos": {
+        "x": 17.4,
+        "z": 4.6
+      },
+      "y": 0,
+      "yaw": 0
+    },
+    {
+      "id": "tea-set",
+      "asset": "tea_set",
+      "pos": {
+        "x": 16.4,
+        "z": 0.42
+      },
+      "y": 0.9,
+      "yaw": 0
+    },
+    {
+      "id": "tea-snacks",
+      "asset": "snack_plate",
+      "pos": {
+        "x": 17,
+        "z": 0.42
+      },
+      "y": 0.9,
+      "yaw": 0
+    },
+    {
+      "id": "tea-vase",
+      "asset": "vase_hydrangea",
+      "pos": {
+        "x": 17.65,
+        "z": 0.4
+      },
+      "y": 0.9,
+      "yaw": 0
+    },
+    {
+      "id": "lounge-shelf",
+      "asset": "shelf_wall",
+      "pos": {
+        "x": 16.5,
+        "z": 0.1
+      },
+      "y": 1.55,
+      "yaw": 0
+    },
+    {
+      "id": "lounge-shelf-plant",
+      "asset": "plant_trailing",
+      "pos": {
+        "x": 15.95,
+        "z": 0.2
+      },
+      "y": 1.65,
+      "yaw": 0
+    },
+    {
+      "id": "lounge-shelf-frame",
+      "asset": "picture_frame",
+      "pos": {
+        "x": 16.6,
+        "z": 0.14
+      },
+      "y": 1.65,
+      "yaw": 0
+    },
+    {
+      "id": "lounge-shelf-books",
+      "asset": "book_stack",
+      "pos": {
+        "x": 17.05,
+        "z": 0.212
+      },
+      "y": 1.65,
+      "yaw": 0
+    },
+    {
+      "id": "coffee-book",
+      "asset": "book_open",
+      "pos": {
+        "x": 18.9,
+        "z": 2.27
+      },
+      "y": 0.4,
+      "yaw": 3.3415926535897933
+    },
+    {
+      "id": "coffee-cup",
+      "asset": "tea_cup",
+      "pos": {
+        "x": 19.35,
+        "z": 2.2
+      },
+      "y": 0.4,
+      "yaw": 0.6
+    },
+    {
+      "id": "bar-cup",
+      "asset": "tea_cup",
+      "pos": {
+        "x": 21.7,
+        "z": 6.12
+      },
+      "y": 0.95,
+      "yaw": -0.5
     }
   ],
   "spawn": {

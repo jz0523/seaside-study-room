@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { describe, expect, it, vi } from "vitest";
-import { BOARDS, CHAIR_WINDSOR_TOP, DIMS, LAYOUT, SHELF, TRIM } from "../layout";
+import { BAR_DECOR_MAX, BOARDS, CHAIR_WINDSOR_TOP, DIMS, LAYOUT, SHELF, TRIM, WALL_SHELF } from "../layout";
 import { SHEER_FOLD } from "../env/cel";
 import { isSlotName } from "../env/palette";
 import { sunDir } from "../env/sun";
@@ -618,6 +618,177 @@ describe("asset gate: public/assets/models/furniture.glb", () => {
   });
 });
 
+// M2c 批次 A：休息室的资产。通用的七项检查在上面；这里是每件自己的约定（尺寸来自布局、座高、朝向、标记）。
+describe("M2c lounge assets", () => {
+  const A = (id: string) => assetsOf(json).find((a) => a.id === id)!;
+  const ob = (id: string) => LAYOUT.obstacles.find((o) => o.id === id)!;
+  const slotOf = (partName: string) => {
+    const n = json.nodes.find((x) => x.name === partName)!;
+    return json.meshes[n.mesh!]!.primitives.map((p) => json.materials![p.material!]!.name!.slice(4));
+  };
+  const seatH = (fixture: string) => {
+    const hs = new Set(LAYOUT.seats.filter((s) => s.fixture === fixture).map((s) => s.seatHeight));
+    expect(hs.size, fixture).toBe(1);
+    return [...hs][0]!;
+  };
+
+  it("the counters and tables match their layout obstacle: width, depth and height of the tea counter, the bar counter and the coffee table within 5 mm; the floor lamp is as tall as its obstacle and fits inside its rectangle", () => {
+    for (const [id, asset] of [["tea-counter", "tea_counter"], ["bar-counter", "bar_counter"], ["coffee-table", "coffee_table"]] as const) {
+      const [a, o] = [A(asset), ob(id)];
+      expect(Math.abs(a.max[0]! - a.min[0]! - (o.rect.x1 - o.rect.x0)), `${asset} width`).toBeLessThanOrEqual(0.005);
+      expect(Math.abs(a.max[2]! - a.min[2]! - (o.rect.z1 - o.rect.z0)), `${asset} depth`).toBeLessThanOrEqual(0.005);
+      expect(Math.abs(a.max[1]! - o.height), `${asset} height`).toBeLessThanOrEqual(0.005);
+      // 最高的零件是台面，顶面是平的（放东西的 y = 障碍物的高度）
+      const top = a.parts.find((q) => q.name === `${asset}_top`)!;
+      expect(top.max[1]!).toBe(a.max[1]!);
+    }
+    const [lamp, lo] = [A("lamp_floor"), ob("floor-lamp")];
+    expect(Math.abs(lamp.max[1]! - lo.height)).toBeLessThanOrEqual(0.005);
+    expect(lamp.max[0]! - lamp.min[0]!).toBeLessThanOrEqual(lo.rect.x1 - lo.rect.x0);
+    expect(lamp.max[2]! - lamp.min[2]!).toBeLessThanOrEqual(lo.rect.z1 - lo.rect.z0);
+    expect(lamp.parts.filter((q) => slotOf(q.name)[0] === "glow").map((q) => q.name)).toEqual(["lamp_floor_shade"]); // 发光的只有灯罩
+    for (const q of lamp.parts.filter((x) => x.name !== "lamp_floor_shade")) expect(slotOf(q.name), q.name).toEqual(["brass"]);
+  });
+
+  it("the sofa: fits the layout's sofa-a box and, turned a quarter, sofa-b's; two cream seat cushions whose tops are the sofa seats' height, a linen body whose back is the highest part, a sea-cloth and a coral pillow below the back's top, six wooden feet", () => {
+    const sofa = A("sofa_two");
+    const [a, b] = [ob("sofa-a"), ob("sofa-b")];
+    const [w, d] = [sofa.max[0]! - sofa.min[0]!, sofa.max[2]! - sofa.min[2]!];
+    expect(w).toBeLessThanOrEqual(a.rect.x1 - a.rect.x0 + 1e-6);
+    expect(d).toBeLessThanOrEqual(a.rect.z1 - a.rect.z0 + 1e-6);
+    expect(w).toBeLessThanOrEqual(b.rect.z1 - b.rect.z0 + 1e-6); // 转 90° 后宽沿 z
+    expect(d).toBeLessThanOrEqual(b.rect.x1 - b.rect.x0 + 1e-6);
+    expect(w).toBeGreaterThan(a.rect.x1 - a.rect.x0 - 0.05); // 不是缩了一圈的
+    expect(d).toBeGreaterThan(a.rect.z1 - a.rect.z0 - 0.05);
+    expect(sofa.max[1]!).toBeLessThanOrEqual(a.height);
+    const h = seatH("sofa");
+    const cushions = sofa.parts.filter((q) => /_cushion(R)?$/.test(q.name));
+    expect(cushions).toHaveLength(2);
+    for (const q of cushions) {
+      expect(Math.abs(q.max[1]! - h), q.name).toBeLessThanOrEqual(0.005);
+      expect(slotOf(q.name), q.name).toEqual(["fabricCream"]);
+    }
+    // 每个沙发座位都落在一块坐垫上：座位离沙发中线 ±0.5（沿宽度），前后偏 0–0.1
+    for (const sx of [-0.5, 0.5]) for (const sz of [0, 0.1]) expect(cushions.some((q) => sx > q.min[0]! && sx < q.max[0]! && sz > q.min[2]! && sz < q.max[2]!), `seat at ${sx}, ${sz}`).toBe(true);
+    const back = sofa.parts.find((q) => q.name === "sofa_two_back")!;
+    expect(back.max[1]!).toBe(sofa.max[1]!);
+    for (const n of ["back", "base", "arm0", "arm1", "armRoll0", "armRoll1"]) expect(slotOf(`sofa_two_${n}`), n).toEqual(["linen"]);
+    expect(slotOf("sofa_two_pillow0")).toEqual(["seaCloth"]);
+    expect(slotOf("sofa_two_pillow1")).toEqual(["fabricCoral"]);
+    for (const n of ["pillow0", "pillow1"]) expect(sofa.parts.find((q) => q.name === `sofa_two_${n}`)!.max[1]!, n).toBeLessThan(back.max[1]!);
+    expect(sofa.parts.filter((q) => /_foot\d$/.test(q.name))).toHaveLength(6);
+  });
+
+  it("the bar stool: its cushion top is the stool seats' height and the highest point; a brass foot ring; four legs", () => {
+    const stool = A("stool_bar");
+    const h = seatH("stool");
+    const cushion = stool.parts.find((q) => q.name === "stool_bar_cushion")!;
+    expect(Math.abs(cushion.max[1]! - h)).toBeLessThanOrEqual(0.005);
+    expect(Math.abs(stool.max[1]! - h)).toBeLessThanOrEqual(0.005);
+    expect(slotOf("stool_bar_cushion")).toEqual(["seaCloth"]);
+    expect(slotOf("stool_bar_ring")).toEqual(["brass"]);
+    expect(stool.parts.filter((q) => /_leg\d$/.test(q.name))).toHaveLength(4);
+    // 凳面比吧台台面的底低 ≥ 0.2 m：腿伸得进去
+    const barTop = A("bar_counter").parts.find((q) => q.name === "bar_counter_top")!;
+    expect(barTop.min[1]! - h).toBeGreaterThanOrEqual(0.2);
+  });
+
+  it("the bar counter is open toward the stools (-Z): apart from the top and the three uprights, everything (the two rails) sits on the +Z half", () => {
+    const bar = A("bar_counter");
+    expect(bar.parts.filter((q) => /_panel\d$/.test(q.name))).toHaveLength(3);
+    const rails = bar.parts.filter((q) => /_rail/.test(q.name));
+    expect(rails.length).toBeGreaterThanOrEqual(1);
+    for (const q of rails) expect(q.min[2]!, q.name).toBeGreaterThan(0.05);
+    expect(bar.parts.filter((q) => !/_panel\d$|_rail|_top$/.test(q.name)).map((q) => q.name)).toEqual([]);
+    // 摆放后凳子确实在敞开的那一侧
+    const p = furniturePlacements(LAYOUT).find((q) => q.replaces === "bar-counter")!;
+    expect(p.yaw).toBe(0);
+    for (const s of LAYOUT.seats.filter((q) => q.fixture === "stool")) expect(s.pos.z, s.id).toBeLessThan(p.z + bar.min[2]!);
+  });
+
+  it("the tea counter: four door frames (_noline) on the +Z face (toward the room), dark door lines that neither cast nor are outlined, four brass knobs, a dark recessed kick; its back is flush with the layout rectangle (the north wall's face)", () => {
+    const tea = A("tea_counter");
+    const frames = tea.parts.filter((q) => /_doorFrame\d/.test(q.name));
+    expect(frames).toHaveLength(4);
+    for (const q of frames) {
+      expect(q.name.includes("_noline"), q.name).toBe(true);
+      expect((q.min[2]! + q.max[2]!) / 2, q.name).toBeGreaterThan(0.2);
+    }
+    const lines = tea.parts.find((q) => q.name.startsWith("tea_counter_doorLines"))!;
+    expect(isNoCast(lines) && lines.name.includes("_noline")).toBe(true);
+    expect(slotOf(lines.name)).toEqual(["woodDark"]);
+    expect(tea.parts.filter((q) => /_knob\d/.test(q.name) && slotOf(q.name)[0] === "brass")).toHaveLength(4);
+    const kick = tea.parts.find((q) => q.name === "tea_counter_kick")!;
+    expect(slotOf(kick.name)).toEqual(["woodDark"]);
+    expect(frames[0]!.max[2]! - kick.max[2]!).toBeGreaterThanOrEqual(0.04); // 踢脚退进
+    const o = ob("tea-counter");
+    const p = furniturePlacements(LAYOUT).find((q) => q.replaces === "tea-counter")!;
+    const face = LAYOUT.walls.find((w) => w.id === "lounge-n")!.at + DIMS.wallThickness / 2;
+    expect(o.rect.z0).toBe(face);
+    expect(p.z + tea.min[2]!).toBeCloseTo(face, 3);
+  });
+
+  it("the wall shelf: the hidden plate is the origin; the board's top is WALL_SHELF.rise above it and reaches WALL_SHELF.depth out from the wall; board and brackets are embedded TRIM.embed into the wall", () => {
+    const shelf = A("shelf_wall");
+    const board = shelf.parts.find((q) => q.name === "shelf_wall_board")!;
+    expect(board.max[1]!).toBeCloseTo(WALL_SHELF.rise, 3);
+    expect(board.max[1]!).toBe(shelf.max[1]!);
+    expect(board.max[2]!).toBeCloseTo(WALL_SHELF.depth, 3);
+    expect(board.min[2]!).toBeCloseTo(-TRIM.embed, 3);
+    const brackets = shelf.parts.filter((q) => /_bracket\d$/.test(q.name));
+    expect(brackets).toHaveLength(2);
+    for (const q of brackets) {
+      expect(q.min[2]!, q.name).toBeCloseTo(-TRIM.embed, 3);
+      expect(q.max[1]!, `${q.name} into the board`).toBeGreaterThanOrEqual(board.min[1]! + TRIM.embed - 1e-6);
+      expect(q.max[2]!, `${q.name} stays under the board`).toBeLessThan(board.max[2]!);
+    }
+    // 挂板整个在墙里、不与墙面共面（退 2 mm）
+    const plate = shelf.parts.find((q) => q.name === "shelf_wall_plate")!;
+    expect(plate.max[2]!).toBeLessThanOrEqual(-0.002 + 1e-6);
+  });
+
+  it("the rug: one thin slab (2 cm) in two colours (sea cloth field, cream border and stripes), neither casting nor outlined", () => {
+    const rug = A("rug_lounge");
+    expect(rug.parts).toHaveLength(1);
+    const body = rug.parts[0]!;
+    expect(isNoCast(body) && body.name.includes("_noline")).toBe(true);
+    expect(slotOf(body.name).sort()).toEqual(["fabricCream", "seaCloth"]);
+    expect(rug.max[1]!).toBeCloseTo(0.02, 4);
+    expect(ASSET_SPECS.rug_lounge.underfoot).toBe(true);
+  });
+
+  it("the small things: the single tea cup and the snack plate are not outlined at all and the cup is no taller than BAR_DECOR_MAX; the tea set is a dark tray with a ceramic pot and three cups, everything inside the tray's footprint", () => {
+    for (const id of ["tea_cup", "snack_plate"]) for (const q of A(id).parts) expect(q.name.includes("_noline"), q.name).toBe(true);
+    expect(A("tea_cup").max[1]!).toBeLessThanOrEqual(BAR_DECOR_MAX);
+    const set = A("tea_set");
+    const tray = set.parts.find((q) => q.name === "tea_set_tray")!;
+    expect(slotOf(tray.name)).toEqual(["woodDark"]);
+    expect(set.parts.filter((q) => /_cup\d$/.test(q.name))).toHaveLength(3);
+    for (const q of set.parts.filter((x) => x !== tray)) {
+      expect(slotOf(q.name), q.name).toEqual(["ceramic"]);
+      for (const k of [0, 2]) {
+        expect(q.min[k]!, q.name).toBeGreaterThanOrEqual(tray.min[k]! - 1e-6);
+        expect(q.max[k]!, q.name).toBeLessThanOrEqual(tray.max[k]! + 1e-6);
+      }
+    }
+  });
+
+  it("the second monstera (lounge, turned half a turn) stays clear of the east and north walls and within 0.25 m of its rectangle", () => {
+    const plant = A("plant_monstera");
+    const o = ob("plant-lounge");
+    const p = furniturePlacements(LAYOUT).find((q) => q.replaces === "plant-lounge")!;
+    expect(p.yaw).toBe(Math.PI);
+    // 转 180°：世界 x = p.x − 本地 x，世界 z = p.z − 本地 z
+    const world = { x0: p.x - plant.max[0]!, x1: p.x - plant.min[0]!, z0: p.z - plant.max[2]!, z1: p.z - plant.min[2]! };
+    const east = LAYOUT.walls.find((w) => w.id === "lounge-e")!.at - DIMS.wallThickness / 2;
+    const north = LAYOUT.walls.find((w) => w.id === "lounge-n")!.at + DIMS.wallThickness / 2;
+    expect(east - world.x1).toBeGreaterThanOrEqual(0.05);
+    expect(world.z0 - north).toBeGreaterThanOrEqual(0.05);
+    expect(Math.max(o.rect.x0 - world.x0, world.x1 - o.rect.x1, o.rect.z0 - world.z0, world.z1 - o.rect.z1)).toBeLessThanOrEqual(0.25);
+    expect(Math.abs(plant.max[1]! - o.height)).toBeLessThanOrEqual(0.1);
+  });
+});
+
 describe("asset gate mutations: each check bites", () => {
   const base = () => ({ j: clone(json), m: clone(manifest) });
   const fails = (j: Gltf, m: Manifest, re: RegExp, sz = size) => gateViolations(j, m, sz).some((s) => re.test(s));
@@ -818,7 +989,9 @@ describe("runtime loader (libraryFromScene on the real GLB, parsed by GLTFLoader
     expect(noCast("vase_hydrangea")).toBeGreaterThanOrEqual(8); // 每个花头至少一个小花对象 + 五片叶
     expect(noCast("book_stack")).toBe(6);
     expect(noCast("counter_window")).toBe(1); // 板缝压条（一个对象，宽 1.2 cm）
-    const expectNoCastParts = assetsOf(json).flatMap((a) => a.parts.filter(isNoCast)).length;
+    // 运行时一个图元一个零件：地毯（M2c）是一个网格、两种材质 = 两个图元
+    const prims = (q: Part) => json.meshes.find((m) => m.name === q.meshName)!.primitives.length;
+    const expectNoCastParts = assetsOf(json).flatMap((a) => a.parts.filter(isNoCast)).reduce((n, q) => n + prims(q), 0);
     expect([...lib.values()].flat().filter((p) => !p.cast).length).toBe(expectNoCastParts);
   });
 
@@ -907,6 +1080,29 @@ describe("runtime loader (libraryFromScene on the real GLB, parsed by GLTFLoader
     expect(vase.filter((p) => p.line === false && p.slot !== "leaf" && p.slot !== "leafOlive").length).toBeGreaterThanOrEqual(3);
     // 每个花头恰好一个描边的花头零件（轮廓球）；小花和光滑核心球都不进描边外壳
     expect(vase.filter((p) => p.line !== false && /^petal/.test(p.slot))).toHaveLength(3);
+  });
+
+  it("the beanbag (M2c): one sea-cloth part; the nest sits right over the origin at the beanbag seats' height (0.25), the back (-Z) rises to the full height and the front lip stays well below it", async () => {
+    const lib = libraryFromScene(await parse(readFileSync(GLB)));
+    const parts = lib.get("beanbag")!;
+    expect(parts.map((p) => p.slot)).toEqual(["seaCloth"]);
+    const hs = new Set(LAYOUT.seats.filter((s) => s.fixture === "bean").map((s) => s.seatHeight));
+    expect(hs.size).toBe(1);
+    const seat = [...hs][0]!;
+    const pos = parts[0]!.geometry.getAttribute("position");
+    let nest = -Infinity; // 轴线上（半径 3 cm 内：占地按包围盒居中，轴线离原点可以差一两厘米）最高的顶点 = 窝底
+    let back = 0;
+    let front = 0;
+    for (let i = 0; i < pos.count; i++) {
+      const [x, y, z] = [pos.getX(i), pos.getY(i), pos.getZ(i)];
+      if (Math.hypot(x, z) < 0.03) nest = Math.max(nest, y);
+      if (Math.abs(x) < 0.12 && z < -0.1) back = Math.max(back, y);
+      if (Math.abs(x) < 0.12 && z > 0.1) front = Math.max(front, y);
+    }
+    expect(Math.abs(nest - seat)).toBeLessThanOrEqual(0.01);
+    expect(back).toBeGreaterThan(0.55);
+    expect(front).toBeLessThan(back - 0.12);
+    expect(front).toBeGreaterThan(seat + 0.08); // 是一个窝，不是一面斜坡
   });
 
   it("slots come from pal.<slot>; the lamp bulb is glow; the footprint of the counter matches the layout rectangle", async () => {

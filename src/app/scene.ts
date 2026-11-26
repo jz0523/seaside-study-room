@@ -99,7 +99,7 @@ export async function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boo
     const pools = lampPools(
       placements.filter((p) => lib.has(p.asset)),
       LAYOUT.obstacles,
-      true, // 壁灯在书架正面上的暖光也并进这个网格
+      true, // 壁灯在书架正面上的暖光也并进这个网格（落地灯脚下的光圈也在里面）
     );
     if (pools) scene.add(pools);
   }

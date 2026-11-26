@@ -114,6 +114,16 @@ function agree(index: PickIndex, tris: Tri[], n: number, rays: Array<[THREE.Vect
 }
 
 describe("buildPickIndex", () => {
+  it("an underfoot asset (the lounge rug) gets no entry: a ray straight down onto it finds nothing, so the click falls through to the floor under it", () => {
+    const withRug: AssetLibrary = new Map([...lib(), ["rug_lounge", [part(box(3.4, 0.02, 2.0))]]]);
+    const placements = [pl("rug_lounge", 5, 0, 5, 0), pl("chair_spindle_low", 5, 0, 5, 0)];
+    const index = buildPickIndex(withRug, placements);
+    expect(index.count).toBe(1);
+    expect([...index.placement]).toEqual([1]);
+    expect(pickFurniture(index, { x: 6.2, y: 2, z: 5.5 }, { x: 0, y: -1, z: 0 })).toBeNull(); // 地毯上、椅子外
+    expect(pickFurniture(index, { x: 5, y: 2, z: 5 }, { x: 0, y: -1, z: 0 })!.placementIndex).toBe(1); // 站在地毯上的椅子照常点得中
+  });
+
   it("one entry per placement whose asset is in the library; placement keeps the index into the array that was passed in", () => {
     const placements = [pl("book_stack", 0, 0, 0, 0), pl("chair_spindle_low", 1, 0, 1, 0), pl("book_stack", 2, 0, 2, 0), pl("lamp_brass", 3, 0, 3, 0)];
     const index = buildPickIndex(lib(), placements);

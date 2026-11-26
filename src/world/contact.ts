@@ -4,7 +4,7 @@ import { PAINT_GLSL, PAINT_UNIFORMS, celDecalMaterial } from "../env/cel";
 import { FLAT } from "../env/palette";
 import { type Layout } from "../layout";
 import { type Footprint } from "./assets";
-import { type AssetId } from "./assetSpecs";
+import { ASSET_SPECS, type AssetId } from "./assetSpecs";
 import { type Placement } from "./placements";
 
 /** 贴片比资产的占地矩形每边外扩多少、四角各切掉多少（m），以及离地高度。 */
@@ -46,7 +46,8 @@ export function contactPatches(placements: Placement[], footprints: ReadonlyMap<
   for (const p of placements) {
     const f = footprints.get(p.asset);
     if (!f || p.y !== 0) continue;
-    if (p.asset === "lamp_brass") continue; // 灯脚下是它自己的光圈（lampPools，渐变），不再垫一块深色的接触贴片：两层叠起来像煎蛋
+    if (LAMP_POOL_RADIUS[p.asset] !== undefined) continue; // 灯脚下是它自己的光圈（lampPools，渐变），不再垫一块深色的接触贴片：两层叠起来像煎蛋
+    if (ASSET_SPECS[p.asset]?.underfoot) continue; // 地毯平铺在地上，没有"脚"
     for (const one of Array.isArray(f) ? (f as readonly Footprint[]) : [f as Footprint]) geos.push(patchGeometry(one).rotateY(p.yaw).translate(p.x, CONTACT.y, p.z));
   }
   if (!geos.length) return null;
@@ -64,6 +65,8 @@ export function contactPatches(placements: Placement[], footprints: ReadonlyMap<
  * 颜色 FLAT.lampPool，透明度从圆心的 alpha（0.6）平滑落到半径处的 0（逐像素算距离，所以边缘是圆的，不是多边形）。
  */
 export const POOL = { radius: 0.35, sides: 20, lift: 0.003, edgeInset: 0.005, alpha: 0.6 } as const;
+/** 哪些资产是"站着的灯"、光圈半径多大（m）：台灯 = POOL.radius；落地灯（M2c）灯罩在 1.4 m 高处，落到地板上的光圈更大。 */
+export const LAMP_POOL_RADIUS: Partial<Record<AssetId, number>> = { lamp_brass: POOL.radius, lamp_floor: 0.5 };
 
 /**
  * 壁灯在书架正面上的暖光（M2b 第 1 轮：壁灯亮着但没照亮任何东西）：和台灯光圈同一个材质、同一个网格，只是圆片竖着贴在灯背后的那个面上。
@@ -129,7 +132,7 @@ function lampPoolMaterial(): THREE.ShaderMaterial {
 }
 
 /**
- * 每盏台灯（asset === "lamp_brass"）脚下的光圈：合并成一个网格，不投影、不受光、不会被射线拾取。
+ * 每盏台灯 / 落地灯（LAMP_POOL_RADIUS 里的资产）脚下的光圈：合并成一个网格，不投影、不受光、不会被射线拾取。
  * 圆盘在摆放点的水平面上（y = p.y + 3 mm）；灯站在某个障碍物的顶面上时（矩形包含摆放点、高度 = p.y），
  * 圆盘的顶点被夹在该矩形里（内缩 5 mm），不会悬在台面前沿外面、也不会伸进墙里。没有台灯 → null。
  * wallGlow = true 时每盏壁灯（asset === "sconce_wall"）再加一片竖直的圆片（WALL_GLOW），并进同一个网格（不增加绘制调用）；排排站视图里壁灯背后没有墙，不开。
@@ -158,7 +161,8 @@ export function lampPools(placements: Placement[], obstacles: Layout["obstacles"
       geos.push(g);
       continue;
     }
-    if (p.asset !== "lamp_brass") continue;
+    const radius = LAMP_POOL_RADIUS[p.asset];
+    if (radius === undefined) continue;
     const surface = obstacles.find((o) => Math.abs(o.height - p.y) < 1e-6 && p.x >= o.rect.x0 && p.x <= o.rect.x1 && p.z >= o.rect.z0 && p.z <= o.rect.z1)?.rect;
     const clampX = (x: number) => (surface ? Math.min(surface.x1 - POOL.edgeInset, Math.max(surface.x0 + POOL.edgeInset, x)) : x);
     const clampZ = (z: number) => (surface ? Math.min(surface.z1 - POOL.edgeInset, Math.max(surface.z0 + POOL.edgeInset, z)) : z);
@@ -166,12 +170,12 @@ export function lampPools(placements: Placement[], obstacles: Layout["obstacles"
     const ring: [number, number][] = [];
     for (let i = 0; i < POOL.sides; i++) {
       const a = (2 * Math.PI * i) / POOL.sides;
-      ring.push([clampX(p.x + POOL.radius * Math.cos(a)), clampZ(p.z + POOL.radius * Math.sin(a))]);
+      ring.push([clampX(p.x + radius * Math.cos(a)), clampZ(p.z + radius * Math.sin(a))]);
     }
     const pos: number[] = [];
     const local: number[] = [];
     // aLocal = 顶点相对灯心的偏移 / 半径：片元里的 length(aLocal) 就是到灯心的真实距离（夹在台面里的顶点只是把圆盘截断，渐变仍然是圆的）
-    const loc = (x: number, z: number) => local.push((x - p.x) / POOL.radius, (z - p.z) / POOL.radius);
+    const loc = (x: number, z: number) => local.push((x - p.x) / radius, (z - p.z) / radius);
     for (let i = 0; i < POOL.sides; i++) {
       const a = ring[i]!;
       const b = ring[(i + 1) % POOL.sides]!;
