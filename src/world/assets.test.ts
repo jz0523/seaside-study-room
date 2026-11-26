@@ -8,7 +8,8 @@ import { isSlotName } from "../env/palette";
 import { sunDir } from "../env/sun";
 import { architectureBoxes } from "./architecture";
 import { ASSET_SPECS, type AssetId } from "./assetSpecs";
-import { footprints, libraryFromScene, loadFurniture } from "./assets";
+import { contactFootprints, footprints, libraryFromScene, loadFurniture } from "./assets";
+import { contactPatches } from "./contact";
 import { furniturePlacements } from "./placements";
 
 const GLB = new URL("../../public/assets/models/furniture.glb", import.meta.url);
@@ -914,6 +915,43 @@ describe("runtime loader (libraryFromScene on the real GLB, parsed by GLTFLoader
     const o = LAYOUT.obstacles.find((q) => q.id === "counter-window")!.rect;
     expect(f.maxX - f.minX).toBeCloseTo(o.x1 - o.x0, 2);
     expect(f.maxZ - f.minZ).toBeCloseTo(o.z1 - o.z0 + TRIM.embed, 2); // 后沿多伸出 2 cm 插进墙里
+  });
+
+  it("contact footprints: the long table only under its four legs (nothing under the middle of the top), the monstera only under its pot, the ladder only under its two feet; everything else one rectangle = its whole footprint", async () => {
+    const lib = libraryFromScene(await parse(readFileSync(GLB)));
+    const whole = footprints(lib);
+    const cf = contactFootprints(lib);
+    expect([...cf.keys()].sort()).toEqual([...lib.keys()].sort());
+    for (const id of ["chair_spindle_low", "counter_window", "chair_windsor", "armchair_reading", "bookshelf_bay"] as const) expect(cf.get(id), id).toEqual([whole.get(id)]);
+    const area = (f: { minX: number; maxX: number; minZ: number; maxZ: number }) => (f.maxX - f.minX) * (f.maxZ - f.minZ);
+    // 长桌：四块，各在一个角上，每块不到 0.2 m 见方
+    const table = cf.get("table_long")!;
+    expect(table).toHaveLength(4);
+    const tw = whole.get("table_long")!;
+    for (const f of table) {
+      expect(Math.max(f.maxX - f.minX, f.maxZ - f.minZ)).toBeLessThan(0.2);
+      expect(Math.min(f.minX - tw.minX, tw.maxX - f.maxX)).toBeLessThan(0.3); // 靠着桌子的一端
+      expect(Math.min(f.minZ - tw.minZ, tw.maxZ - f.maxZ)).toBeLessThan(0.2);
+    }
+    const patches = contactPatches([{ asset: "table_long", x: 5, y: 0, z: 5, yaw: 0, replaces: null }], cf)!;
+    const pos = patches.geometry.getAttribute("position");
+    expect(pos.count / 3 / 8).toBe(4);
+    for (let i = 0; i < pos.count; i++) expect(Math.abs(pos.getX(i) - 5), "no patch under the middle of the table top").toBeGreaterThan(1.2);
+    // 龟背竹：一块，盆底那么大，原点（盆底中心）在里面；叶子的占地大得多
+    const pot = cf.get("plant_monstera")!;
+    expect(pot).toHaveLength(1);
+    expect(pot[0]!.maxX - pot[0]!.minX).toBeLessThan(0.4);
+    expect(pot[0]!.minX).toBeLessThan(0);
+    expect(pot[0]!.maxX).toBeGreaterThan(0);
+    expect(area(pot[0]!)).toBeLessThan(area(whole.get("plant_monstera")!) * 0.35);
+    // 梯子：两只脚，都在朝房间的一侧（+Z）
+    const feet = cf.get("ladder_library")!;
+    expect(feet).toHaveLength(2);
+    for (const f of feet) {
+      expect(f.minZ).toBeGreaterThan(0.1);
+      expect(area(f)).toBeLessThan(0.02);
+    }
+    expect(cf.get("side_table_round")!.length).toBeGreaterThanOrEqual(3);
   });
 
   it("an unknown material name falls back to placeholder with a warning", () => {

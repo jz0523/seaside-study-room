@@ -216,6 +216,9 @@ async function stepStart(c) {
 // 家具库的资产 id 以 manifest 为准（src/world/assets.test.ts 保证它与 ASSET_SPECS 的键集合相同）
 const ASSET_IDS = Object.keys(JSON.parse(fs.readFileSync(path.join(ROOT, "public/assets/models/furniture.manifest.json"), "utf8")));
 
+// 有真模型的座位家具类型（src/world/placements.ts 的 FIXTURE_ASSET）：每一类都要点得中、坐得下，"挑一个能用的"不算覆盖
+const MODEL_FIXTURES = ["chairLow", "chair", "armchair"];
+
 async function stepAssets(c) {
   const a = await c.page.evaluate(() => window.__assets());
   check(a.loaded === true, `the furniture GLB is loaded (loaded ${a.loaded})`);
@@ -223,9 +226,12 @@ async function stepAssets(c) {
   check(ASSET_IDS.length === 24 && missing.length === 0, `all ${ASSET_IDS.length} assets are in the library (missing: ${missing.join(", ") || "none"})`);
   // 逐件降级：有真模型的座位 / 障碍物不能再画灰盒占位（否则两样东西叠在一起，画面里是淡紫色的盒子套着木椅子）。
   // covered = 被真模型取代的布局 id，graybox = 灰盒实际画了占位盒的布局 id，都由页面报告；这里不写死任何 id。
-  const wins = c.world.seats.filter((s) => s.group === "win").map((s) => s.id);
-  const notCovered = wins.filter((id) => !a.covered.includes(id));
-  check(wins.length > 0 && notCovered.length === 0, `every window seat has a real model (${wins.length} seats; without one: ${notCovered.join(", ") || "none"})`);
+  // 图书馆的三类座位（窗边椅、长桌椅、扶手椅）全部是真模型：按 fixture 从 __world() 取，不写死 id
+  for (const fixture of MODEL_FIXTURES) {
+    const ids = c.world.seats.filter((s) => s.fixture === fixture).map((s) => s.id);
+    const notCovered = ids.filter((id) => !a.covered.includes(id));
+    check(ids.length > 0 && notCovered.length === 0, `every "${fixture}" seat has a real model (${ids.length} seats; without one: ${notCovered.join(", ") || "none"})`);
+  }
   const both = a.graybox.filter((id) => a.covered.includes(id));
   check(a.graybox.length > 0 && both.length === 0, `no graybox placeholder is drawn for an item that has a real model (${a.covered.length} covered, ${a.graybox.length} graybox; both: ${both.join(", ") || "none"})`);
 }
@@ -352,17 +358,24 @@ async function checkSeatedView(c, seat) {
   check(q.avatarVisible === false, `seated in first person: the own avatar is hidden (avatarVisible ${q.avatarVisible})`);
 }
 
-// 窗边座位（group "win"）：必须有一把从当前位置点得中（转镜头找）、悬停出 pointer 光标和入座提示、点了能坐下，入座后朝向和眼高正确。
+// 某一类座位（fixture：窗边椅 chairLow、长桌椅 chair、扶手椅 armchair）：必须有一把从当前位置点得中（转镜头找）、悬停出 pointer 光标和入座提示、点了能坐下，入座后朝向和眼高正确。
 // 正常页上它们是真模型（家具批次，拾取走 src/world/pick.ts 的拾取索引，不走 Raycaster），降级页上是灰盒椅子（Raycaster）；两边跑的是同一段。
-// 座位 id 和坐标都不写死：按 group 从 __world() 取。
+// 座位 id 和坐标都不写死：按 fixture 从 __world() 取。
 // 为什么要单独一步：前面的 Hover / Click to sit 挑的是"第一个点得中的 study 座位"——如果窗边椅一把都点不中（例如批次没进拾取目标、
 // 或 pickFurniture 什么都打不中），它会悄悄绕到长桌座位，整个脚本照样全绿（最终审查的变异 N；M2b Task 1 用"pickFurniture 恒返回 null"又证了一次）。
-async function stepWindowSeat(c, what) {
-  const wins = c.world.seats.filter((x) => x.group === "win");
-  check(wins.length > 0, `the layout has window seats (group "win"): ${wins.length}`);
+async function stepSeatClass(c, fixture, what) {
+  const wins = c.world.seats.filter((x) => x.fixture === fixture);
+  check(wins.length > 0, `the layout has "${fixture}" seats: ${wins.length}`);
   if (!wins.length) return;
-  const s0 = await c.state();
-  if (s0.phase !== "free") throw new Abort(`the window seat step needs a free player (phase ${s0.phase}, seat ${s0.seatId})`);
+  let s0 = await c.state();
+  if (s0.phase === "seated") {
+    // 上一类的步骤结束时还坐着：先起身（按钮），等回到自由状态、镜头拉回第三人称
+    await c.standBtn.click();
+    await c.sampleUntil((x) => x.phase === "free", { stepMs: 50, limitMs: 15000 });
+    await c.page.waitForTimeout(800);
+    s0 = await c.state();
+  }
+  if (s0.phase !== "free") throw new Abort(`the "${fixture}" seat step needs a free player (phase ${s0.phase}, seat ${s0.seatId})`);
   const pick = async () => {
     for (const s of wins) {
       const q = await c.seatScreen(s.id);
@@ -371,21 +384,21 @@ async function stepWindowSeat(c, what) {
     }
     return null;
   };
-  const seat = await c.withRotation(pick, `none of the ${wins.length} window seats (${what}) is clickable, even after turning the camera a full circle`);
+  const seat = await c.withRotation(pick, `none of the ${wins.length} "${fixture}" seats (${what}) is clickable, even after turning the camera a full circle`);
   const q = await c.seatScreen(seat.id);
-  console.log(`  info window seat: ${seat.id} (${what}) at screen ${Math.round(q.x)}, ${Math.round(q.y)}`);
+  console.log(`  info "${fixture}" seat: ${seat.id} (${what}) at screen ${Math.round(q.x)}, ${Math.round(q.y)}`);
   const expected = await c.uiText("hintSit");
   await c.page.mouse.move(q.x, q.y, { steps: 4 });
   await c.frames(HOVER_FRAMES);
   const cur = await c.cursor();
   const hint = await c.hintText();
-  check(cur === "pointer", `hovering the window seat ${seat.id} gives a pointer cursor within ${HOVER_FRAMES} frames (cursor = ${cur})`);
-  check(hint === expected, `hovering the window seat ${seat.id} shows ${JSON.stringify(expected)}; hint = ${JSON.stringify(hint)}`);
+  check(cur === "pointer", `hovering the "${fixture}" seat ${seat.id} gives a pointer cursor within ${HOVER_FRAMES} frames (cursor = ${cur})`);
+  check(hint === expected, `hovering the "${fixture}" seat ${seat.id} shows ${JSON.stringify(expected)}; hint = ${JSON.stringify(hint)}`);
   const t0 = Date.now();
   await c.page.mouse.click(q.x, q.y);
   await c.sampleUntil((x) => x.phase === "seated", { t0 });
   const s = await c.state();
-  check(s.phase === "seated" && s.seatId === seat.id, `the window seat ${seat.id} (${what}) is clickable and sit-able (phase ${s.phase}, seat ${s.seatId})`);
+  check(s.phase === "seated" && s.seatId === seat.id, `the "${fixture}" seat ${seat.id} (${what}) is clickable and sit-able (phase ${s.phase}, seat ${s.seatId})`);
   await checkSeatedView(c, seat);
 }
 
@@ -567,7 +580,7 @@ try {
       await runStep(c, "HUD", stepHud);
       await runStep(c, "Click to walk", stepClickToWalk);
       await runStep(c, "Wall click", stepWallClick);
-      await runStep(c, "Window seat (real model)", (c) => stepWindowSeat(c, "real model"));
+      for (const fixture of MODEL_FIXTURES) await runStep(c, `Seat class "${fixture}" (real model)`, (c) => stepSeatClass(c, fixture, "real model"));
     });
     // WebGL 上下文丢失再恢复：阴影贴图是一次性烘出来的，恢复后必须重画。放在最后，用参考场景的背阴地板探针
     //（参考场景的灯光读数与 gate 同源），单独开一个页面，不影响其它检查。
@@ -616,7 +629,7 @@ try {
         check(others.length === 0, `no other errors (${others.join(" | ")})`);
         const world = await p.page.evaluate(() => window.__world());
         const c = makeContext(p.page, world);
-        await runStep(c, "Fallback: window seat", (c) => stepWindowSeat(c, "graybox chair on the fallback page"));
+        await runStep(c, "Fallback: window seat", (c) => stepSeatClass(c, "chairLow", "graybox chair on the fallback page"));
         check(p.errors.filter((m) => m.startsWith("[console.warning]")).length === 1, "still exactly one warning after playing on the fallback page");
       } finally {
         await p.browser.close();

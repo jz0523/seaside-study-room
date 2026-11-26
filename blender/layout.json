@@ -1244,6 +1244,116 @@
       },
       "y": 0.66,
       "yaw": 0
+    },
+    {
+      "id": "table-a-lamp",
+      "asset": "lamp_brass",
+      "pos": {
+        "x": 4,
+        "z": 5
+      },
+      "y": 0.66,
+      "yaw": 0
+    },
+    {
+      "id": "table-a-books",
+      "asset": "book_stack",
+      "pos": {
+        "x": 5.2,
+        "z": 5
+      },
+      "y": 0.66,
+      "yaw": 0
+    },
+    {
+      "id": "table-a-open",
+      "asset": "book_open",
+      "pos": {
+        "x": 6.1,
+        "z": 4.75
+      },
+      "y": 0.66,
+      "yaw": 0.2
+    },
+    {
+      "id": "table-b-lamp",
+      "asset": "lamp_brass",
+      "pos": {
+        "x": 8.8,
+        "z": 5
+      },
+      "y": 0.66,
+      "yaw": 0
+    },
+    {
+      "id": "table-b-vase",
+      "asset": "vase_hydrangea",
+      "pos": {
+        "x": 10,
+        "z": 5
+      },
+      "y": 0.66,
+      "yaw": 0
+    },
+    {
+      "id": "table-b-open",
+      "asset": "book_open",
+      "pos": {
+        "x": 10.9,
+        "z": 4.75
+      },
+      "y": 0.66,
+      "yaw": -0.15
+    },
+    {
+      "id": "side-table-books",
+      "asset": "book_stack",
+      "pos": {
+        "x": 2.2,
+        "z": 2.55
+      },
+      "y": 0.5,
+      "yaw": 0
+    },
+    {
+      "id": "sconce-1",
+      "asset": "sconce_wall",
+      "pos": {
+        "x": 2.8,
+        "z": 0.55
+      },
+      "y": 2,
+      "yaw": 0
+    },
+    {
+      "id": "sconce-2",
+      "asset": "sconce_wall",
+      "pos": {
+        "x": 5.5,
+        "z": 0.55
+      },
+      "y": 2,
+      "yaw": 0
+    },
+    {
+      "id": "sconce-3",
+      "asset": "sconce_wall",
+      "pos": {
+        "x": 8.2,
+        "z": 0.55
+      },
+      "y": 2,
+      "yaw": 0
+    },
+    {
+      "id": "sconce-4",
+      "asset": "sconce_wall",
+      "pos": {
+        "x": 10.9,
+        "z": 0.55
+      },
+      "y": 2,
+      "yaw": 0
     }
   ],
   "spawn": {

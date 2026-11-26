@@ -401,8 +401,7 @@ const libDecor = (): Decor[] => {
 };
 
 /**
- * M2b 的图书馆摆件（长桌上、边桌上、书架立板上的壁灯）。Task 7 把它并进 LAYOUT.decor（现在不并：book_open / sconce_wall 的资产还不存在，
- * world/placements.ts 对未知资产会抛错）；world/decor.test.ts 直接测这个列表。
+ * M2b 的图书馆摆件（长桌上、边桌上、书架立板上的壁灯）：并在 LAYOUT.decor 里窗边摆件的后面；world/decor.test.ts 另外单独测这个列表。
  *   桌上（y = 桌面高度）：每张桌子在中心 x − 0.6 放一盏灯、+ 0.6 放一摞书（table-a）或一瓶花（table-b），都在桌子中线上：
  *     离最近的座位 hypot(0.6, 0.95) = 1.12 m ≥ VASE_SEAT_MIN；再在 + 1.5、偏北（z 4.75）放一本摊开的书。
  *   边桌上：一摞书，在边桌中心。
@@ -475,7 +474,7 @@ export const LAYOUT: Layout = {
     { id: "tea", stand: { x: 16.5, z: 1.25 }, yaw: LAND },
     { id: "wall", stand: { x: 22.3, z: 3.25 }, yaw: EAST },
   ],
-  decor: libDecor(),
+  decor: [...libDecor(), ...LIB_DECOR_M2B],
   spawn: { pos: { x: 4.0, z: 7.4 }, yaw: 0.95 },
 };
 

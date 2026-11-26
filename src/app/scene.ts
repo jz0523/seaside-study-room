@@ -7,7 +7,7 @@ import { NO_OUTDOOR, createOutdoor } from "../env/outdoor";
 import { buildingBounds, createLights, unionBounds, type Lights } from "../env/lights";
 import { createRenderer } from "../env/renderer";
 import { buildGraybox } from "../world/graybox";
-import { footprints, loadFurniture, type AssetLibrary } from "../world/assets";
+import { contactFootprints, loadFurniture, type AssetLibrary } from "../world/assets";
 import { buildStaticBatch, type StaticBatch } from "../world/batch";
 import { contactPatches, lampPools } from "../world/contact";
 import { furniturePlacements } from "../world/placements";
@@ -93,7 +93,7 @@ export async function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boo
     scene.add(batch.group);
     const patches = contactPatches(
       placements.filter((p) => lib.has(p.asset)),
-      footprints(lib),
+      contactFootprints(lib),
     );
     if (patches) scene.add(patches);
     const pools = lampPools(

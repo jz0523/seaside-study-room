@@ -92,3 +92,36 @@ export function footprints(lib: AssetLibrary): Map<AssetId, Footprint> {
   }
   return out;
 }
+
+/** 这几件资产的接触贴片不按整件占地画，而是每个着地的零件一块（长桌：四条腿；龟背竹：盆，不是叶子的占地；梯子：两只梯脚；边桌：三只脚）。 */
+export const CONTACT_BY_PART: ReadonlySet<AssetId> = new Set<AssetId>(["table_long", "plant_monstera", "ladder_library", "side_table_round"]);
+/** "着地"：零件有顶点在地面以上这么高（m）以内；贴片取这些顶点的 x–z 包围矩形（梯子的侧梁是斜的，只要它的脚）。 */
+export const CONTACT_FLOOR_BAND = 0.05;
+
+/**
+ * 接触贴片用的占地：每件资产一个或多个矩形（资产局部坐标）。缺省 = footprints() 的整件包围矩形；
+ * CONTACT_BY_PART 里的资产 = 每个着地零件一块。没有任何零件着地（不该发生）时退回整件矩形。
+ */
+export function contactFootprints(lib: AssetLibrary): Map<AssetId, Footprint[]> {
+  const whole = footprints(lib);
+  const out = new Map<AssetId, Footprint[]>();
+  for (const [id, parts] of lib) {
+    const list: Footprint[] = [];
+    if (CONTACT_BY_PART.has(id)) {
+      for (const p of parts) {
+        const pos = p.geometry.getAttribute("position");
+        const f: Footprint = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
+        for (let i = 0; i < pos.count; i++) {
+          if (pos.getY(i) > CONTACT_FLOOR_BAND) continue;
+          f.minX = Math.min(f.minX, pos.getX(i));
+          f.maxX = Math.max(f.maxX, pos.getX(i));
+          f.minZ = Math.min(f.minZ, pos.getZ(i));
+          f.maxZ = Math.max(f.maxZ, pos.getZ(i));
+        }
+        if (f.minX <= f.maxX) list.push(f);
+      }
+    }
+    out.set(id, list.length ? list : [whole.get(id)!]);
+  }
+  return out;
+}

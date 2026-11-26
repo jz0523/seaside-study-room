@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { DIMS, LAYOUT, seatById } from "../layout";
 import { buildNav, isFree } from "../nav/nav";
+import { projectToFrame } from "./probes";
 import { SHOT_NAMES, shotPose } from "./shots";
 
 const wallNav = buildNav(LAYOUT, { radius: 0.2, wallsOnly: true });
@@ -77,4 +78,28 @@ test("the sea shot stands on the terrace centre line, inside the rail, and looks
   expect(p.target.x).toBeCloseTo(p.pos.x, 9); // 正南
   expect(p.target.z - p.pos.z).toBeCloseTo(30, 9);
   expect(p.target.y).toBe(0);
+});
+
+test("the bookshelf shot stands in the walkable aisle between the long tables and has the shelf wall, the ladder, a sconce and a table end in frame", () => {
+  const nav = buildNav(LAYOUT);
+  const p = shotPose("bookshelf", LAYOUT, wallNav);
+  expect(isFree(nav, p.pos.x, p.pos.z), "camera on walkable floor").toBe(true);
+  expect(p.pos.y).toBe(DIMS.eyeStand);
+  const ob = (id: string) => LAYOUT.obstacles.find((o) => o.id === id)!;
+  const shelf = ob("bookshelf");
+  const ladder = ob("ladder");
+  const tableA = ob("table-a");
+  expect(p.pos.z - shelf.rect.z1, "far enough from the shelf to see it whole").toBeGreaterThan(4);
+  const inFrame = (q: { x: number; y: number; z: number }, what: string) => {
+    const n = projectToFrame(p, q);
+    expect(Math.abs(n.x), `${what} x`).toBeLessThan(0.95);
+    expect(Math.abs(n.y), `${what} y`).toBeLessThan(0.95);
+  };
+  // 相机正前方那一段书架：矮柜台口和檐口下沿都在画面里
+  inFrame({ x: p.target.x, y: 0.9, z: shelf.rect.z1 }, "cabinet top");
+  inFrame({ x: p.target.x, y: shelf.height - 0.2, z: shelf.rect.z1 }, "cornice");
+  inFrame({ x: (ladder.rect.x0 + ladder.rect.x1) / 2, y: 1.3, z: (ladder.rect.z0 + ladder.rect.z1) / 2 }, "ladder");
+  const sconces = LAYOUT.decor.filter((d) => d.asset === "sconce_wall");
+  expect(sconces.filter((d) => { const n = projectToFrame(p, { x: d.pos.x, y: d.y, z: d.pos.z }); return Math.abs(n.x) < 0.95 && Math.abs(n.y) < 0.95; }).length, "sconces in frame").toBeGreaterThanOrEqual(1);
+  inFrame({ x: tableA.rect.x1 - 0.2, y: tableA.height, z: (tableA.rect.z0 + tableA.rect.z1) / 2 }, "east end of table-a");
 });

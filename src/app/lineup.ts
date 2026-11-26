@@ -6,7 +6,7 @@ import { outlineHull, setOutlineAspect } from "../env/outline";
 import { FLAT } from "../env/palette";
 import { createRenderer, pixelRatio } from "../env/renderer";
 import { type AssetId } from "../world/assetSpecs";
-import { footprints, loadFurniture } from "../world/assets";
+import { contactFootprints, footprints, loadFurniture } from "../world/assets";
 import { buildStaticBatch } from "../world/batch";
 import { contactPatches, lampPools } from "../world/contact";
 import { lineupPlacements } from "../world/lineup";
@@ -30,7 +30,7 @@ export async function bootLineup(canvas: HTMLCanvasElement): Promise<void> {
   const { placements, small } = lineupPlacements(fp);
   const batch = buildStaticBatch(lib, placements);
   scene.add(batch.group);
-  const patches = contactPatches(placements, fp);
+  const patches = contactPatches(placements, contactFootprints(lib));
   if (patches) scene.add(patches);
   const pools = lampPools(placements);
   if (pools) scene.add(pools);

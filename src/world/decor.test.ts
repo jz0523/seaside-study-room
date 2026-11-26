@@ -7,6 +7,7 @@ import { projectToFrame, rayThroughFrame, sceneProbes } from "../app/probes";
 import { shotPose } from "../app/shots";
 import { buildNav } from "../nav/nav";
 import { ASSET_SPECS } from "./assetSpecs";
+import { furniturePlacements } from "./placements";
 
 type Box = { min: [number, number, number]; max: [number, number, number] };
 const MANIFEST = JSON.parse(readFileSync(new URL("../../public/assets/models/furniture.manifest.json", import.meta.url), "utf8")) as Record<string, Box>;
@@ -36,10 +37,14 @@ function footprint(d: Decor): Rect {
 const overlap = (a: Rect, b: Rect) => a.x0 < b.x1 && b.x0 < a.x1 && a.z0 < b.z1 && b.z0 < a.z1;
 
 describe("decor (window wall)", () => {
-  const lamps = LAYOUT.decor.filter((d) => d.asset === "lamp_brass");
-  const vases = LAYOUT.decor.filter((d) => d.asset === "vase_hydrangea");
-  const books = LAYOUT.decor.filter((d) => d.asset === "book_stack");
-  const curtains = LAYOUT.decor.filter(isCurtain);
+  // LAYOUT.decor = 窗边摆件 + M2b 的图书馆摆件（长桌、边桌、壁灯：下面单独一组测）。这一组的数量、"站在台面上"、规则 2 / 3、"每道窗间墙一瓶"
+  // 只对窗边摆件说话；"高的东西离座位 ≥ 1 m"和"占地互不重叠"仍然遍历全部。
+  const m2b = new Set(LIB_DECOR_M2B.map((d) => d.id));
+  const WIN_DECOR = LAYOUT.decor.filter((d) => !m2b.has(d.id));
+  const lamps = WIN_DECOR.filter((d) => d.asset === "lamp_brass");
+  const vases = WIN_DECOR.filter((d) => d.asset === "vase_hydrangea");
+  const books = WIN_DECOR.filter((d) => d.asset === "book_stack");
+  const curtains = WIN_DECOR.filter(isCurtain);
 
   it("counts: 3 lamps, 3 vases, 4 book stacks, 4 + 4 curtains, unique ids", () => {
     expect(lamps).toHaveLength(3);
@@ -47,12 +52,14 @@ describe("decor (window wall)", () => {
     expect(books).toHaveLength(4);
     expect(curtains.filter((d) => d.asset === "curtain_l")).toHaveLength(4);
     expect(curtains.filter((d) => d.asset === "curtain_r")).toHaveLength(4);
+    expect(WIN_DECOR).toHaveLength(18);
+    expect(LAYOUT.decor).toHaveLength(18 + LIB_DECOR_M2B.length);
     expect(new Set(LAYOUT.decor.map((d) => d.id)).size).toBe(LAYOUT.decor.length);
   });
 
   it("1. every asset is known; everything on the counter stands inside the counter-window rectangle on its top", () => {
     for (const d of LAYOUT.decor) expect(ASSET_SPECS, d.id).toHaveProperty(d.asset);
-    for (const d of LAYOUT.decor.filter(onCounter)) {
+    for (const d of WIN_DECOR.filter(onCounter)) {
       const f = footprint(d);
       expect(d.y, d.id).toBe(DIMS.tableHeight);
       expect(f.x0, d.id).toBeGreaterThanOrEqual(counter.x0);
@@ -64,7 +71,7 @@ describe("decor (window wall)", () => {
 
   it("2. tall things (> 0.19 m) keep 0.45 m from every window seat and stand at a pier or within 0.5 m of a counter end", () => {
     const piers: [number, number][] = [[south.from, windows[0]!.from], ...windows.slice(1).map((o, i): [number, number] => [windows[i]!.to, o.from]), [windows[windows.length - 1]!.to, south.to]];
-    const tall = LAYOUT.decor.filter((d) => onCounter(d) && height(d) > 0.19);
+    const tall = WIN_DECOR.filter((d) => onCounter(d) && height(d) > 0.19);
     expect(tall.length).toBeGreaterThanOrEqual(5);
     for (const d of tall) {
       for (const s of winSeats) expect(Math.abs(d.pos.x - s.pos.x), `${d.id} vs ${s.id}`).toBeGreaterThanOrEqual(0.45);
@@ -83,7 +90,7 @@ describe("decor (window wall)", () => {
     const old: Decor = { id: "old-vase-w", asset: "vase_hydrangea", pos: { x: counter.x0 + 0.19, z: 9.55 }, y: DIMS.tableHeight, yaw: 0 };
     expect(tooClose([old]).length).toBeGreaterThan(0);
     // 每道窗间墙正好一瓶，离那道墙的灯 0.45 m（第 5 轮：灯往远离瓶的一侧挪 0.09 m，瓶不动：墙边 0.36 m 是窗间墙半宽，瓶再往外就站到窗洞前，也违反规则 2；离座位的 1.0 m 规则对瓶的上限是 0.39 m）；台面两端没有花瓶
-    const lampXs = LAYOUT.decor.filter((d) => d.asset === "lamp_brass").map((d) => d.pos.x);
+    const lampXs = lamps.map((d) => d.pos.x);
     expect(vases).toHaveLength(lampXs.length);
     for (const x of lampXs) {
       const mine = vases.filter((v) => Math.abs(v.pos.x - x) < 0.5);
@@ -97,7 +104,7 @@ describe("decor (window wall)", () => {
   });
 
   it("3. low things (books, <= 0.19 m) stay 0.3 m away from the nearest window seat", () => {
-    const low = LAYOUT.decor.filter((d) => onCounter(d) && height(d) <= 0.19);
+    const low = WIN_DECOR.filter((d) => onCounter(d) && height(d) <= 0.19);
     expect(low).toHaveLength(4);
     for (const d of low) for (const s of winSeats) expect(Math.abs(d.pos.x - s.pos.x), `${d.id} vs ${s.id}`).toBeGreaterThanOrEqual(0.3);
   });
@@ -184,7 +191,7 @@ describe("decor (window wall)", () => {
   });
 });
 
-// M2b 的图书馆摆件（LIB_DECOR_M2B：Task 7 并进 LAYOUT.decor 之前先在这里单独测）和看海规则
+// M2b 的图书馆摆件（LIB_DECOR_M2B：已并在 LAYOUT.decor 里窗边摆件的后面；这里单独测这个列表）和看海规则
 describe("M2b library decor and the sea-view rules", () => {
   const items = LIB_DECOR_M2B;
   const ob = (id: string) => LAYOUT.obstacles.find((o) => o.id === id)!;
@@ -193,12 +200,13 @@ describe("M2b library decor and the sea-view rules", () => {
   const tallness = (d: Decor) => (MANIFEST[d.asset] ? height(d) : PLANNED_HEIGHT[d.asset]!);
   const tableSeats = LAYOUT.seats.filter((s) => s.group === "tblA" || s.group === "tblB");
 
-  it("counts and ids: 2 lamps, 1 vase, 2 book stacks (one on the side table), 2 open books, 4 sconces; ids unique and disjoint from LAYOUT.decor", () => {
+  it("counts and ids: 2 lamps, 1 vase, 2 book stacks (one on the side table), 2 open books, 4 sconces; every item is in LAYOUT.decor and ids are unique there", () => {
     const n = (asset: string) => items.filter((d) => d.asset === asset).length;
     expect([n("lamp_brass"), n("vase_hydrangea"), n("book_stack"), n("book_open"), n("sconce_wall")]).toEqual([2, 1, 2, 2, 4]);
     expect(items).toHaveLength(11);
-    const ids = [...LAYOUT.decor, ...items].map((d) => d.id);
+    const ids = LAYOUT.decor.map((d) => d.id);
     expect(new Set(ids).size).toBe(ids.length);
+    for (const d of items) expect(LAYOUT.decor, d.id).toContain(d);
     for (const d of items) expect(tallness(d), d.asset).toBeGreaterThan(0);
   });
 
@@ -315,8 +323,12 @@ describe("lighting probes stay clear of the decor (library-overview)", () => {
     return { pixels, hits: [...hits] };
   };
 
-  it.each(Object.entries(sp))("%s: no decor item in the sight line (centre and the 5 px disc)", (name, p) => {
-    const r = blockers(LAYOUT.decor.map(boxOf), p);
+  // 全部摆放（椅子、桌子、书架、层板上的东西、摆件）：不只是 LAYOUT.decor。盒子 = manifest 的资产包围盒按 yaw 转过之后的外框。
+  const all: Box3[] = furniturePlacements(LAYOUT).map((q, i) => boxOf({ id: `${q.replaces ?? q.asset}#${i}`, asset: q.asset, pos: { x: q.x, z: q.z }, y: q.y, yaw: q.yaw }));
+
+  it.each(Object.entries(sp))("%s: no furniture or decor placement in the sight line (centre and the 5 px disc)", (name, p) => {
+    expect(all.length).toBeGreaterThan(100);
+    const r = blockers(all, p);
     expect(r.pixels).toBeGreaterThan(60);
     expect(r.hits, name).toEqual([]);
   });

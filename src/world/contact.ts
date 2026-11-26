@@ -39,14 +39,15 @@ export function patchGeometry(f: Footprint): THREE.BufferGeometry {
 /**
  * 站在地面上（y === 0）的摆放脚下的接触贴片：合并成一个网格。没有这样的摆放 → null。
  * 窗边台面也会得到一块（沿墙 12.4 m）：台面下本来就在阴影里，贴片只是把它压暗一点，前沿只外扩 5 cm。
+ * 一件资产的占地可以是一个矩形，也可以是多块（world/assets.ts 的 contactFootprints：长桌只在四条腿下，不是整张桌面的投影）。
  */
-export function contactPatches(placements: Placement[], footprints: Map<AssetId, Footprint>): THREE.Mesh | null {
+export function contactPatches(placements: Placement[], footprints: ReadonlyMap<AssetId, Footprint | readonly Footprint[]>): THREE.Mesh | null {
   const geos: THREE.BufferGeometry[] = [];
   for (const p of placements) {
     const f = footprints.get(p.asset);
     if (!f || p.y !== 0) continue;
     if (p.asset === "lamp_brass") continue; // 灯脚下是它自己的光圈（lampPools，渐变），不再垫一块深色的接触贴片：两层叠起来像煎蛋
-    geos.push(patchGeometry(f).rotateY(p.yaw).translate(p.x, CONTACT.y, p.z));
+    for (const one of Array.isArray(f) ? (f as readonly Footprint[]) : [f as Footprint]) geos.push(patchGeometry(one).rotateY(p.yaw).translate(p.x, CONTACT.y, p.z));
   }
   if (!geos.length) return null;
   const merged = mergeGeometries(geos);

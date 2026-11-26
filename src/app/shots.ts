@@ -11,6 +11,7 @@ export const SHOT_NAMES = [
   "seated-sofa",
   "seated-lounger",
   "reading-corner",
+  "bookshelf",
   "lounge-window",
   "terrace",
   "sea",
@@ -49,6 +50,14 @@ export function shotPose(name: ShotName, layout: Layout, wallNav: Nav): Pose {
       const cx = seats.reduce((a, s) => a + s.pos.x, 0) / seats.length;
       const cz = seats.reduce((a, s) => a + s.pos.z, 0) / seats.length;
       return { pos: { x: cx - 1.0, y: 1.8, z: cz + 1.9 }, target: { x: cx + 0.3, y: 0.6, z: cz - 0.3 } };
+    }
+    case "bookshelf": {
+      // 站在两张长桌之间的过道南端，朝北偏西看书架：几跨书架从矮柜到檐口、靠着的梯子、壁灯、一张长桌的一端
+      const a = layout.obstacles.find((o) => o.id === "table-a")!.rect;
+      const b = layout.obstacles.find((o) => o.id === "table-b")!.rect;
+      const shelf = layout.obstacles.find((o) => o.id === "bookshelf")!.rect;
+      const aisle = (a.x1 + b.x0) / 2;
+      return { pos: { x: aisle, y: DIMS.eyeStand, z: a.z1 + 1.05 }, target: { x: aisle - 2.0, y: 1.6, z: shelf.z1 - 0.25 } };
     }
     case "lounge-window": {
       const r = room("lounge");
