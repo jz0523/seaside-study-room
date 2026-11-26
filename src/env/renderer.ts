@@ -1,7 +1,13 @@
 import * as THREE from "three";
 
-/** 像素比上限：集成显卡上 1.5 倍足够清晰。创建渲染器和窗口缩放时都用它。 */
-export const pixelRatio = () => Math.min(window.devicePixelRatio, 1.5);
+/**
+ * 像素比上限。帧代价花在片元上（集显约 2 ms / 百万像素），所以这个数直接决定高分屏上的帧代价：
+ * 2560×1600 的屏（CSS 1707×1067、设备像素比 1.5）上，1.5 → 后备缓冲 2560×1600（4.10 MP），1.25 → 2133×1333（2.84 MP）。
+ * 2026-11-25 由 1.5 降到 1.25：项目所有者同意拿一点清晰度换帧数（画面略软；读数在 tools/gate.json 的 changelog）。
+ */
+export const PIXEL_RATIO_CAP = 1.25;
+/** 实际用的像素比：设备像素比，不超过 PIXEL_RATIO_CAP。创建渲染器和窗口缩放时都用它。 */
+export const pixelRatio = () => Math.min(window.devicePixelRatio, PIXEL_RATIO_CAP);
 
 export function createRenderer(canvas: HTMLCanvasElement): THREE.WebGLRenderer {
   // 本应用会在学习时一直开在旁边数小时，目标是集成显卡，所以不强制使用独显（不用 "high-performance"）。

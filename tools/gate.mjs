@@ -1,7 +1,8 @@
 // 用法：npm run gate（会先构建；加 --allow-software 允许软件渲染）
 // 灯光门（探针读数）+ 预算门（绘制调用与三角面、悬停拾取代价、帧代价），按 gate.json 里的 shots 逐个机位执行。任何一条不过，退出码为 1。
 // 拾取代价和帧代价依赖显卡：基准显卡是集显 Intel Arc（lib/harness.mjs 默认 --force_low_power_gpu），阈值和 changelog 里的读数都是在它上面定的。
-// 帧代价量两处：机位自己的页面（1280×720，像素比 1）和 hiRes 页面（gate.json 的 hiRes：2560×1600 的后备缓冲，走真实的像素比路径）。
+// 帧代价量两处：机位自己的页面（1280×720，像素比 1）和 hiRes 页面（gate.json 的 hiRes：玩家那块 2560×1600 屏的视口和设备像素比，走真实的像素比路径；
+// 后备缓冲 = 视口 × 封顶后的像素比，期望值写在 hiRes.bufferWidth / bufferHeight 一处，画布的实际尺寸和 __frameCost 报回的尺寸都拿它核对）。
 // 帧哈希有两条：deterministic（__shot 之后隔 400 ms 的两帧相同 = 冻住了）和 reproducible（全新页面等 1.5 s 再 __shot，哈希与第一页相同 = 冻在固定的时刻）。
 import fs from "node:fs";
 import { serveDist, withPage } from "./lib/harness.mjs";
@@ -199,6 +200,7 @@ async function checkFrameCost(page, name, maxMs, where) {
   );
   check(c.medianMs <= maxMs, `${name}${where}: frame cost median ${c.medianMs.toFixed(2)} ms ≤ ${maxMs} ms (${how}; CPU submit + GPU execution, no compositing or vsync)`);
   console.log(`  info ${name}${where}: frame cost p95 ${c.p95Ms.toFixed(2)} ms, mean ${c.meanMs.toFixed(2)} ms (not judged)`);
+  return c;
 }
 
 /** reproducible 机位在第一个页面上的帧哈希（机位名 → 哈希），留给跑完所有页面之后的第二个页面去比。 */
@@ -440,7 +442,10 @@ try {
               return [c.width, c.height];
             }, name);
             const sized = check(buf[0] === h.bufferWidth && buf[1] === h.bufferHeight, `${name}: back buffer is ${buf[0]}x${buf[1]}, expected ${h.bufferWidth}x${h.bufferHeight} (the pixel-ratio path: pixelRatio in src/env/renderer.ts)`);
-            if (sized) await checkFrameCost(page, name, s.frameCostHiResMaxMs, ` at ${buf[0]}x${buf[1]}`);
+            if (!sized) continue;
+            const c = await checkFrameCost(page, name, s.frameCostHiResMaxMs, ` at ${buf[0]}x${buf[1]}`);
+            // 计时用的缓冲区就是上面核对过的那一块（钩子报回的是 gl.drawingBuffer 的尺寸）
+            check(c.bufferWidth === h.bufferWidth && c.bufferHeight === h.bufferHeight, `${name}: __frameCost timed a ${c.bufferWidth}x${c.bufferHeight} buffer, expected ${h.bufferWidth}x${h.bufferHeight}`);
           }
         },
         { width: h.cssWidth, height: h.cssHeight, deviceScaleFactor: h.deviceScaleFactor },
