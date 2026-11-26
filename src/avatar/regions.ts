@@ -21,3 +21,17 @@ export const REGION_SLOT: Record<Region, SlotName> = { skin: "skin", top: "cloth
 
 /** 进描边外壳的区域：身体的四个；脸上的小片（眼嘴、腮红、高光）贴在皮肤上，不描边。 */
 export const OUTLINED_REGIONS: readonly Region[] = ["skin", "top", "bottom", "shoes"];
+
+/**
+ * 挂在头上 / 拿在手里的东西（发型、配饰、茶杯；M3 批次 C）用的区域：它们和身体用同一个材质（同一组颜色 uniform），区域序号接在身体的 7 个后面。
+ * 这些网格不带顶点色：区域来自材质名 wear.<区域>（blender/lib/wear.py 的 WEAR_SLOT 是同一张表；ink 和 shine 是身体已有的两个）。
+ *   hair = 发色（随外观变）；teal = 海青（耳机的头梁和外盖、发圈）；cream = 奶油色（耳罩、帽子的翻边和绒球）；knit = 毛线帽的帽身；tea = 杯里的茶。
+ */
+export const WEAR_REGIONS = ["hair", "teal", "cream", "knit", "tea"] as const;
+export type WearRegion = (typeof WEAR_REGIONS)[number];
+/** 材质认识的全部区域（uniform 数组的顺序）：身体的 7 个 + 上面 5 个。aRegion = (序号 + 0.5) / 8（身体的编码原样沿用，所以后 5 个的值 > 1）。 */
+export const TONE_REGIONS = [...REGIONS, ...WEAR_REGIONS] as const;
+export type ToneRegion = (typeof TONE_REGIONS)[number];
+export const isToneRegion = (s: string): s is ToneRegion => (TONE_REGIONS as readonly string[]).includes(s);
+/** 区域序号 → aRegion 的值。 */
+export const regionCode = (region: ToneRegion): number => (TONE_REGIONS.indexOf(region) + 0.5) / 8;

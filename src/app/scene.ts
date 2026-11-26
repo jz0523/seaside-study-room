@@ -20,6 +20,7 @@ import { buildShell, type Shell } from "../world/shell";
 import { buildVines, vinesBounds } from "../world/vines";
 import { loadAvatarAssets, type AvatarAssets } from "../avatar/assets";
 import { type ClipName } from "../avatar/clips";
+import { type AvatarSpec } from "../avatar/looks";
 import { createPlayerAvatar, createPoseStage, type PlayerAvatar, type PoseStage } from "../avatar/player";
 import { refPlacement, type RefPlacement } from "./probes";
 
@@ -61,9 +62,9 @@ export const AVATAR_MANIFEST_URL = import.meta.env.BASE_URL + "assets/models/ava
 /**
  * 创建渲染器、场景、相机、灯光和全部内容。静态场景（含异步加载的家具）全部加完之后才触发一次阴影渲染。
  * forceAssetFail：?assets=fail（家具和小人都加载失败），forceAvatarFail：?avatar=fail（只有小人失败）——只供降级路径的端到端测试。
- * avatarPose：?pose=<片段名>，玩家的小人原地循环播这个片段（调试 / 截图用）。
+ * avatarPose：?pose=<片段名>，玩家的小人原地循环播这个片段（调试 / 截图用）。avatarSpec：?look=…，玩家的外观（缺省 = 默认外观）。
  */
-export async function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boolean; forceAssetFail?: boolean; forceAvatarFail?: boolean; avatarPose?: ClipName | null }): Promise<SceneHandles> {
+export async function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boolean; forceAssetFail?: boolean; forceAvatarFail?: boolean; avatarPose?: ClipName | null; avatarSpec?: AvatarSpec }): Promise<SceneHandles> {
   // ── 环境层 ──
   const renderer = createRenderer(canvas);
   const scene = new THREE.Scene();
@@ -160,7 +161,7 @@ export async function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boo
   const graybox = built?.mesh ?? null;
   if (built) scene.add(built.mesh, built.outline);
   const avatarAssets = await avatarLoad;
-  const avatar = createPlayerAvatar(avatarAssets, { pose: opts.avatarPose });
+  const avatar = createPlayerAvatar(avatarAssets, { pose: opts.avatarPose, spec: opts.avatarSpec });
   if (!opts.refMode) scene.add(avatar.group);
   const stage = avatarAssets ? createPoseStage(avatarAssets) : null;
   if (stage) scene.add(stage.group);

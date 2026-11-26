@@ -14,7 +14,11 @@ import { setPaint } from "../env/cel";
 import { setOutlineAspect } from "../env/outline";
 import { buildScene } from "./scene";
 import { bootLineup } from "./lineup";
+import * as THREE from "three";
 import { isClipName } from "../avatar/clips";
+import { parseLook } from "../avatar/looks";
+import { BUBBLE, placeBubble } from "../ui/bubble";
+import { mountBubbles } from "../ui/Bubbles";
 import { createStore, type UiState } from "./store";
 
 let resolveReady!: () => void;
@@ -25,6 +29,8 @@ window.__ready = new Promise<void>((res, rej) => {
 });
 
 type App = { dispose(): void };
+/** 玩家的小人在气泡层里的 id。 */
+export const PLAYER_ID = "player";
 
 async function boot(): Promise<App> {
   const params = new URLSearchParams(location.search);
@@ -41,12 +47,14 @@ async function boot(): Promise<App> {
   loading.textContent = t(detectLang(navigator.language), "loading");
   if (!refMode) uiRoot.append(loading);
   // ?assets=fail：强制家具和小人加载失败；?avatar=fail：只有小人失败——只供降级路径的端到端测试。?pose=<片段名>：玩家的小人原地循环播这个片段（调试 / 截图）
+  // ?look=<发型>.<发色>.<肤色>.<上衣>.<裤子>[.<配饰首字母>]：玩家的外观（调试；换装界面是 M4）。?bubble=<文字>：给玩家头顶挂一个气泡（调试）
   const pose = params.get("pose");
   const { renderer, scene, camera, lights, shell, architecture, graybox, avatar, stage, ring, ref, outdoor, batch, assetsLoaded, assetIds, coveredIds, grayboxIds } = await buildScene(canvas, {
     refMode,
     forceAssetFail: params.get("assets") === "fail",
     forceAvatarFail: params.get("avatar") === "fail",
     avatarPose: pose && isClipName(pose) ? pose : null,
+    avatarSpec: parseLook(params.get("look")),
   });
   loading.remove();
 
@@ -137,6 +145,33 @@ async function boot(): Promise<App> {
   mountUi(uiRoot, store, { onStand: () => player.stand(), onToggleView: () => rig.toggle() });
   if (refMode) uiRoot.style.display = "none";
 
+  // 头顶气泡：DOM 的一层，放在 #ui 下面（截图冻结时 HUD 隐藏、气泡留着）。每个挂着气泡的角色登记一个"锚点"函数：
+  // 返回头顶上方 BUBBLE.lift 的世界点，或 null（现在不该显示：第一人称里自己的小人是隐藏的）。M3 只有玩家一个；M4 的 NPC 往 anchors 里加自己的。
+  const bubbleRoot = document.createElement("div");
+  bubbleRoot.id = "bubbles";
+  uiRoot.before(bubbleRoot);
+  const bubbles = mountBubbles(bubbleRoot);
+  const anchorAt = new THREE.Vector3();
+  const anchors = new Map<string, (out: THREE.Vector3) => THREE.Vector3 | null>([[PLAYER_ID, (out) => (avatar.group.visible ? avatar.headTop(BUBBLE.lift, out) : null)]]);
+  const viewProjection = new THREE.Matrix4();
+  /** 把每个气泡摆到它的角色头顶（相机和角色这一帧的位置都定了之后调）。 */
+  const placeBubbles = () => {
+    const ids = bubbles.ids();
+    if (ids.length === 0) return;
+    viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    for (const id of ids) {
+      const at = anchors.get(id)?.(anchorAt) ?? null;
+      bubbles.place(id, at ? placeBubble(at, viewProjection.elements, camera.position, rect) : { visible: false, x: 0, y: 0 });
+    }
+  };
+  /** 给一个角色挂上 / 换掉 / 拿掉（null）头顶的气泡。 */
+  const setBubble = (avatarId: string, text: string | null) => {
+    bubbles.setBubble(avatarId, text);
+    placeBubbles();
+  };
+  const bubbleText = params.get("bubble");
+  if (bubbleText && !refMode) bubbles.setBubble(PLAYER_ID, bubbleText);
+
   const eyeY = () => {
     const s = player.state;
     const seat = s.seatId ? seatById(s.seatId) : null;
@@ -197,6 +232,7 @@ async function boot(): Promise<App> {
     const cam = rig.update(dt, { pos: player.state.pos, eyeY: y }, wallNav);
     applyPose(cam.pose);
     avatar.update(player.state, y, !cam.hideAvatar, dt);
+    placeBubbles();
     store.set({ mode: rig.mode, phase });
   };
 
@@ -222,6 +258,7 @@ async function boot(): Promise<App> {
     eyeY,
     pickAt,
     store,
+    bubbles: { set: setBubble, place: placeBubbles, state: (id) => bubbles.state(id) },
     assets: { loaded: assetsLoaded, ids: assetIds, covered: coveredIds, graybox: grayboxIds },
   });
 
@@ -254,6 +291,8 @@ async function boot(): Promise<App> {
       input.dispose();
       canvas.removeEventListener("webglcontextrestored", onContextRestored);
       unmountUi(uiRoot);
+      bubbles.dispose();
+      bubbleRoot.remove();
       removeHooks();
       offLang();
       renderer.dispose();

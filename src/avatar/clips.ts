@@ -134,3 +134,11 @@ export function seatWeight(phase: AvatarPhase, sit: number): number {
   if (phase === "standing") return 1 - smoothstep(0.1, 0.6, unsmooth(1 - sit));
   return 0;
 }
+
+/**
+ * drink 片段里右手举起了多少（0 = 垂着，1 = 在嘴边）：和 blender/lib/clips.py 的 c_drink 里的 up 是同一条曲线。茶杯朝脸斜多少跟着它走。
+ */
+export function drinkLift(time: number): number {
+  const u = time / CLIPS.drink.duration;
+  return smoothstep(0.05, 0.3, u) * (1 - smoothstep(0.68, 0.92, u));
+}

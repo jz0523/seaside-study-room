@@ -3,6 +3,7 @@ import { firstPersonPose, thirdPersonPose, type Pose } from "../camera/math";
 import { FOCUS_DROP, SEATED_DEFAULT_PITCH, THIRD_DEFAULT_DIST, THIRD_DEFAULT_PITCH } from "../camera/rig";
 import { type Nav } from "../nav/nav";
 import { type StageFigure } from "../avatar/player";
+import { LINEUP_LOOKS } from "../avatar/looks";
 
 /** 固定复审机位。全部由布局推出：布局改了，机位跟着走。（参考场景的机位在 probes.ts 里。） */
 export const SHOT_NAMES = [
@@ -37,26 +38,28 @@ export type ShotName = (typeof SHOT_NAMES)[number];
  * M3 批次 B：avatar-pose-* 机位。每个机位摆一两个不走玩家逻辑的小人（avatar/player.ts 的 createPoseStage），各定在一个片段的代表帧，
  * 坐着的那些和玩家用同一张表摆（avatar/clips.ts 的 SEAT_FIT）——每类座位一个机位：看的是"玩家坐上去是什么样"（穿不穿模、悬不悬空、手在哪）。
  * 这些机位里玩家自己的小人隐藏。pos / target 是相机；figures 是场上的小人。
+ * M3 批次 C：每个小人可以带一身打扮（spec；不写 = 默认外观）。长发、马尾、双马尾、帽子、耳机特意放在低头写字和靠着躺的机位里：看的是它们穿不穿进肩膀、后背和靠背。
  */
+const [, BOB, TWIN, PONY, CURLY, LONG, BEANIE, LONG_BEANIE] = LINEUP_LOOKS as [never, ...Array<(typeof LINEUP_LOOKS)[number]>];
 export type PoseShotName = Extract<ShotName, `avatar-pose-${string}`>;
 type V3 = { x: number; y: number; z: number };
 export const POSE_SHOTS: Record<PoseShotName, { pos: V3; target: V3; figures: StageFigure[] }> = {
   // 长桌：北侧中间的座位（正面四分之三，看手和桌面）和南侧西头的座位（背面，看后背和椅背）
-  "avatar-pose-write": { pos: { x: 5.9, y: 1.25, z: 6.7 }, target: { x: 4.5, y: 0.72, z: 4.6 }, figures: [{ clip: "write", seatId: "tblA-n-2" }, { clip: "write", seatId: "tblA-s-1", time: 1.5 }] },
+  "avatar-pose-write": { pos: { x: 5.9, y: 1.25, z: 6.7 }, target: { x: 4.5, y: 0.72, z: 4.6 }, figures: [{ clip: "write", seatId: "tblA-n-2" }, { clip: "write", seatId: "tblA-s-1", time: 1.5, spec: LONG }] },
   // 窗边矮椅：从侧后方看（手在窗台面上、后背和矮椅背）
-  "avatar-pose-window": { pos: { x: 4.4, y: 1.15, z: 7.75 }, target: { x: 5.89, y: 0.68, z: 9.05 }, figures: [{ clip: "write", seatId: "win-4" }] },
+  "avatar-pose-window": { pos: { x: 4.4, y: 1.15, z: 7.75 }, target: { x: 5.89, y: 0.68, z: 9.05 }, figures: [{ clip: "write", seatId: "win-4", spec: PONY }] },
   // 阅读角的扶手椅（朝西的那把）
-  "avatar-pose-armchair": { pos: { x: 1.75, y: 1.1, z: 3.75 }, target: { x: 3.15, y: 0.6, z: 2.55 }, figures: [{ clip: "reclineSofa", seatId: "read-e" }] },
+  "avatar-pose-armchair": { pos: { x: 1.75, y: 1.1, z: 3.75 }, target: { x: 3.15, y: 0.6, z: 2.55 }, figures: [{ clip: "reclineSofa", seatId: "read-e", spec: BOB }] },
   // 吧台凳：从吧台西端外面看
-  "avatar-pose-stool": { pos: { x: 19.2, y: 1.25, z: 5.98 }, target: { x: 20.45, y: 0.9, z: 5.6 }, figures: [{ clip: "sitIdle", seatId: "stool-1" }] },
-  "avatar-pose-sofa": { pos: { x: 18.2, y: 1.15, z: 2.9 }, target: { x: 19.6, y: 0.6, z: 0.85 }, figures: [{ clip: "reclineSofa", seatId: "sofaA-2" }] },
-  "avatar-pose-sofa-b": { pos: { x: 16.7, y: 1.15, z: 3.35 }, target: { x: 14.75, y: 0.6, z: 1.8 }, figures: [{ clip: "reclineSofa", seatId: "sofaB-1" }] },
-  "avatar-pose-bean": { pos: { x: 17.2, y: 1.05, z: 6.0 }, target: { x: 18.5, y: 0.4, z: 4.5 }, figures: [{ clip: "reclineBean", seatId: "bean-1" }] },
-  "avatar-pose-lounger": { pos: { x: 18.8, y: 1.15, z: 9.5 }, target: { x: 16.9, y: 0.45, z: 8.35 }, figures: [{ clip: "recline", seatId: "lounger-2" }] },
+  "avatar-pose-stool": { pos: { x: 19.2, y: 1.25, z: 5.98 }, target: { x: 20.45, y: 0.9, z: 5.6 }, figures: [{ clip: "sitIdle", seatId: "stool-1", spec: BEANIE }] },
+  "avatar-pose-sofa": { pos: { x: 18.2, y: 1.15, z: 2.9 }, target: { x: 19.6, y: 0.6, z: 0.85 }, figures: [{ clip: "reclineSofa", seatId: "sofaA-2", spec: TWIN }] },
+  "avatar-pose-sofa-b": { pos: { x: 16.7, y: 1.15, z: 3.35 }, target: { x: 14.75, y: 0.6, z: 1.8 }, figures: [{ clip: "reclineSofa", seatId: "sofaB-1", spec: LONG_BEANIE }] },
+  "avatar-pose-bean": { pos: { x: 17.2, y: 1.05, z: 6.0 }, target: { x: 18.5, y: 0.4, z: 4.5 }, figures: [{ clip: "reclineBean", seatId: "bean-1", spec: CURLY }] },
+  "avatar-pose-lounger": { pos: { x: 18.8, y: 1.15, z: 9.5 }, target: { x: 16.9, y: 0.45, z: 8.35 }, figures: [{ clip: "recline", seatId: "lounger-2", spec: LONG }, { clip: "recline", seatId: "lounger-1", time: 3.0, spec: PONY }] },
   // 茶水台前：站着喝（转过来四分之三朝房间）
   "avatar-pose-drink": { pos: { x: 17.7, y: 1.2, z: 3.3 }, target: { x: 16.5, y: 0.85, z: 1.3 }, figures: [{ clip: "drink", pos: { x: 16.5, z: 1.3 }, yaw: 0.55 }] },
   // 过道里：walk 的跨步帧（朝东走，从南边看它的右侧）和半个周期后的另一帧
-  "avatar-pose-walk": { pos: { x: 7.4, y: 0.95, z: 9.0 }, target: { x: 7.0, y: 0.62, z: 6.9 }, figures: [{ clip: "walk", pos: { x: 6.3, z: 6.9 }, yaw: Math.PI / 2 }, { clip: "walk", time: 0.3, pos: { x: 7.7, z: 6.9 }, yaw: Math.PI / 2 }] },
+  "avatar-pose-walk": { pos: { x: 7.4, y: 0.95, z: 9.0 }, target: { x: 7.0, y: 0.62, z: 6.9 }, figures: [{ clip: "walk", pos: { x: 6.3, z: 6.9 }, yaw: Math.PI / 2 }, { clip: "walk", time: 0.3, pos: { x: 7.7, z: 6.9 }, yaw: Math.PI / 2, spec: CURLY }] },
 };
 export const isPoseShot = (name: string): name is PoseShotName => name in POSE_SHOTS;
 

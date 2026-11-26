@@ -172,6 +172,17 @@ describe("lineupPlacements", () => {
     const chair = turnaround.chairs[0]!;
     expect(chair.x - turnaround.figures[3]!.x).toBeGreaterThan(0.8);
     expect(chair.x > turnaround.frame.minX && chair.x < turnaround.frame.maxX - 0.2).toBe(true);
+    // 换装的一排（批次 C）：8 个，站在同一条线上、在弯曲姿势的右边，互不相碰（手臂垂着，肩宽约 0.42），都在自己的取景框里
+    const { looks } = avatar;
+    expect(looks.spots.length).toBe(AVATAR_STAGE.looks);
+    expect(AVATAR_STAGE.looks).toBe(8);
+    expect(AVATAR_STAGE.looksPitch).toBeGreaterThanOrEqual(0.7);
+    expect(looks.frame.minX).toBeGreaterThan(bendsSide.frame.maxX + 1);
+    looks.spots.forEach((s, i) => {
+      expect(s.z).toBe(0);
+      if (i > 0) expect(s.x - looks.spots[i - 1]!.x).toBeCloseTo(AVATAR_STAGE.looksPitch, 9);
+      expect(s.x > looks.frame.minX + 0.3 && s.x < looks.frame.maxX - 0.3).toBe(true);
+    });
     // 坐姿：一把同朝向的椅子，原点在小人身后 sitForward
     for (const row of [bends, bendsSide]) {
       expect(row.chairs.length).toBe(1);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FLAT, NO_CAST_SLOTS, NO_OUTLINE_SLOTS, PENUMBRA, PENUMBRA_SLOTS, SHEER_SLOTS, SLOTS, WOOD_SLOTS, type Cel, type SlotName } from "./palette";
+import { AVATAR_PALETTE, FLAT, NO_CAST_SLOTS, NO_OUTLINE_SLOTS, PENUMBRA, PENUMBRA_SLOTS, SHEER_SLOTS, SLOTS, WOOD_SLOTS, type Cel, type SlotName, type Tone2 } from "./palette";
 
 const rgb = (hex: number) => ({ r: (hex >> 16) & 255, g: (hex >> 8) & 255, b: hex & 255 });
 const luma = (hex: number) => {
@@ -258,5 +258,69 @@ describe("palette contract", () => {
     const rest = entries.filter(([n]) => !ALIASES.includes(n));
     const seen = new Set(rest.map(([, c]) => `${c.lit}/${c.shade}/${c.deep}`));
     expect(seen.size).toBe(rest.length);
+  });
+});
+
+describe("M3 batch C: the avatar's colour palettes (AVATAR_PALETTE)", () => {
+  const sat = (hex: number) => {
+    const { r, g, b } = rgb(hex);
+    return (Math.max(r, g, b) - Math.min(r, g, b)) / Math.max(r, g, b);
+  };
+  const dist = (a: number, b: number) => Math.hypot(rgb(a).r - rgb(b).r, rgb(a).g - rgb(b).g, rgb(a).b - rgb(b).b);
+  const P = AVATAR_PALETTE;
+  const groups: Array<[string, readonly Tone2[], number]> = [["hair", P.hair, 0.62], ["skin", P.skin, 0.5], ["top", P.top, 0.43], ["bottom", P.bottom, 0.4]];
+
+  it("has 6 hair colours, 4 skin tones, 8 tops and 6 bottoms; entry 0 of each is the default look and equals the batch A slots (brown hair, the skin slot with its blush, cream top, mist trousers); shoes are woodWhite", () => {
+    expect([P.hair.length, P.skin.length, P.top.length, P.bottom.length]).toEqual([6, 4, 8, 6]);
+    const two = (slot: SlotName) => ({ lit: SLOTS[slot].lit, shade: SLOTS[slot].shade });
+    expect(P.hair[0]).toEqual(two("hairBrown"));
+    expect(P.skin[0]).toEqual({ ...two("skin"), blush: two("blush") });
+    expect(P.top[0]).toEqual(two("clothCream"));
+    expect(P.bottom[0]).toEqual(two("clothMist"));
+    expect(P.shoes).toEqual(two("woodWhite"));
+  });
+
+  it("every colour is soft: channels <= 250, the shade band is the same hue 12-50 luma darker, saturation in the range of the scene's cloth (hair <= 0.62, tops <= 0.43, bottoms <= 0.40), and the colours of a group are told apart (>= 25 apart in RGB)", () => {
+    for (const [name, tones, maxSat] of groups) {
+      tones.forEach((t, i) => {
+        for (const hex of [t.lit, t.shade]) for (const ch of Object.values(rgb(hex))) expect(ch, `${name} ${i}`).toBeLessThanOrEqual(250);
+        const d = luma(t.lit) - luma(t.shade);
+        expect(d, `${name} ${i}: shade darker`).toBeGreaterThanOrEqual(12);
+        expect(d, `${name} ${i}: shade not much darker`).toBeLessThanOrEqual(50);
+        expect(sat(t.lit), `${name} ${i}: saturation`).toBeLessThanOrEqual(maxSat);
+        // 同一个色相：最弱的通道在两带里是同一个，受光带里最强的通道在背光带里也是最强的（差 6 级以内算并列：海青的 G 和 B）
+        const order = (hex: number) => Object.entries(rgb(hex)).sort((a, b) => b[1] - a[1]);
+        if (sat(t.lit) > 0.12) {
+          expect(order(t.shade)[2]![0], `${name} ${i}: weakest channel`).toBe(order(t.lit)[2]![0]);
+          const strongest = order(t.lit)[0]![0] as "r" | "g" | "b";
+          expect(order(t.shade)[0]![1] - rgb(t.shade)[strongest], `${name} ${i}: strongest channel`).toBeLessThanOrEqual(6);
+        }
+        for (let j = 0; j < i; j++) expect(dist(t.lit, tones[j]!.lit), `${name} ${j} vs ${i}`).toBeGreaterThanOrEqual(25);
+      });
+    }
+  });
+
+  it("the four skin tones run from light to deep, all warm (R > G > B), each with its own blush: the skin of the same band pushed toward pink (less green, a little darker)", () => {
+    P.skin.forEach((s, i) => {
+      for (const band of ["lit", "shade"] as const) {
+        const c = rgb(s[band]);
+        expect(c.r > c.g && c.g > c.b, `skin ${i} ${band} warm`).toBe(true);
+        const b = rgb(s.blush[band]);
+        const d = luma(s[band]) - luma(s.blush[band]);
+        expect(c.g - b.g, `skin ${i} ${band}: blush less green`).toBeGreaterThanOrEqual(10);
+        expect(b.r, `skin ${i} ${band}: blush at least as red`).toBeGreaterThanOrEqual(c.r - 2);
+        expect(d, `skin ${i} ${band}`).toBeGreaterThanOrEqual(5);
+        expect(d, `skin ${i} ${band}`).toBeLessThanOrEqual(22);
+      }
+      if (i > 0) expect(luma(s.lit), `skin ${i} deeper than ${i - 1}`).toBeLessThan(luma(P.skin[i - 1]!.lit) - 10);
+    });
+    expect(luma(P.skin[3]!.shade)).toBeGreaterThanOrEqual(110); // 最深的一档也不发灰发黑
+  });
+
+  it("no hair colour is a black blob from behind (shade luma >= 65: the player mostly sees the back of the head in shade) and every hair colour is told apart from every skin tone (>= 30 apart in RGB; the ink outline does the rest)", () => {
+    P.hair.forEach((h, i) => {
+      expect(luma(h.shade), `hair ${i}`).toBeGreaterThanOrEqual(65);
+      P.skin.forEach((s, j) => expect(dist(h.lit, s.lit), `hair ${i} vs skin ${j}`).toBeGreaterThanOrEqual(30));
+    });
   });
 });

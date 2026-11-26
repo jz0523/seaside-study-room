@@ -13,6 +13,7 @@ import { type Pick } from "../world/picking";
 import { t, type StringKey } from "../i18n/strings";
 import { type RuntimeClip } from "../avatar/assets";
 import { type AvatarLook } from "../avatar/material";
+import { type AvatarSpec } from "../avatar/looks";
 import { type PlayerAvatar, type PoseStage } from "../avatar/player";
 import { sceneProbes, seaProbes, sphereProbes, type RefPlacement } from "./probes";
 import { type Store, type UiState } from "./store";
@@ -52,7 +53,12 @@ declare global {
       avatarVisible: boolean;
     };
     /** 玩家的小人：real = 真角色（false = 模型没加载出来，是占位小人）；clip / time = 正在播的片段和它的时刻；look = 外观（占位小人为 null）。 */
-    __avatar(): { real: boolean; clip: RuntimeClip | null; time: number; look: AvatarLook | null };
+    /** spec = 外观数据（发型、色板索引、配饰）；cup = 手里的茶杯现在是否显示（只在 drink 片段里）。 */
+    __avatar(): { real: boolean; clip: RuntimeClip | null; time: number; look: AvatarLook | null; spec: AvatarSpec | null; cup: boolean };
+    /** 头顶气泡（M3 批次 C）：某个角色（缺省 = 玩家 "player"）现在挂着的文字、是否显示、尖角在页面上的坐标；没挂 = null。 */
+    __bubble(avatarId?: string): { text: string; visible: boolean; x: number; y: number } | null;
+    /** 给一个角色挂上 / 换掉 / 拿掉（null）头顶气泡：应用层 setBubble(avatarId, text | null) 的调试入口。 */
+    __setBubble(text: string | null, avatarId?: string): void;
     __setLight(name: LightName, k: number): void;
     /** 调色板（sRGB 字节，直接从十六进制拆出来）：每个槽位的 lit / shade / deep，以及不受光的 FLAT 颜色。灯光门据此精确匹配探针读数。 */
     __palette(): { slots: Record<string, { lit: [number, number, number]; shade: [number, number, number]; deep: [number, number, number] }>; flat: Record<string, [number, number, number]> };
@@ -139,6 +145,8 @@ export type HookContext = {
   eyeY(): number;
   pickAt(clientX: number, clientY: number): Pick;
   store: Store<UiState>;
+  /** 头顶气泡：set = setBubble(avatarId, text | null)；place = 按当前相机把每个气泡摆到位；state = 现在的文字和位置。 */
+  bubbles: { set(avatarId: string, text: string | null): void; place(): void; state(avatarId: string): { text: string; visible: boolean; x: number; y: number } | null };
   assets: { loaded: boolean; ids: string[]; covered: string[]; graybox: string[] };
 };
 
@@ -151,6 +159,8 @@ const HOOK_NAMES = [
   "__shotNames",
   "__state",
   "__avatar",
+  "__bubble",
+  "__setBubble",
   "__setLight",
   "__palette",
   "__frameHash",
@@ -204,6 +214,7 @@ export function installHooks(ctx: HookContext): () => void {
     ctx.applyPose(pose);
     ctx.outdoor.update(STILL_T); // 云冻结在固定时刻：截图和确定性检查都依赖它
     ctx.render();
+    ctx.bubbles.place(); // 气泡（DOM）跟着冻结后的相机和小人摆一次：位置只由它们决定
     return true;
   };
   window.__measure = (points, radius = 3) => {
@@ -283,6 +294,8 @@ export function installHooks(ctx: HookContext): () => void {
     avatarVisible: ctx.avatar.group.visible,
   });
   window.__avatar = () => ctx.avatar.info();
+  window.__bubble = (avatarId = "player") => ctx.bubbles.state(avatarId);
+  window.__setBubble = (text, avatarId = "player") => ctx.bubbles.set(avatarId, text);
   window.__setLight = (name, k) => ctx.lights.scale(name, k);
   window.__palette = () => ({
     slots: Object.fromEntries(Object.entries(SLOTS).map(([k, c]) => [k, { lit: bytes(c.lit), shade: bytes(c.shade), deep: bytes(c.deep) }])),

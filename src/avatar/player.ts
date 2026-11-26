@@ -1,8 +1,9 @@
 import * as THREE from "three";
-import { seatById, type Vec2 } from "../layout";
+import { DIMS, seatById, type Vec2 } from "../layout";
 import { type AvatarAssets, type RuntimeClip } from "./assets";
 import { createAvatar, type Avatar } from "./avatar";
 import { CLIPS, avatarClip, seatPlacementById, seatWeight, type AvatarDrive, type AvatarPhase, type ClipChoice, type ClipName } from "./clips";
+import { DEFAULT_AVATAR, type AvatarSpec } from "./looks";
 import { type AvatarLook } from "./material";
 import { createPlaceholderAvatar } from "./placeholder";
 
@@ -21,11 +22,16 @@ export type PlayerAvatar = {
   real: boolean;
   update(state: PlayerPose, eyeY: number, visible: boolean, dt: number): void;
   freeze(state: PlayerPose, eyeY: number, visible: boolean): void;
-  info(): { real: boolean; clip: RuntimeClip | null; time: number; look: AvatarLook | null };
+  info(): { real: boolean; clip: RuntimeClip | null; time: number; look: AvatarLook | null; spec: AvatarSpec | null; cup: boolean };
+  /** 头顶上方 lift 米的世界坐标（头顶气泡的锚点）；占位小人按固定身高给。 */
+  headTop(lift: number, out?: THREE.Vector3): THREE.Vector3;
 };
 
-/** pose：调试入口 ?pose=<片段名>——不管玩家在干什么，小人原地循环播这个片段（截图、看动作用）。 */
-export function createPlayerAvatar(assets: AvatarAssets | null, opts: { pose?: ClipName | null } = {}): PlayerAvatar {
+/**
+ * pose：调试入口 ?pose=<片段名>——不管玩家在干什么，小人原地循环播这个片段（截图、看动作用）。
+ * spec：玩家的外观（缺省 = 默认外观；M3 只有调试入口 ?look=… 会改它，换装界面是 M4）。
+ */
+export function createPlayerAvatar(assets: AvatarAssets | null, opts: { pose?: ClipName | null; spec?: AvatarSpec } = {}): PlayerAvatar {
   if (!assets) {
     const p = createPlaceholderAvatar();
     return {
@@ -33,10 +39,11 @@ export function createPlayerAvatar(assets: AvatarAssets | null, opts: { pose?: C
       real: false,
       update: (state, eyeY, visible) => p.update(state, eyeY, visible),
       freeze: (state, eyeY, visible) => p.update(state, eyeY, visible),
-      info: () => ({ real: false, clip: null, time: 0, look: null }),
+      info: () => ({ real: false, clip: null, time: 0, look: null, spec: null, cup: false }),
+      headTop: (lift, out = new THREE.Vector3()) => out.set(p.group.position.x, p.group.position.y + DIMS.avatarHeight + lift, p.group.position.z),
     };
   }
-  const avatar = createAvatar(assets);
+  const avatar = createAvatar(assets, undefined, { spec: opts.spec ?? DEFAULT_AVATAR });
   const group = avatar.group;
   const drive: AvatarDrive = { phase: "free", seatId: null, moving: false, speed: 0, sit: 0 };
   const choice: ClipChoice = { clip: "idle", rate: 1, at: null };
@@ -94,12 +101,13 @@ export function createPlayerAvatar(assets: AvatarAssets | null, opts: { pose?: C
       const c = choose(state, 0); // 冻结的画面里不算"在走"：站着就是 idle 的代表帧
       avatar.still(c.clip, c.at ?? CLIPS[c.clip].still);
     },
-    info: () => ({ real: true, clip: avatar.clip(), time: avatar.time(), look: avatar.look() }),
+    info: () => ({ real: true, clip: avatar.clip(), time: avatar.time(), look: avatar.look(), spec: avatar.spec(), cup: avatar.handMount.children.some((c) => c.visible) }),
+    headTop: (lift, out) => avatar.headTop(lift, out),
   };
 }
 
 /** avatar-pose-* 机位里的一个小人：坐在某个座位上，或站在某一点；定在某个片段的某个时刻（缺省 = 代表帧）。 */
-export type StageFigure = { clip: ClipName; time?: number } & ({ seatId: string } | { pos: Vec2; yaw: number });
+export type StageFigure = { clip: ClipName; time?: number; spec?: AvatarSpec } & ({ seatId: string } | { pos: Vec2; yaw: number });
 
 /**
  * 摆姿势的小人们（avatar-pose-* 机位用；不走玩家逻辑，平时不在场景里）。show(figures) 把场上换成这一组（null = 清空）。
@@ -117,11 +125,12 @@ export function createPoseStage(assets: AvatarAssets): PoseStage {
       (figures ?? []).forEach((f, i) => {
         let a = pool[i];
         if (!a) {
-          a = createAvatar(assets);
+          a = createAvatar(assets, undefined, { spec: f.spec ?? DEFAULT_AVATAR });
           pool.push(a);
           group.add(a.group);
         }
         a.group.visible = true;
+        a.dress(f.spec ?? DEFAULT_AVATAR);
         if ("seatId" in f) {
           const seat = seatById(f.seatId);
           const fit = seatPlacementById(f.seatId);

@@ -5,6 +5,7 @@ import { type Footprint } from "../world/assets";
 import { CLIP_NAMES, DRINK_BONES, type ClipName } from "./clips";
 import { OUTLINED_REGIONS, REGIONS, regionIndex } from "./regions";
 import { BONES, rigOf } from "./rig";
+import { wearFromScene, type WearAssets } from "./wear";
 
 /** 小人的 GLB 里那一个蒙皮网格的名字（blender/build_avatar.py）。 */
 export const AVATAR_BODY = "avatar_body";
@@ -32,6 +33,12 @@ export type AvatarAssets = {
   feet: Footprint;
   /** head 骨的关节在绑定姿势里的位置（模型坐标）：挂在头上的东西（头发、配饰）按模型坐标建模，挂的时候减掉它。 */
   headOrigin: THREE.Vector3;
+  /** handR 骨的关节在绑定姿势里的位置（模型坐标）：右手的挂点（茶杯）同理。 */
+  handOrigin: THREE.Vector3;
+  /** 头顶在绑定姿势里的高度（模型坐标的 y；光头的头顶，不含头发）：头顶气泡的锚点从它往上量。 */
+  headTop: number;
+  /** 发型、配饰、茶杯（批次 C；wear.ts）。 */
+  wear: WearAssets;
 };
 
 /** 每个三角形的区域序号（按它第一个顶点的顶点色 R；三个顶点不一致或不是合法编码就抛错：导出时颜色被转换过）。 */
@@ -75,9 +82,12 @@ export function avatarFromScene(root: THREE.Object3D, animations: readonly THREE
   });
   const mesh = found as THREE.SkinnedMesh | null;
   if (!mesh) throw new Error(`avatar: no skinned mesh named ${AVATAR_BODY}`);
+  // 发型、配饰、茶杯：取出几何体，把节点从树上摘掉（这棵树之后是每个角色克隆的模板：只留骨架和身体）
+  const wear = wearFromScene(root);
   root.updateMatrixWorld(true);
   const rig = rigOf(root); // 17 根骨都在
   const headOrigin = rig.bones.head.getWorldPosition(new THREE.Vector3());
+  const handOrigin = rig.bones.handR.getWorldPosition(new THREE.Vector3());
 
   const src = mesh.geometry;
   const regions = triangleRegions(src);
@@ -104,7 +114,9 @@ export function avatarFromScene(root: THREE.Object3D, animations: readonly THREE
 
   const pos = src.getAttribute("position");
   const feet = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
+  let headTop = 0;
   for (let i = 0; i < pos.count; i++) {
+    headTop = Math.max(headTop, pos.getY(i));
     if (pos.getY(i) > FOOT_BAND) continue;
     feet.minX = Math.min(feet.minX, pos.getX(i));
     feet.maxX = Math.max(feet.maxX, pos.getX(i));
@@ -126,7 +138,7 @@ export function avatarFromScene(root: THREE.Object3D, animations: readonly THREE
   if (stray.length) throw new Error(`avatar: drink animates ${stray.join(", ")} (expected the upper body only)`);
   clips.drink = overlayClip("drink", upper, clips.idle);
   clips.drinkSeated = overlayClip("drinkSeated", upper, clips.sitIdle);
-  return { template: root, hull, clips, regionTriangles, feet, headOrigin };
+  return { template: root, hull, clips, regionTriangles, feet, headOrigin, handOrigin, headTop, wear };
 }
 
 /** 加载小人的 GLB，失败重试一次；仍失败则抛错（调用方降级成占位小人）。forceFail 仅供降级路径的端到端测试（?assets=fail / ?avatar=fail）。 */

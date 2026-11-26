@@ -9,8 +9,9 @@ import { BEND_NAMES, type BendName } from "../world/lineup";
 import { AVATAR_BODY, AVATAR_OUTLINE, avatarFromScene, triangleRegions, type AvatarAssets } from "./assets";
 import { createAvatar, createAvatarFigure } from "./avatar";
 import { CLIP_NAMES } from "./clips";
+import { ACCESSORIES, HAIR_STYLES } from "./looks";
 import { DEFAULT_LOOK, FIXED_TONES, regionTone, type AvatarLook } from "./material";
-import { OUTLINED_REGIONS, REGIONS, REGION_SLOT, regionIndex } from "./regions";
+import { OUTLINED_REGIONS, REGIONS, REGION_SLOT, TONE_REGIONS, regionIndex } from "./regions";
 import { BONES, BONE_PARENT, applyPose, rigOf, type BoneName, type Pose } from "./rig";
 
 /**
@@ -90,16 +91,31 @@ describe("avatar.glb: the file", () => {
     expect(Object.keys(fm).filter((k) => /^(avatar|hair)/.test(k))).toEqual([]);
   });
 
-  it("is one mesh with one primitive and one material: position, normal, colour, four joints and four weights per vertex; at most 5 000 triangles (the manifest agrees)", () => {
-    expect(json.meshes.length).toBe(1);
-    expect(json.meshes[0]!.primitives.length).toBe(1);
-    expect((json.materials ?? []).length).toBe(1);
-    const p = json.meshes[0]!.primitives[0]!;
+  it("the body is one mesh with one primitive and one material: position, normal, colour, four joints and four weights per vertex; at most 5 000 triangles (the manifest agrees). The other meshes are the wear of batch C (six hair styles, their under-the-beanie variants, three accessories, the cup; wear.test.ts): static, not skinned, position and normal only, materials named wear.<region>", () => {
+    const meshNodes = json.nodes.filter((n) => n.mesh !== undefined);
+    const bodyNode = meshNodes.find((n) => n.name === AVATAR_BODY)!;
+    const bodyMesh = json.meshes[bodyNode.mesh!]!;
+    expect(bodyMesh.primitives.length).toBe(1);
+    const p = bodyMesh.primitives[0]!;
     expect(Object.keys(p.attributes).sort()).toEqual(["COLOR_0", "JOINTS_0", "NORMAL", "POSITION", "WEIGHTS_0"]);
     const triangles = json.accessors[p.indices]!.count / 3;
     expect(triangles).toBeLessThanOrEqual(MAX_TRIANGLES);
     expect(triangles).toBe(manifest.triangles);
-    expect(json.nodes.filter((n) => n.mesh !== undefined).map((n) => n.name)).toEqual([AVATAR_BODY]);
+    const names = (json.materials ?? []).map((m) => (m as { name: string }).name);
+    expect(names.filter((n) => !n.startsWith("wear."))).toEqual(["avatar.body"]);
+    expect(names[p.material!]).toBe("avatar.body");
+    for (const n of names) if (n.startsWith("wear.")) expect((TONE_REGIONS as readonly string[]).includes(n.slice(5)), n).toBe(true);
+    const wearNodes = [...HAIR_STYLES.flatMap((_, i) => [`hair_${i}`, `hair_${i}_cap`]), ...ACCESSORIES.map((a) => `acc_${a}`), "prop_cup"];
+    expect(meshNodes.map((n) => n.name).sort()).toEqual([AVATAR_BODY, ...wearNodes].sort());
+    expect(meshNodes.filter((n) => n.skin !== undefined).map((n) => n.name)).toEqual([AVATAR_BODY]);
+    for (const n of meshNodes) {
+      if (n.name === AVATAR_BODY) continue;
+      expect(n.translation ?? [0, 0, 0], n.name).toEqual([0, 0, 0]);
+      for (const q of json.meshes[n.mesh!]!.primitives) {
+        expect(Object.keys(q.attributes).sort(), n.name).toEqual(["NORMAL", "POSITION"]);
+        expect(names[q.material!]!.startsWith("wear."), n.name).toBe(true);
+      }
+    }
   });
 
   it("has the 17 bones of the rig, parented as BONE_PARENT says, under one root node; no joint and no other node carries a rotation or a scale (every rest orientation is the identity), and the mesh node has no transform", () => {
@@ -430,13 +446,14 @@ describe("runtime: avatarFromScene, createAvatar and createAvatarFigure", () => 
     expect(a.headMount.parent).toBe(a.rig.bones.head);
   });
 
-  it("the look is a set of colours per avatar: setLook changes this avatar's uniforms only, and the fixed regions (eyes and mouth, blush, eye shine) do not follow it", () => {
+  it("the look is a set of colours per avatar: setLook changes this avatar's uniforms only, and the fixed regions (eyes and mouth, eye shine) do not follow it; the body's seven regions come first in the uniform arrays, the wear regions after them", () => {
     const a = createAvatar(assets);
     const b = createAvatar(assets);
     const uniforms = (x: typeof a) => (bodyOf(x.group).material as THREE.Material).userData.avatar.uniforms as { uAvLit: { value: THREE.Color[] }; uAvShade: { value: THREE.Color[] } };
     const hex = (c: THREE.Color) => c.getHex();
-    expect(uniforms(a).uAvLit.value.map(hex)).toEqual(REGIONS.map((r) => regionTone(DEFAULT_LOOK, r).lit));
-    expect(uniforms(a).uAvShade.value.map(hex)).toEqual(REGIONS.map((r) => regionTone(DEFAULT_LOOK, r).shade));
+    expect(TONE_REGIONS.slice(0, REGIONS.length)).toEqual([...REGIONS]);
+    expect(uniforms(a).uAvLit.value.map(hex)).toEqual(TONE_REGIONS.map((r) => regionTone(DEFAULT_LOOK, r).lit));
+    expect(uniforms(a).uAvShade.value.map(hex)).toEqual(TONE_REGIONS.map((r) => regionTone(DEFAULT_LOOK, r).shade));
     expect(REGIONS.map((r) => regionTone(DEFAULT_LOOK, r).lit)).toEqual(REGIONS.map((r) => SLOTS[REGION_SLOT[r]].lit)); // 默认外观 = 批次 A 的那组槽位
     const look: AvatarLook = { ...DEFAULT_LOOK, top: { lit: 0x88aacc, shade: 0x6688aa } };
     a.setLook(look);
@@ -445,7 +462,8 @@ describe("runtime: avatarFromScene, createAvatar and createAvatarFigure", () => 
     expect(hex(uniforms(a).uAvLit.value[top]!)).toBe(0x88aacc);
     expect(hex(uniforms(a).uAvShade.value[top]!)).toBe(0x6688aa);
     expect(hex(uniforms(b).uAvLit.value[top]!)).toBe(DEFAULT_LOOK.top.lit);
-    for (const r of ["ink", "blush", "shine"] as const) expect(hex(uniforms(a).uAvLit.value[REGIONS.indexOf(r)]!)).toBe(FIXED_TONES[r].lit);
+    for (const r of ["ink", "shine"] as const) expect(hex(uniforms(a).uAvLit.value[REGIONS.indexOf(r)]!)).toBe(FIXED_TONES[r].lit);
+    expect(hex(uniforms(a).uAvLit.value[REGIONS.indexOf("blush")]!)).toBe(DEFAULT_LOOK.blush.lit); // 腮红跟着肤色走（批次 C：每档肤色带自己的腮红），这里没换肤色
   });
 
   it("figures pose independently; a standing figure gets a contact patch, a seated one does not", () => {

@@ -29,12 +29,14 @@ export type AvatarStage = {
   bends: AvatarRow;
   /** 同样五个姿势的纯侧面（面朝 +X）。 */
   bendsSide: AvatarRow;
+  /** M3 批次 C：换装的一排——count 个站着的角色（idle 的代表帧，各一身打扮：avatar/looks.ts 的 LINEUP_LOOKS），正面拍一张、全体转过去再拍一张背面。 */
+  looks: { spots: Array<{ x: number; z: number }>; frame: LineupRect };
 };
 /**
  * 小人那几排的间距：相邻小人的中心距（A-pose 的臂展约 0.9 m）、椅子离旁边的小人多远、四分之三侧面转多少、取景范围前后各多深、排与排之间隔多远、
  * 坐着的小人比椅子的原点靠前多少（小腿垂在座面前沿的外面，不插进座板）。
  */
-export const AVATAR_STAGE = { pitch: 1.05, chairGap: 0.9, threeQuarter: 0.7, depth: 0.5, rowGap: 1.6, sitForward: 0.09 } as const;
+export const AVATAR_STAGE = { pitch: 1.05, chairGap: 0.9, threeQuarter: 0.7, depth: 0.5, rowGap: 1.6, sitForward: 0.09, looks: 8, looksPitch: 0.74 } as const;
 
 /**
  * 小人的三排，都站在 z 这条线上、从 x0 起往右排：转身的一排（四个 + 椅子），隔开一段是弯曲姿势的四分之三正面（五个），再隔开一段是它们的纯侧面（五个）。
@@ -56,7 +58,11 @@ export function avatarStage(x0: number, z: number): AvatarStage {
   };
   const bends = row(turnaround.frame.maxX + S.rowGap + half, S.threeQuarter);
   const bendsSide = row(bends.frame.maxX + S.rowGap + half, Math.PI / 2);
-  return { turnaround, bends, bendsSide };
+  // 换装的一排：手臂垂着（idle），站得比 A-pose 的那几排密
+  const lx = bendsSide.frame.maxX + S.rowGap + S.looksPitch / 2;
+  const spots = Array.from({ length: S.looks }, (_, i) => ({ x: lx + i * S.looksPitch, z }));
+  const looks = { spots, frame: rect(lx - S.looksPitch / 2, lx + (S.looks - 1) * S.looksPitch + S.looksPitch / 2) };
+  return { turnaround, bends, bendsSide, looks };
 }
 
 /**

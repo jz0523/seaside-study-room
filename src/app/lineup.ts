@@ -11,7 +11,8 @@ import { buildStaticBatch } from "../world/batch";
 import { contactPatches, lampPools } from "../world/contact";
 import { lineupPlacements, type AvatarRow, type BendName } from "../world/lineup";
 import { loadAvatarAssets } from "../avatar/assets";
-import { createAvatarFigure } from "../avatar/avatar";
+import { createAvatar, createAvatarFigure, type Avatar } from "../avatar/avatar";
+import { LINEUP_LOOKS } from "../avatar/looks";
 import { type Pose } from "../avatar/rig";
 import { DIMS } from "../layout";
 import { AVATAR_MANIFEST_URL, AVATAR_URL, FURNITURE_URL } from "./scene";
@@ -24,6 +25,8 @@ const SHOTS = ["lineup", "lineup-detail", "lineup-furniture", "lineup-decor", "l
  * avatar-bends = 计划 A4 的五个弯曲姿势（坐、低头、举手到嘴边、手臂垂下、跨步）的四分之三正面；avatar-bends-side = 同样五个的纯侧面。
  */
 const AVATAR_SHOTS = ["avatar-turnaround", "avatar-bends", "avatar-bends-side"] as const;
+/** M3 批次 C：avatar-lineup = 8 个打扮各不相同的角色（6 款发型、3 件配饰、各种颜色；第 1 个是默认外观）的正面，avatar-lineup-back = 同一排全体转过去的背面。 */
+const LOOK_SHOTS = { "avatar-lineup": 0, "avatar-lineup-back": Math.PI } as const;
 /**
  * 这三张用正交相机从正前方略高处拍：透视相机下站在画面边上的小人会被转走十几度（上一步的"侧面"图其实是四分之三背面），正交下每个都是它摆的那个角度。
  * dir = 从小人看相机的方向；aim = 镜头对准多高；margin = 取景范围比那一排宽多少；minHeight = 画面至少这么高（米）。
@@ -65,6 +68,15 @@ export async function bootLineup(canvas: HTMLCanvasElement): Promise<void> {
       scene.add(fig.group);
     }
   }
+  // 换装的一排：每人一身打扮，都定在 idle 的代表帧（和正常页面里站着的玩家同一帧）
+  if (stage.looks.spots.length !== LINEUP_LOOKS.length) throw new Error("lineup: the looks row and LINEUP_LOOKS disagree");
+  const dressed: Avatar[] = stage.looks.spots.map((spot, i) => {
+    const a = createAvatar(avatarAssets, undefined, { spec: LINEUP_LOOKS[i]! });
+    a.group.position.set(spot.x, 0, spot.z);
+    scene.add(a.group);
+    a.still("idle");
+    return a;
+  });
   const stageChairs = rows.flatMap((r) => r.chairs);
   scene.add(buildStaticBatch(lib, stageChairs).group);
   const chairPatch = contactPatches(stageChairs, contactFootprints(lib));
@@ -148,7 +160,7 @@ export async function bootLineup(canvas: HTMLCanvasElement): Promise<void> {
   // near 是负的：相机只离小人两米（见 AVATAR_VIEW），画面下沿看到的地面在相机所在的平面后面
   const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, -GROUND.front, CAMERA_FAR);
   let active: THREE.Camera = camera;
-  const fitRow = (row: AvatarRow) => {
+  const fitRow = (row: Pick<AvatarRow, "frame">) => {
     const r = row.frame;
     const aspect = window.innerWidth / window.innerHeight;
     const width = Math.max((r.maxX - r.minX) * AVATAR_VIEW.margin, AVATAR_VIEW.minHeight * aspect);
@@ -183,8 +195,18 @@ export async function bootLineup(canvas: HTMLCanvasElement): Promise<void> {
   fit(allBox);
   render();
 
-  window.__shotNames = () => [...SHOTS, ...AVATAR_SHOTS];
+  window.__shotNames = () => [...SHOTS, ...AVATAR_SHOTS, ...Object.keys(LOOK_SHOTS)];
   window.__shot = (name) => {
+    if (name in LOOK_SHOTS) {
+      for (const a of dressed) {
+        a.group.rotation.y = LOOK_SHOTS[name as keyof typeof LOOK_SHOTS];
+        a.still("idle");
+      }
+      active = ortho;
+      fitRow(stage.looks);
+      render();
+      return true;
+    }
     if (name in avatarRows) {
       active = ortho;
       fitRow(avatarRows[name as (typeof AVATAR_SHOTS)[number]]);

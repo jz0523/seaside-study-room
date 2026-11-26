@@ -34,6 +34,7 @@ import clips  # noqa: E402
 import kit  # noqa: E402
 import numpy as np  # noqa: E402
 import sdf  # noqa: E402
+import wear  # noqa: E402
 from mathutils import Matrix, Vector  # noqa: E402
 from mathutils.bvhtree import BVHTree  # noqa: E402
 
@@ -92,6 +93,9 @@ SPEC = dict(
     # 减面：目标三角面数，和各处"留多密"的相对值（Body.importance；边长大致和它成反比）
     tris=3800, keep_factor=1.0, keep=dict(joint=0.9, hand=0.7, limb=0.7, foot=0.55, torso=0.5, face=0.42, head=0.3),
 )
+ARGV = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+# --hair 0,3：只做这几款发型（调造型时省时间；不导出）
+HAIR_ONLY = [int(x) for x in ARGV[ARGV.index("--hair") + 1].split(",")] if "--hair" in ARGV else None
 if os.environ.get("AVATAR_SPEC"):   # 调参用：环境变量 AVATAR_SPEC 是一段 JSON，临时改尺寸表里的几项，不用改文件
     SPEC.update(json.loads(os.environ["AVATAR_SPEC"]))
 
@@ -108,8 +112,9 @@ def _smoothstep(a, b, x):
 
 # ───────────── 头（发型按它建模） ─────────────
 
-def head_fn(h, chin):
-    """头：略扁的圆（宽 ≥ 高）。颅顶一个椭球、下半张脸一个更宽更矮的椭球，两团脸颊，两只融进去的小耳朵。h = 头高，chin = 下巴的 z。"""
+def head_fn(h, chin, ears=True):
+    """头：略扁的圆（宽 ≥ 高）。颅顶一个椭球、下半张脸一个更宽更矮的椭球，两团脸颊，两只融进去的小耳朵。h = 头高，chin = 下巴的 z。
+    ears = False：不带耳朵的颅骨（发型和帽子从它外扩一层，lib/wear.py；耳朵的位置和大小在 wear.Styler 里另抄了一份，改这里要改那里）。"""
     def u(x, y, z):
         return (x * h, y * h, chin + z * h)
 
@@ -117,7 +122,8 @@ def head_fn(h, chin):
         d = sdf.smin(sdf.ellipsoid(p, u(0, 0.0, 0.565), (0.5 * h, 0.455 * h, 0.435 * h)), sdf.ellipsoid(p, u(0, -0.015, 0.37), (0.5 * h, 0.44 * h, 0.37 * h)), 0.14 * h)
         for sx in (-1, 1):
             d = sdf.smin(d, sdf.sphere(p, u(sx * 0.25, -0.2, 0.3), 0.19 * h), 0.12 * h)                                   # 脸颊
-            d = sdf.smin(d, sdf.ellipsoid(p, u(sx * 0.52, 0.035, 0.40), (0.05 * h, 0.07 * h, 0.092 * h)), 0.02 * h)        # 耳朵
+            if ears:
+                d = sdf.smin(d, sdf.ellipsoid(p, u(sx * 0.52, 0.035, 0.40), (0.05 * h, 0.07 * h, 0.092 * h)), 0.02 * h)    # 耳朵
         return d
     return fn
 
@@ -157,6 +163,10 @@ class Body:
 
     def _mirror(self, c, sx):
         return (sx * c[0], c[1], c[2])
+
+    def eye(self):
+        """眼睛（正面看的椭圆）：(离中线多远, 高度, 横半轴, 竖半轴)。脸上的小片和眼镜都读它。"""
+        return (self.s["eye_x"] * self.h, self.chin + 0.40 * self.h, 0.05 * self.h, 0.077 * self.h)
 
     # ── 各组基本体（相融之前） ──
     def neck(self, p):
@@ -486,10 +496,10 @@ def _arc(cx, cz, half, sag, thick, seg=6):
 def _face_patches(b):
     """脸上的小片（正面看的 (x, z) 轮廓）：[(区域, 点, 三角形, 离皮肤多高)]。两只竖椭圆的眼睛、各一点高光、一张小嘴、两团腮红。"""
     h, chin = b.h, b.chin
-    ex, ez = b.s["eye_x"] * h, chin + 0.40 * h
+    ex, ez, erx, erz = b.eye()
     out = []
     for sx in (-1, 1):
-        out.append(("ink", *_disc(sx * ex, ez, 0.05 * h, 0.077 * h, seg=12), FACE_LIFT))
+        out.append(("ink", *_disc(sx * ex, ez, erx, erz, seg=12), FACE_LIFT))
         out.append(("shine", *_disc(sx * ex - 0.015 * h, ez + 0.032 * h, 0.019 * h, 0.022 * h, seg=8), FACE_LIFT * 2))
         out.append(("blush", *_disc(sx * 0.30 * h, chin + 0.285 * h, 0.07 * h, 0.04 * h, seg=10, tilt=sx * 8), FACE_LIFT))
     out.append(("ink", *_arc(0.0, chin + 0.262 * h, 0.036 * h, 0.014 * h, 0.014 * h), FACE_LIFT))
@@ -1105,6 +1115,136 @@ def measure(b, data, joints):
     }
 
 
+# ───────────── 批次 C：发型、配饰、茶杯（lib/wear.py）─────────────
+
+WEAR_POSES = ("write", "recline", "reclineSofa")     # 这几个片段的代表帧里量头发穿进身体 / 家具多深
+CUP_TILT = 20.0      # 喝的时候杯子朝脸斜多少度
+CUP_RIM = wear.CUP_RIM
+
+
+def _box_depth(p, lo, hi, tilt=None):
+    """点进到盒子里多深（米；不在里面 = 0）。盒子的写法同 _box（预览用的家具替身）。"""
+    q = np.asarray(p, float)
+    if tilt:
+        m = np.array(Matrix.Rotation(math.radians(tilt[0]), 3, "X"))
+        q = (q - np.asarray(tilt[1], float)) @ m + np.asarray(tilt[1], float)      # 行向量 @ m = 乘 m 的逆
+    lo, hi = np.asarray(lo, float), np.asarray(hi, float)
+    d = np.minimum(q - lo, hi - q).min(axis=1)
+    return np.maximum(d, 0.0)
+
+
+def clip_boxes(name):
+    """片段预览里的家具替身的盒子（clip_props 里的同一组数）：[(lo, hi, tilt)]。只列头发可能碰到的（靠背、靠枕）。"""
+    if name == "recline":
+        hinge = 0.06
+        return [((-0.3, hinge, 0.28), (0.3, hinge + 0.68, SEAT), (33.0, (0, hinge, SEAT)))]
+    if name == "reclineSofa":
+        hip = 0.18
+        return [((-0.17, 0.022 + hip, SEAT - 0.016), (0.17, 0.26 + hip, SEAT + 0.316), None), ((-0.4, 0.199 + hip, 0.21), (0.4, 0.44 + hip, 0.758), None)]
+    return []
+
+
+def head_matrix(joints, pose):
+    """姿势里 head 骨把模型坐标的点带到哪：返回 (G, P)，点 v → P + G (v - 关节)。"""
+    g, pos = pose_globals(joints, pose or {})
+    return g["head"], pos["head"]
+
+
+def wear_poke(data, joints, anim, verts):
+    """一件挂在头上的东西（点云 verts，模型坐标）在 WEAR_POSES 的代表帧里穿进身体 / 家具替身多深（米）。"""
+    out = {}
+    body_tris = data["tris"][data["region"] < 4]
+    head_w = data["weight"][:, BONE_INDEX["head"]]
+    for name in WEAR_POSES:
+        pose = anim.pose(name, clips.STILL[name])
+        g, p0 = head_matrix(joints, pose)
+        v = p0 + (verts - joints["head"]) @ g.T
+        posed, _ = skin(data, joints, pose)
+        bvh = BVHTree.FromPolygons([Vector(x) for x in posed], body_tris.tolist())
+        deep = 0.0
+        for q in v:
+            loc, nrm, idx, dist = bvh.find_nearest(Vector(q))
+            if loc is None or idx is None:
+                continue
+            if max(head_w[i] for i in body_tris[idx]) > 0.5:
+                continue                                               # 头和它自己的头发不算
+            if (Vector(q) - loc).dot(nrm) < 0:
+                deep = max(deep, float(dist))
+        seat = 0.0
+        for lo, hi, tilt in clip_boxes(name):
+            seat = max(seat, float(_box_depth(v, lo, hi, tilt).max()))
+        out[name] = {"body": round(deep, 4), "seat": round(seat, 4)}
+    return out
+
+
+def build_wear(b, data, joints, anim, only=None):
+    """发型 ×6（各带"帽下"版）、眼镜、耳机、毛线帽、茶杯：返回 ({节点名: 零件}, 清单里的 wear, 问题列表)。
+    only = 只做这几款发型（调造型时用；帽子、配饰照做）。"""
+    S = wear.Styler(b, head_fn)
+    items, issues = {}, []
+    beanie, cap = wear.build_beanie(S)
+    glasses, ginfo = wear.build_glasses(S)
+    phones, D = wear.build_headphones(S)
+    cup = wear.build_cup()
+    items["acc_beanie"], items["acc_glasses"], items["acc_headphones"], items["prop_cup"] = beanie, glasses, phones, cup
+    for name, parts, limit in (("acc_beanie", beanie, wear.ACC_TRIS), ("acc_glasses", glasses, wear.ACC_TRIS), ("acc_headphones", phones, wear.ACC_TRIS), ("prop_cup", cup, wear.CUP_TRIS)):
+        if wear.count(parts) > limit:
+            issues.append(f"{name}: {wear.count(parts)} triangles > {limit}")
+    beanie_cloud = wear.all_verts(beanie)
+    hair_info = []
+    fit = {"none": list(wear.headphone_fit(S, D, [])), "beanie": {}, "hair": {}}
+    for i, name in enumerate(wear.HAIR_NAMES):
+        if only is not None and i not in only:
+            continue
+        parts = wear.build_hair(S, i)
+        under = wear.build_hair(S, i, cap)
+        items[f"hair_{i}"] = parts
+        items[f"hair_{i}_cap"] = under
+        clear = wear.bangs_clear(S, parts)
+        cloud = wear.all_verts(parts)
+        poke = wear_poke(data, joints, anim, cloud)
+        fit["hair"][str(i)] = list(wear.headphone_fit(S, D, [cloud]))
+        fit["beanie"][str(i)] = list(wear.headphone_fit(S, D, [wear.all_verts(under), beanie_cloud]))
+        hair_info.append({
+            "index": i, "name": name, "triangles": wear.count(parts), "capTriangles": wear.count(under),
+            "min": _gltf((cloud[:, 0].min(), cloud[:, 1].max(), cloud[:, 2].min())), "max": _gltf((cloud[:, 0].max(), cloud[:, 1].min(), cloud[:, 2].max())),
+            "bangsClear": round(clear, 4), "poke": poke,
+        })
+        print(f"hair {i} {name}: {wear.count(parts)} triangles (under the beanie {wear.count(under)}); bangs {clear * 100:.1f} cm above the eyes; "
+              f"z {cloud[:, 2].min():.3f} .. {cloud[:, 2].max():.3f}; poke {poke}; headphones x{fit['hair'][str(i)]}, with beanie x{fit['beanie'][str(i)]}")
+        if wear.count(parts) > wear.HAIR_TRIS or wear.count(under) > wear.HAIR_TRIS:
+            issues.append(f"hair {i}: {wear.count(parts)} / {wear.count(under)} triangles > {wear.HAIR_TRIS}")
+        if clear < wear.BANGS_CLEAR:
+            issues.append(f"hair {i}: the fringe is only {clear * 100:.1f} cm above the eyes (need {wear.BANGS_CLEAR * 100:.1f})")
+    # 茶杯：drink 的代表帧里杯口在嘴前，杯子朝脸斜 CUP_TILT 度；换算成"相对 handR 骨的关节、在手骨的坐标系里"的位置（杯底中心）
+    pose = anim.pose("drink", clips.STILL["drink"])
+    g, pos = pose_globals(joints, pose)
+    mouth = pos["head"] + g["head"] @ (np.array(b.mouth) - joints["head"])
+    tilt = math.radians(CUP_TILT)
+    up = np.array([0.0, math.sin(tilt), math.cos(tilt)])
+    rim = mouth + g["head"] @ np.array([-0.004, -0.050, 0.004])
+    base = rim - up * CUP_RIM
+    grip = g["handR"].T @ (base - pos["handR"])
+    ex, ez, erx, erz = b.eye()
+    info = {
+        "regions": list(wear.WEAR_SLOT),
+        "hair": hair_info,
+        "acc": {
+            "glasses": {"triangles": wear.count(glasses), "lens": {k: _gltf(v) for k, v in ginfo["lens"].items()}, "radius": round(ginfo["radius"], 4)},
+            "headphones": {"triangles": wear.count(phones), "ear": _gltf(D["ear"]), "x0": round(D["x0"], 4), "z0": round(D["z0"], 4), "cupRadius": wear.HP_CUP_R},
+            "beanie": {"triangles": wear.count(beanie)},
+        },
+        "fit": fit,
+        "eye": {"x": round(ex, 5), "y": round(ez, 5), "rx": round(erx, 5), "ry": round(erz, 5), "top": round(ez + erz, 5)},
+        "cup": {"triangles": wear.count(cup), "grip": _gltf(grip), "tilt": CUP_TILT, "rim": CUP_RIM, "handAt": _gltf(joints["handR"])},
+    }
+    for name, parts in items.items():
+        if not name.startswith("hair_"):
+            print(f"{name}: {wear.count(parts)} triangles")
+    return items, info, issues
+
+
+
 def build():
     """建网格和骨架，解出弯曲姿势，自查。返回 (骨架, 网格, 清单, 问题列表, 上下文)。"""
     kit.reset()
@@ -1172,15 +1312,27 @@ def build():
     issues += clip_issues
     manifest["avatar"]["clips"] = clip_info
     manifest["avatar"]["motion"] = clip_meta
+    wear_items, wear_info, wear_issues = build_wear(b, data, joints, anim, only=HAIR_ONLY)
+    issues += wear_issues
+    manifest["avatar"]["wear"] = wear_info
+    wear_objs = {}
+    for name, parts in wear_items.items():
+        o = wear.make_object(name, parts, kit.PALETTE, linear=_linear)
+        o.parent = rig
+        wear_objs[name] = o
+    # 运行时要的几个数写在节点的 extras 里（对象的自定义属性，JSON 字符串；运行时不读清单）：耳机怎么配各款发型、茶杯在手里的位置
+    hp = wear_info["acc"]["headphones"]
+    wear_objs["acc_headphones"]["fit"] = json.dumps({"ear": hp["ear"], "cupRadius": hp["cupRadius"], **wear_info["fit"]})
+    wear_objs["prop_cup"]["grip"] = json.dumps({"at": wear_info["cup"]["grip"], "tilt": wear_info["cup"]["tilt"]})
     counts = {r: int((data["region"] == i).sum()) for i, r in enumerate(REGIONS)}
     print(f"avatar: {len(data['tris'])} triangles {counts}, {folded} folded; head {b.head_span[0]:.4f} .. {b.head_span[1]:.4f}")
     print("avatar size:", json.dumps(m))
     if len(data["tris"]) > 5000:
         issues.append(f"{len(data['tris'])} triangles > 5000")
-    return rig, body, manifest, issues, (b, data, joints, poses, anim)
+    return rig, body, manifest, issues, (b, data, joints, poses, anim, wear_objs)
 
 
-def export(rig, body, manifest):
+def export(rig, body, manifest, wear_objs):
     out = os.path.join(kit.ROOT, "public", "assets", "models")
     os.makedirs(out, exist_ok=True)
     body.data.color_attributes.active_color = body.data.color_attributes["Color"]
@@ -1188,6 +1340,9 @@ def export(rig, body, manifest):
     bpy.ops.object.select_all(action="DESELECT")
     rig.select_set(True)
     body.select_set(True)
+    for o in wear_objs.values():
+        o.hide_render = False
+        o.select_set(True)
     bpy.context.view_layer.objects.active = rig
     bpy.ops.export_scene.gltf(
         filepath=os.path.join(out, "avatar.glb"),
@@ -1230,7 +1385,7 @@ def export(rig, body, manifest):
         export_hierarchy_flatten_bones=False,
         export_leaf_bone=False,
         export_morph=False,
-        export_extras=False,
+        export_extras=True,          # 只有 acc_headphones.fit 和 prop_cup.grip 两个自定义属性（见 build）
     )
     with open(os.path.join(out, "avatar.manifest.json"), "w", encoding="utf-8") as f:
         json.dump(manifest, f, indent=2)
@@ -1290,8 +1445,9 @@ def clip_props(name):
     return []
 
 
-def preview(rig, body, ctx, sheets_only=False):
-    b, data, joints, poses, anim = ctx
+def preview(rig, body, ctx, mode="all", wear_info=None):
+    b, data, joints, poses, anim, wear_objs = ctx
+    sheets_only = mode == "clips"
     out = os.path.join(kit.ROOT, "blender", "out", "preview")
     os.makedirs(out, exist_ok=True)
     sc = bpy.context.scene
@@ -1361,6 +1517,13 @@ def preview(rig, body, ctx, sheets_only=False):
         made.clear()
 
     body.hide_render = True
+    for o in wear_objs.values():
+        o.hide_render = True
+    if mode == "wear":
+        preview_wear(b, joints, anim, wear_objs, wear_info, figure, shoot, clear, made)
+        set_pose(rig, None)
+        body.hide_render = False
+        return
     # 动作片段的连拍：每张一排，每格 = (片段, 时刻, 转多少度)；坐姿 / 躺姿的格子里带家具的替身
     def sheet(tag, cells, height=1.0, pitch=0.9, centre_z=0.72, direction=(0.0, -1.0, 0.05)):
         for i, (clip, t, yaw) in enumerate(cells):
@@ -1422,19 +1585,116 @@ def preview(rig, body, ctx, sheets_only=False):
     body.hide_render = False
 
 
+def fit_headphones(o, info, sx, sy):
+    """预览用：把耳机按 (sx, sy) 放大（和运行时 src/avatar/wear.ts 的 fitHeadphones 同一个式子），返回新的网格。"""
+    mesh = o.data.copy()
+    hp = info["acc"]["headphones"]
+    ez = hp["ear"][1]
+    r = hp["cupRadius"]
+    for v in mesh.vertices:
+        w = float(_smoothstep(ez + r * 0.8, ez + r * 1.5, v.co.z))
+        v.co.x *= sx
+        v.co.z += (sy - 1.0) * (v.co.z - ez) * w
+    return mesh
+
+
+def preview_wear(b, joints, anim, wear_objs, info, figure, shoot, clear, made):
+    """发型和配饰的预览图（blender/out/preview/wear_*.png）：每款发型一张转身图（正面、四分之三、侧面、四分之三背面、背面）和一张俯视一点的；
+    六款并排的正面 / 背面 / 侧面；写字和躺坐的姿势下的侧面；配饰配每款发型、叠戴；茶杯。"""
+    hairs = sorted(int(k.split("_")[1]) for k in wear_objs if k.startswith("hair_") and not k.endswith("_cap"))
+
+    def put(fig, pose, names, hp=None):
+        g, p0 = head_matrix(joints, pose)
+        m = Matrix.Translation(Vector(p0)) @ Matrix(g.tolist()).to_4x4() @ Matrix.Translation(-Vector(joints["head"]))
+        for n in names:
+            src = wear_objs[n]
+            mesh = fit_headphones(src, info, *hp) if (n == "acc_headphones" and hp) else src.data
+            o = bpy.data.objects.new("w", mesh)
+            bpy.context.collection.objects.link(o)
+            o.matrix_world = fig.matrix_world @ m
+            made.append(o)
+
+    def dressed(pose, x, yaw, hair, acc=()):
+        fig = figure(pose, x, yaw)
+        bpy.context.view_layer.update()
+        names = []
+        cap = "beanie" in acc
+        if hair is not None:
+            names.append(f"hair_{hair}_cap" if cap else f"hair_{hair}")
+        names += ["acc_" + a for a in acc]
+        hp = None
+        if "headphones" in acc:
+            hp = info["fit"]["beanie"][str(hair)] if cap else (info["fit"]["hair"][str(hair)] if hair is not None else info["fit"]["none"])
+        put(fig, pose, names, hp)
+        return fig
+
+    P = 0.72
+    for i in hairs:
+        for j, yaw in enumerate((0, 35, 90, 145, 180)):
+            dressed(None, j * P, yaw, i)
+        shoot(f"wear_hair_{i}", (P * 2, 0, 1.13), P * 5 + 0.05, (2600, 500))
+        shoot(f"wear_hair_{i}_above", (P * 2, 0, 1.13), P * 5 + 0.05, (2600, 520), direction=(0.0, -1.0, 0.42))
+        clear()
+    for tag, yaw in (("front", 0), ("back", 180), ("side", 90)):
+        for j, i in enumerate(hairs):
+            dressed(None, j * 0.8, yaw, i)
+        w = 0.8 * len(hairs) + 0.1
+        shoot(f"wear_all_{tag}", (0.8 * (len(hairs) - 1) / 2, 0, 0.72), w, (round(w * 420), 640))
+        clear()
+    # 写字（低头）和躺坐：每款发型的侧面和四分之三背面
+    for clip in WEAR_POSES:
+        pose = anim.pose(clip, clips.STILL[clip])
+        cells = [(i, yaw) for i in hairs for yaw in (90, 150)]
+        for j, (i, yaw) in enumerate(cells):
+            fig = dressed(pose, j * 1.15, yaw, i)
+            for prop in clip_props(clip):
+                prop.location, prop.rotation_euler = fig.location, fig.rotation_euler
+                made.append(prop)
+        w = 1.15 * len(cells) + 0.1
+        shoot(f"wear_pose_{clip}", (1.15 * (len(cells) - 1) / 2, 0, 0.75), w, (round(w * 300), 420))
+        clear()
+    # 配饰：眼镜、耳机、帽子各配每款发型；再叠戴
+    for tag, acc in (("glasses", ("glasses",)), ("headphones", ("headphones",)), ("beanie", ("beanie",)), ("stack", ("glasses", "headphones")), ("stack_beanie", ("beanie", "headphones", "glasses"))):
+        for yaw in (20, 150):
+            for j, i in enumerate(hairs):
+                dressed(None, j * 0.66, yaw, i, acc)
+            w = 0.66 * len(hairs) + 0.05
+            shoot(f"wear_acc_{tag}_{yaw}", (0.66 * (len(hairs) - 1) / 2, 0, 1.15), w, (round(w * 500), 300))
+            clear()
+    # 茶杯：drink 的代表帧（正面、侧面、另一侧）
+    pose = anim.pose("drink", clips.STILL["drink"])
+    g, pos = pose_globals(joints, pose)
+    cup = info["cup"]
+    grip = np.array([cup["grip"][0], -cup["grip"][2], cup["grip"][1]])
+    at = pos["handR"] + g["handR"] @ grip
+    for j, yaw in enumerate((20, 90, -40)):
+        fig = dressed(pose, j * 0.8, yaw, hairs[0])
+        o = bpy.data.objects.new("cup", wear_objs["prop_cup"].data)
+        bpy.context.collection.objects.link(o)
+        o.matrix_world = fig.matrix_world @ Matrix.Translation(Vector(at)) @ Matrix.Rotation(-math.radians(cup["tilt"]), 4, "X")
+        made.append(o)
+    shoot("wear_cup", (0.8, 0, 1.0), 2.5, (2000, 800))
+    clear()
+
+
+
 def main():
-    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     rig, body, manifest, issues, ctx = build()
     for s in issues:
         print("ISSUE", s)
-    if "--preview" in argv or "--preview-clips" in argv:
-        preview(rig, body, ctx, sheets_only="--preview-clips" in argv)
+    if "--preview-wear" in ARGV:
+        preview(rig, body, ctx, mode="wear", wear_info=manifest["avatar"]["wear"])
         return
-    if "--check" in argv:   # 只建、只打印读数，不出图、不导出
+    if "--preview" in ARGV or "--preview-clips" in ARGV:
+        preview(rig, body, ctx, mode="clips" if "--preview-clips" in ARGV else "all")
+        return
+    if "--check" in ARGV:   # 只建、只打印读数，不出图、不导出
         return
     if issues:
         raise SystemExit("avatar checks failed")
-    export(rig, body, manifest)
+    if HAIR_ONLY is not None:
+        raise SystemExit("--hair builds only some styles: nothing exported")
+    export(rig, body, manifest, ctx[5])
 
 
 main()

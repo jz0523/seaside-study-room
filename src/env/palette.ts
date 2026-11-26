@@ -179,3 +179,30 @@ export const PENUMBRA: Readonly<Record<PenumbraSlot, number>> = {
   woodCounter: penumbraOf(SLOTS.woodCounter),
   woodTable: penumbraOf(SLOTS.woodCounter), // 桌面的受光色与台面相同，暖半影也用同一个值
 };
+
+/**
+ * M3 批次 C：小人的换色色板（规格 5.2："颜色只能从调好的色板里选"）。每个颜色两带（受光 / 背光；小人的材质不用 deep，见 avatar/material.ts）。
+ * 放在这里（颜色只在一处），src/avatar/looks.ts 按索引引用；不是 SLOTS 的一部分（不进 Blender 的 palette.json，也不建场景材质）。
+ * 每组的第 0 个 = 默认外观（短棕发、奶油上衣、雾蓝长裤），和 SLOTS 里批次 A 的那几个槽位同值。
+ * 取色的办法：从场景已有的布料 / 书脊色出发（seaCloth、fabricCoral、fabricSage、bookBlue、bookRose、bookOchre、petalLilac…），饱和度留在同一个量级
+ * （HSV 饱和度：上衣 ≤ 0.43、裤子 ≤ 0.40、发色 ≤ 0.62——木头色系的棕本来就饱和），背光那一带比受光暗 25–45 级、色相不变。palette.test.ts 的"M3 批次 C"一节核对。
+ *   hair   棕、黑（暖的深灰棕，不是死黑）、栗红、亚麻金、灰蓝、粉。
+ *   skin   4 档，从浅到深，全部偏暖（R > G > B）；每档带自己的腮红（同一带的肤色往粉里偏一点：深肤色上用浅肤色的腮红会是两块白斑）。
+ *   top    奶油、珊瑚、鼠尾草绿、海青、天蓝、玫瑰粉、赭黄、淡紫。
+ *   bottom 雾蓝、牛仔蓝（深一档）、沙色、灰绿、可可棕、暖灰。
+ */
+export type Tone2 = { lit: number; shade: number };
+const two = (lit: number, shade: number): Tone2 => ({ lit, shade });
+export const AVATAR_PALETTE = {
+  hair: [two(0xb87a48, 0x965c34), two(0x6a5650, 0x52423e), two(0xb05846, 0x8e4234), two(0xecd088, 0xd4b266), two(0xa4b8ca, 0x8498b0), two(0xecacb8, 0xd48ea0)],
+  skin: [
+    { ...two(0xfadec4, 0xf0c0a6), blush: two(0xfaccba, 0xf2ac98) },
+    { ...two(0xf4cfaa, 0xe6b08c), blush: two(0xf4bca4, 0xe89c84) },
+    { ...two(0xe0b08a, 0xcc946e), blush: two(0xe49e84, 0xd08268) },
+    { ...two(0xc69270, 0xae7a5a), blush: two(0xce8470, 0xb66c58) },
+  ],
+  top: [two(0xfaf3e2, 0xf3dfba), two(0xf0a892, 0xd98c78), two(0xc5d6a6, 0xa3bb86), two(0xa6d2d2, 0x82b4b8), two(0xbcd4ea, 0x8aa4c2), two(0xf4c4c0, 0xdca29e), two(0xeec98a, 0xd8ac66), two(0xe6dcf8, 0xcdbff0)],
+  bottom: [two(0xacc2da, 0x869cba), two(0x8ea6c6, 0x6e86a8), two(0xe8d6b2, 0xd0b88e), two(0xb6c4a4, 0x96a686), two(0xba9474, 0x9c7656), two(0xa89e98, 0x8a807c)],
+  /** 鞋固定白色（= woodWhite 的两带）。 */
+  shoes: two(0xf8f1e2, 0xe6dfd6),
+} as const;

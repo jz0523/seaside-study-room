@@ -4,9 +4,11 @@ import { celDecalMaterial } from "../env/cel";
 import { outlineMaterial } from "../env/outline";
 import { CONTACT, patchGeometry } from "../world/contact";
 import { AVATAR_BODY, AVATAR_OUTLINE, RUNTIME_CLIPS, type AvatarAssets, type RuntimeClip } from "./assets";
-import { CLIPS, FADE, type ClipName } from "./clips";
+import { CLIPS, FADE, drinkLift, type ClipName } from "./clips";
+import { DEFAULT_AVATAR, lookOf, validateLook, type AvatarSpec } from "./looks";
 import { DEFAULT_LOOK, createAvatarMaterial, type AvatarLook } from "./material";
 import { applyPose, rigOf, type Pose, type Rig } from "./rig";
+import { sortedAcc, wearGeometry, wearKey, type Wear } from "./wear";
 
 /** 脚下的接触贴片比两只鞋大这么一圈。 */
 const FOOT_GROW = 0.025;
@@ -28,17 +30,29 @@ export type PlayOptions = {
  *   still      冻结在一个片段的固定时刻（缺省 = 它的代表帧），没有淡入：截图和帧哈希用。
  *   update     推进动画（秒）。
  *   setSeat    坐着时身体相对根的偏移（沿朝向往前 forward、抬高 y，乘上 weight）；weight ≥ 0.5 时脚下的接触贴片隐藏。
- *   headMount  挂在 head 骨上的一个组：它的子物体按"模型坐标"摆（头发、配饰直接用建模时的坐标），跟着头走。批次 C 用。
+ *   headMount  挂在 head 骨上的一个组：它的子物体按"模型坐标"摆（头发、配饰直接用建模时的坐标），跟着头走。
+ *   handMount  挂在 handR 骨上的一个组，同理（茶杯）。
+ *   setWear    换发型 / 配饰（批次 C）：头上的东西并成一个网格 + 一个描边外壳，挂在 headMount 下（avatar.wear / avatar.wearOutline）。
+ *   dress      按外观数据（规格 5.4，looks.ts 的 AvatarSpec）整个换装 = setLook(颜色) + setWear(发型、配饰)。
+ *   headTop    头顶上方 lift 米的世界坐标（头顶气泡的锚点；跟着头的姿势走）。
  *   setPose    摆一个静态姿势（排排站的弯曲姿势图用）；会停掉动画。
- * 几何体、片段和描边材质在所有实例之间共享；骨架、身体材质（一组颜色 uniform）和 mixer 是每个实例自己的。
- * 一个角色 = 身体 1 次绘制 + 描边 1 次（+ 接触贴片 1 次）；身体和描边绑在同一副骨架上。
+ * 茶杯：播 drink / drinkSeated 时出现在右手里（一直是正的，举到嘴边时朝脸斜一点），别的片段隐藏。
+ * 几何体、片段和描边材质在所有实例之间共享（同样打扮的角色连头上那个并好的网格也共享）；骨架、材质（一组颜色 uniform）和 mixer 是每个实例自己的。
+ * 一个角色 = 身体 1 次绘制 + 身体描边 1 次 + 头上的东西 1 次 + 它的描边 1 次（+ 接触贴片 1 次；喝茶时茶杯再 1 次）。
  */
 export type Avatar = {
   group: THREE.Group;
   rig: Rig;
   headMount: THREE.Group;
+  handMount: THREE.Group;
   look(): AvatarLook;
   setLook(look: AvatarLook): void;
+  wear(): Wear;
+  setWear(wear: Wear): void;
+  /** 上一次 dress 的外观数据；没 dress 过（只用 setLook / setWear 调过）= null。 */
+  spec(): AvatarSpec | null;
+  dress(spec: AvatarSpec): void;
+  headTop(lift: number, out?: THREE.Vector3): THREE.Vector3;
   play(clip: RuntimeClip, opts?: PlayOptions): void;
   still(clip: RuntimeClip, time?: number): void;
   update(dt: number): void;
@@ -55,7 +69,15 @@ export type Avatar = {
 const stillTime = (clip: RuntimeClip) => CLIPS[clip === "drinkSeated" ? "drink" : (clip as ClipName)].still;
 const loops = (clip: RuntimeClip) => CLIPS[clip === "drinkSeated" ? "drink" : (clip as ClipName)].loop;
 
-export function createAvatar(assets: AvatarAssets, look: AvatarLook = DEFAULT_LOOK, opts: { contact?: boolean } = {}): Avatar {
+export const WEAR_MESH = "avatar.wear";
+export const WEAR_OUTLINE = "avatar.wearOutline";
+export const CUP_MESH = "avatar.cup";
+const DRINKS: readonly RuntimeClip[] = ["drink", "drinkSeated"];
+
+/** look：只给颜色（发型、配饰是默认的短发、无配饰）；opts.spec：按外观数据整个打扮（给了它就不看 look）。 */
+export function createAvatar(assets: AvatarAssets, look: AvatarLook = DEFAULT_LOOK, opts: { contact?: boolean; spec?: AvatarSpec } = {}): Avatar {
+  let spec: AvatarSpec | null = opts.spec ? validateLook(opts.spec) : null;
+  if (spec) look = lookOf(spec);
   const group = new THREE.Group();
   group.name = "avatar";
   const figure = new THREE.Group(); // 身体相对根的偏移（坐到家具上时）
@@ -86,6 +108,30 @@ export function createAvatar(assets: AvatarAssets, look: AvatarLook = DEFAULT_LO
   headMount.name = "avatar.headMount";
   headMount.position.copy(assets.headOrigin).negate();
   rig.bones.head.add(headMount);
+  const handMount = new THREE.Group();
+  handMount.name = "avatar.handMount";
+  handMount.position.copy(assets.handOrigin).negate();
+  rig.bones.handR.add(handMount);
+
+  // 头上的东西：一个网格 + 一个描边外壳（几何体按打扮缓存在 assets.wear 里，同样打扮的角色共享）
+  let worn: Wear = { hair: spec?.hair ?? DEFAULT_AVATAR.hair, acc: sortedAcc(spec?.acc ?? DEFAULT_AVATAR.acc) };
+  const first = wearGeometry(assets.wear, worn);
+  const wearMesh = new THREE.Mesh(first.geometry, mat.wear);
+  wearMesh.name = WEAR_MESH;
+  const wearHull = new THREE.Mesh(first.hull, outlineMaterial());
+  wearHull.name = WEAR_OUTLINE;
+  // 茶杯：挂在右手的挂点下，位置 = 手骨的关节 + cupGrip（绑定姿势里手骨的轴就是模型的轴）；朝向每帧摆正（syncCup）
+  const cup = new THREE.Mesh(assets.wear.cup, mat.wear);
+  cup.name = CUP_MESH;
+  cup.position.copy(assets.handOrigin).add(assets.wear.cupGrip);
+  cup.visible = false;
+  for (const m of [wearMesh, wearHull, cup]) {
+    m.castShadow = false;
+    m.receiveShadow = false;
+    m.raycast = () => {};
+  }
+  headMount.add(wearMesh, wearHull);
+  handMount.add(cup);
 
   let patch: THREE.Mesh | null = null;
   if (opts.contact !== false) {
@@ -136,13 +182,51 @@ export function createAvatar(assets: AvatarAssets, look: AvatarLook = DEFAULT_LO
     a.reset(); // 时刻回到 0；一次性的片段播完后被 mixer 暂停，这里解开
     a.enabled = false;
   };
+  // 茶杯：只在喝的片段里出现；杯子的世界朝向 = 角色的朝向（杯口朝上），手举到嘴边时绕角色的横轴朝脸斜 cupTilt 度——手怎么转它都是正的
+  const qHand = new THREE.Quaternion();
+  const qBody = new THREE.Quaternion();
+  const qTilt = new THREE.Quaternion();
+  const X = new THREE.Vector3(1, 0, 0);
+  const syncCup = () => {
+    const on = current !== null && DRINKS.includes(current);
+    cup.visible = on;
+    if (!on) return;
+    handMount.getWorldQuaternion(qHand);
+    figure.getWorldQuaternion(qBody);
+    qTilt.setFromAxisAngle(X, -THREE.MathUtils.degToRad(assets.wear.cupTilt) * drinkLift(actions[current!].time));
+    cup.quaternion.copy(qHand.invert()).multiply(qBody).multiply(qTilt);
+  };
+
+  const setWear = (w: Wear) => {
+    const next = { hair: w.hair, acc: sortedAcc(w.acc) };
+    if (wearKey(next) === wearKey(worn)) return;
+    const g = wearGeometry(assets.wear, next);
+    worn = next;
+    wearMesh.geometry = g.geometry;
+    wearHull.geometry = g.hull;
+  };
 
   return {
     group,
     rig,
     headMount,
+    handMount,
     look: mat.look,
     setLook: mat.setLook,
+    wear: () => worn,
+    setWear,
+    spec: () => spec,
+    dress(s) {
+      spec = validateLook(s);
+      mat.setLook(lookOf(spec));
+      setWear({ hair: spec.hair, acc: spec.acc });
+    },
+    headTop(lift, out = new THREE.Vector3()) {
+      headMount.updateWorldMatrix(true, false);
+      out.set(0, assets.headTop, 0).applyMatrix4(headMount.matrixWorld);
+      out.y += lift;
+      return out;
+    },
     play(clip, o = {}) {
       ensure();
       const i = RUNTIME_CLIPS.indexOf(clip);
@@ -171,6 +255,7 @@ export function createAvatar(assets: AvatarAssets, look: AvatarLook = DEFAULT_LO
       a.time = Math.min(a.getClip().duration, Math.max(0, time));
       applyWeights();
       mixer!.update(0);
+      syncCup();
     },
     update(dt) {
       if (!mixer || current === null) return;
@@ -179,6 +264,7 @@ export function createAvatar(assets: AvatarAssets, look: AvatarLook = DEFAULT_LO
       for (let i = 0; i < raw.length; i++) raw[i] = i === cur ? Math.min(1, raw[i]! + step) : Math.max(0, raw[i]! - step);
       applyWeights();
       mixer.update(dt);
+      syncCup();
     },
     setSeat(forward, y, weight) {
       figure.position.set(0, y * weight, forward * weight);
@@ -192,6 +278,7 @@ export function createAvatar(assets: AvatarAssets, look: AvatarLook = DEFAULT_LO
       }
       current = null;
       applyPose(rig, pose);
+      syncCup();
     },
     clip: () => current,
     time: () => (current && mixer ? actions[current].time : 0),
@@ -203,6 +290,7 @@ export function createAvatar(assets: AvatarAssets, look: AvatarLook = DEFAULT_LO
       }
       mesh.skeleton.dispose();
       mat.material.dispose();
+      mat.wear.dispose();
       patch?.geometry.dispose();
       group.removeFromParent();
     },
