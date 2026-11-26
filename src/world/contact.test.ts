@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { PAINT_UNIFORMS, celDecalMaterial, celMaterial } from "../env/cel";
 import { FLAT } from "../env/palette";
 import { type Layout } from "../layout";
-import { CONTACT, POOL, contactPatches, lampPools, patchGeometry } from "./contact";
+import { CONTACT, POOL, WALL_GLOW, contactPatches, lampPools, patchGeometry } from "./contact";
 import { type Footprint } from "./assets";
 import { type AssetId } from "./assetSpecs";
 import { type Placement } from "./placements";
@@ -167,6 +167,34 @@ describe("lampPools", () => {
     expect(contactPatches([p("lamp_brass", 0, 0, 0)], new Map([["lamp_brass", lampFp]]))).toBeNull();
     const m = contactPatches([p("lamp_brass", 0, 0, 0), p("chair_spindle_low", 2, 0, 0)], new Map([["lamp_brass", lampFp], ["chair_spindle_low", lampFp]]))!;
     expect(m.geometry.getAttribute("position").count / 3).toBe(8); // 只有椅子的一块八边形
+  });
+
+  it("wall glow (M2b round 1): with wallGlow on, each sconce adds one vertical 20-gon to the same mesh - radius 0.55 m, centred 0.15 m below the sconce, 2.5 mm in front of its mounting plane, facing the room, flagged aWall = 1 (table pools 0); off by default (the lineup has no wall behind the sconce)", () => {
+    const sconce = p("sconce_wall", 5.5, 2.0, 0.55);
+    expect(lampPools([sconce])).toBeNull();
+    const m = lampPools([sconce, p("lamp_brass", 4, 0.66, 9.55)], [], true)!;
+    const q = m.geometry.getAttribute("position");
+    const w = m.geometry.getAttribute("aWall");
+    expect(q.count / 3).toBe(2 * POOL.sides);
+    expect(WALL_GLOW).toEqual({ radius: 0.55, drop: 0.15, lift: 0.0025, alpha: 0.45 });
+    let n = 0;
+    let rmax = 0;
+    for (let i = 0; i < q.count; i++) {
+      if (w.getX(i) < 0.5) {
+        expect(q.getY(i)).toBeCloseTo(0.663, 6);
+        continue;
+      }
+      n++;
+      expect(q.getZ(i)).toBeCloseTo(0.55 + WALL_GLOW.lift, 6);
+      rmax = Math.max(rmax, Math.hypot(q.getX(i) - 5.5, q.getY(i) - (2.0 - WALL_GLOW.drop)));
+    }
+    expect(n).toBe(3 * POOL.sides);
+    expect(rmax).toBeCloseTo(WALL_GLOW.radius, 5);
+    tris(m.geometry, (a, b, c) => {
+      if (Math.abs(a.z - (0.55 + WALL_GLOW.lift)) < 1e-6 && Math.abs(b.z - a.z) < 1e-6 && Math.abs(c.z - a.z) < 1e-6) expect(b.clone().sub(a).cross(c.clone().sub(a)).z).toBeGreaterThan(0);
+    });
+    expect((m.material as THREE.ShaderMaterial).fragmentShader).toContain("if (vWall > 0.5) {");
+    expect(m.material).toBe(mesh.material); // 同一个材质：一次绘制调用
   });
 
   it("no lamp -> null", () => {

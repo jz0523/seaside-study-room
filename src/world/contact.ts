@@ -65,12 +65,22 @@ export function contactPatches(placements: Placement[], footprints: ReadonlyMap<
  */
 export const POOL = { radius: 0.35, sides: 20, lift: 0.003, edgeInset: 0.005, alpha: 0.6 } as const;
 
+/**
+ * 壁灯在书架正面上的暖光（M2b 第 1 轮：壁灯亮着但没照亮任何东西）：和台灯光圈同一个材质、同一个网格，只是圆片竖着贴在灯背后的那个面上。
+ * 半径 radius，圆心比灯（背板中心）低 drop，浮在安装平面前 lift（不写深度；书架的檐口、台口前沿就在安装平面上，立板、层板、书都在它后面）；圆心不透明度 alpha。
+ * 纸纹按竖直面取（世界 xy、法线 +z）：壁灯都在北墙书架上、朝南。
+ */
+export const WALL_GLOW = { radius: 0.55, drop: 0.15, lift: 0.0025, alpha: 0.45 } as const;
+
 const POOL_VERT = /* glsl */ `
 attribute vec2 aLocal;
+attribute float aWall;
 varying vec2 vLocal;
+varying float vWall;
 varying vec3 vWorld;
 void main() {
 	vLocal = aLocal;
+	vWall = aWall;
 	vec4 w = modelMatrix * vec4(position, 1.0);
 	vWorld = w.xyz;
 	gl_Position = projectionMatrix * viewMatrix * w;
@@ -81,12 +91,19 @@ const POOL_FRAG = /* glsl */ `
 uniform vec3 uColor;
 uniform float uAlpha;
 varying vec2 vLocal;
+varying float vWall;
 varying vec3 vWorld;
 ${PAINT_GLSL}
 void main() {
 	float r = length(vLocal);
 	float a = uAlpha * (1.0 - smoothstep(0.0, 1.0, r));
-	a *= 1.0 + (paintWashM(vWorld.xz, paintMpp(vWorld, vec3(0.0, 1.0, 0.0))) * uPaintAmt.x * 1.2 + paintGrain(gl_FragCoord.xy) * uPaintAmt.y * 3.0) * uPaint;
+	float wash = paintWashM(vWorld.xz, paintMpp(vWorld, vec3(0.0, 1.0, 0.0)));
+	// 壁灯的竖直圆片（aWall = 1；三个顶点同值，插值后仍是 0 或 1）：自己的圆心不透明度，纸纹取竖直面。台灯光圈走上面两行，和原来逐项相同
+	if (vWall > 0.5) {
+		a = ${WALL_GLOW.alpha.toFixed(3)} * (1.0 - smoothstep(0.0, 1.0, r));
+		wash = paintWashM(vWorld.xy, paintMpp(vWorld, vec3(0.0, 0.0, 1.0)));
+	}
+	a *= 1.0 + (wash * uPaintAmt.x * 1.2 + paintGrain(gl_FragCoord.xy) * uPaintAmt.y * 3.0) * uPaint;
 	gl_FragColor = vec4(uColor, clamp(a, 0.0, 1.0));
 	#include <colorspace_fragment>
 }
@@ -115,10 +132,32 @@ function lampPoolMaterial(): THREE.ShaderMaterial {
  * 每盏台灯（asset === "lamp_brass"）脚下的光圈：合并成一个网格，不投影、不受光、不会被射线拾取。
  * 圆盘在摆放点的水平面上（y = p.y + 3 mm）；灯站在某个障碍物的顶面上时（矩形包含摆放点、高度 = p.y），
  * 圆盘的顶点被夹在该矩形里（内缩 5 mm），不会悬在台面前沿外面、也不会伸进墙里。没有台灯 → null。
+ * wallGlow = true 时每盏壁灯（asset === "sconce_wall"）再加一片竖直的圆片（WALL_GLOW），并进同一个网格（不增加绘制调用）；排排站视图里壁灯背后没有墙，不开。
  */
-export function lampPools(placements: Placement[], obstacles: Layout["obstacles"] = []): THREE.Mesh | null {
+export function lampPools(placements: Placement[], obstacles: Layout["obstacles"] = [], wallGlow = false): THREE.Mesh | null {
   const geos: THREE.BufferGeometry[] = [];
   for (const p of placements) {
+    if (wallGlow && p.asset === "sconce_wall") {
+      // 灯朝 (sin yaw, 0, cos yaw)；圆片在垂直于它的平面里：切向 t = (cos yaw, 0, −sin yaw)，另一轴是 +y。(圆心, 这一点, 下一点) 的绕向让法线朝灯的方向
+      const f = { x: Math.sin(p.yaw), z: Math.cos(p.yaw) };
+      const c = { x: p.x + f.x * WALL_GLOW.lift, y: p.y - WALL_GLOW.drop, z: p.z + f.z * WALL_GLOW.lift };
+      const at = (a: number): [number, number, number] => [c.x + WALL_GLOW.radius * Math.cos(a) * f.z, c.y + WALL_GLOW.radius * Math.sin(a), c.z - WALL_GLOW.radius * Math.cos(a) * f.x];
+      const pos: number[] = [];
+      const local: number[] = [];
+      for (let i = 0; i < POOL.sides; i++) {
+        const a0 = (2 * Math.PI * i) / POOL.sides;
+        const a1 = (2 * Math.PI * (i + 1)) / POOL.sides;
+        pos.push(c.x, c.y, c.z, ...at(a0), ...at(a1));
+        local.push(0, 0, Math.cos(a0), Math.sin(a0), Math.cos(a1), Math.sin(a1));
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute("normal", new THREE.Float32BufferAttribute(new Array(pos.length / 3).fill(0).flatMap(() => [f.x, 0, f.z]), 3));
+      g.setAttribute("aLocal", new THREE.Float32BufferAttribute(local, 2));
+      g.setAttribute("aWall", new THREE.Float32BufferAttribute(new Array(pos.length / 3).fill(1), 1));
+      geos.push(g);
+      continue;
+    }
     if (p.asset !== "lamp_brass") continue;
     const surface = obstacles.find((o) => Math.abs(o.height - p.y) < 1e-6 && p.x >= o.rect.x0 && p.x <= o.rect.x1 && p.z >= o.rect.z0 && p.z <= o.rect.z1)?.rect;
     const clampX = (x: number) => (surface ? Math.min(surface.x1 - POOL.edgeInset, Math.max(surface.x0 + POOL.edgeInset, x)) : x);
@@ -145,6 +184,7 @@ export function lampPools(placements: Placement[], obstacles: Layout["obstacles"
     g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute("normal", new THREE.Float32BufferAttribute(new Array(pos.length / 3).fill(0).flatMap(() => [0, 1, 0]), 3));
     g.setAttribute("aLocal", new THREE.Float32BufferAttribute(local, 2));
+    g.setAttribute("aWall", new THREE.Float32BufferAttribute(new Array(pos.length / 3).fill(0), 1));
     geos.push(g);
   }
   if (!geos.length) return null;
