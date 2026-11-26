@@ -274,6 +274,17 @@ describe("M2b library decor and the sea-view rules", () => {
     const centred: Decor = { id: "lamp-centred", asset: "lamp_brass", pos: { x: (t.x0 + t.x1) / 2, z: (t.z0 + t.z1) / 2 }, y: DIMS.tableHeight, yaw: 0 };
     expect(tooClose([centred]).length).toBeGreaterThan(0);
   });
+
+  it("sea view 3: on the long tables anything taller than 0.25 m sits at a table end (|x - table centre| >= 1.5), out of the middle seats' view of the sea", () => {
+    // 灯放在中段（中心 ∓ 0.6）时离座位 1.12 m，过得了上一条，却在朝海座位正前方 32° 处挡掉约五分之一宽的海平线（547df3d 修的就是这个）
+    for (const id of ["table-a", "table-b"]) {
+      const t = ob(id).rect;
+      const cx = (t.x0 + t.x1) / 2;
+      const tall = items.filter((d) => tallness(d) > 0.25 && d.pos.x > t.x0 && d.pos.x < t.x1 && d.pos.z > t.z0 && d.pos.z < t.z1);
+      expect(tall.length, id).toBeGreaterThanOrEqual(1);
+      for (const d of tall) expect(Math.abs(d.pos.x - cx), d.id).toBeGreaterThanOrEqual(1.5);
+    }
+  });
 });
 
 // 6. 装饰物不能挡住灯光门的场景探针（否则门会悄悄去量窗帘或台灯：southPier 探针就是这样失效后撤掉的）

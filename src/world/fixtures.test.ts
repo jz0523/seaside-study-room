@@ -6,7 +6,7 @@ describe("fixtures", () => {
   it("pins the documented pick radii", () => {
     expect(FIXTURES.chair.pickRadius).toBe(0.35);
     expect(FIXTURES.chairLow.pickRadius).toBe(0.35);
-    expect(FIXTURES.armchair.pickRadius).toBe(0.35);
+    expect(FIXTURES.armchair.pickRadius).toBe(0.52); // 盖住真模型的半对角 0.507（椅背、扶手外侧也点得中）
     expect(FIXTURES.stool.pickRadius).toBe(0.35);
     expect(FIXTURES.bean.pickRadius).toBe(0.5);
     expect(FIXTURES.sofa.pickRadius).toBe(0.75);

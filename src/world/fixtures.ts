@@ -13,7 +13,9 @@ export type FixtureInfo = {
 export const FIXTURES: Record<Fixture, FixtureInfo> = {
   chair: { pickRadius: 0.35, ownChair: true, ringAt: "seat" },
   chairLow: { pickRadius: 0.35, ownChair: true, ringAt: "seat" },
-  armchair: { pickRadius: 0.35, ownChair: true, ringAt: "seat" },
+  // 扶手椅的真模型半宽 0.36、半深 0.357（半对角 0.507）：0.35 时椅背和扶手的外侧面全在半径之外，从背后走过来点不中。
+  // 0.52 盖住整件；边桌最近点离座位 0.7 m，相邻扶手椅相距 1.41 m 且取最近的座位，不会误选。
+  armchair: { pickRadius: 0.52, ownChair: true, ringAt: "seat" },
   stool: { pickRadius: 0.35, ownChair: true, ringAt: "seat" },
   bean: { pickRadius: 0.5, ownChair: false, ringAt: "approach" },
   sofa: { pickRadius: 0.75, ownChair: false, ringAt: "approach" },
