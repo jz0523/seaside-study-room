@@ -653,7 +653,7 @@ const FRAG_BODY = /* glsl */ `
 	float celPz = abs(celVgx.z) + abs(celVgy.z);
 	float celPx = abs(celVgx.x) + abs(celVgy.x);
 	float celSeam = celLineCov(celZ, uPlank.x, uPlank.y, celPz) * celBU;
-	float celOff = fract(sin(celRow * 12.9898) * 43758.5453) * uPlank.z;
+	float celOff = paintHash(vec2(celRow, 61.7)) * uPlank.z; // 每行的端缝错开多少：只用 fract 和乘加的哈希（原来是 sin 哈希，行号一大各显卡算出的 sin 不一致）
 	float celJoint = celLineCov(vCelWorld.x + celOff, uPlank.z, uPlank.y, celPx) * celBU;
 	float celNear = 1.0 - smoothstep(uPlankFade.x, uPlankFade.y, distance(cameraPosition, vCelWorld));
 	// 每块板（行 × 端缝分段）自己的色调：向本槽位的 lit 或 deep 色混合 0–tone；再画 2–4 条沿板长的细笔触，最后加板缝
@@ -703,7 +703,7 @@ const FRAG_BODY = /* glsl */ `
 	#ifdef CEL_BOARD_UP
 	celStroke *= smoothstep(0.8, 1.8, ${COUNTER_BOARD.widthM.toFixed(3)} / max(paintMpp(vCelWorld, celN), 1e-5)) * uBoardK.y * celBU * celFar; // 台面：解析式的像素足迹（不用屏幕导数）
 	#else
-	celStroke *= smoothstep(0.8, 1.8, ${PLANK_BOARD.widthM.toFixed(3)} / max(fwidth(vCelWorld.z), 1e-5));
+	celStroke *= smoothstep(0.8, 1.8, ${PLANK_BOARD.widthM.toFixed(3)} / max(celPz, 1e-5)); // 地板 / 露台板：celPz 就是上面给板缝算的"一个像素在 z 方向走多少米"，解析式，与屏幕导数量到的是同一个量（|ddx| + |ddy|），但不用屏幕导数
 	#endif
 	vec3 celNextP = mix(mix(celCol, uDeep * diffuseColor.rgb, celAmb), uShade * diffuseColor.rgb, celSun);
 	celCol = mix(celCol, celNextP, celStroke * ${PLANK_BOARD.amount.toFixed(2)} * uPaint);
@@ -830,7 +830,7 @@ function build(slot: SlotName, variant: CelVariant, map: THREE.Texture | null): 
     shader.fragmentShader = injectFragment(shader.fragmentShader);
   };
   // 注入的源码对所有水彩材质都一样（defines 已经在 three 自己的缓存键里）；改了注入内容要改这个版本号。
-  m.customProgramCacheKey = () => "cel-v20";
+  m.customProgramCacheKey = () => "cel-v21";
   return m;
 }
 

@@ -131,14 +131,19 @@ describe("cel material", () => {
     expect(planks).toContain("vec2 celBoard = vec2(celRow, floor((vCelWorld.x + celOff) / uPlank.z));");
     expect(planks).toContain("(celTone > 0.0 ? uLit : uDeep) * diffuseColor.rgb, abs(celTone) * " + PLANK_BOARD.tone.toFixed(2) + " * uPaint");
     expect(planks).toContain("2.0 + floor(paintHash(celBoard + 9.1) * 3.0)"); // 2-4 条
-    expect(planks).toContain("fwidth(vCelWorld.z)"); // 按屏幕宽度淡出
+    // 按屏幕宽度淡出：用给板缝算的解析像素足迹 celPz（z 方向每像素多少米，由 PAINT_PIXEL_ANGLE 和视线算出），不用屏幕导数
+    expect(planks).toContain(`smoothstep(0.8, 1.8, ${PLANK_BOARD.widthM.toFixed(3)} / max(celPz, 1e-5))`);
+    expect(planks).toContain("float celPz = abs(celVgx.z) + abs(celVgy.z);");
+    expect(planks).not.toContain("fwidth");
+    // 每行端缝的偏移：paintHash（只用 fract 和乘加），不是 sin 哈希
+    expect(planks).toContain("float celOff = paintHash(vec2(celRow, 61.7)) * uPlank.z;");
     expect(planks).toContain("celStroke * " + PLANK_BOARD.amount.toFixed(2) + " * uPaint");
     expect(out).toContain("#if defined(CEL_WOOD) && !defined(CEL_PLANKS)"); // 旧的宽木纹只留给非地板木头
     expect(PLANK_BOARD.tone).toBeGreaterThanOrEqual(0.12);
     expect(PLANK_BOARD.halfMax).toBeLessThan(0.2);
   });
-  it("the program cache key was bumped for the injected source (cel-v20)", () => {
-    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v20");
+  it("the program cache key was bumped for the injected source (cel-v21)", () => {
+    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v21");
   });
   it("separates the shadow fraction from N·L: shadow edge = smoothstep(0.15, 0.85, key / N·L), terminator = smoothstep(0.02, 0.12, N·L), never a threshold on the product", () => {
     const out = injectFragment(FRAG);

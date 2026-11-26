@@ -36,8 +36,7 @@ URL 参数：
 - 灯只存在于 `src/env/`（只有一盏太阳，只负责决定哪里受光），别处不要创建灯。
 - 颜色只存在于 `src/env/palette.ts`：每个材质槽位有 lit / shade / deep 三个颜色。要调亮度或色调就改调色板，不要加灯。
 - 资产没有贴图：颜色通过材质名 `pal.<槽位>` 取自调色板；会投影的零件最薄 2 cm、零件互相插入至少 2 cm（`blender/README.md`）。
-- 新写的着色器代码不许用屏幕导数（`dFdx` / `dFdy` / `fwidth`）和 `sin` 哈希（`fract(sin(x) * 43758.5453)` 那种）：它们会让同一机位的两帧差几个像素，`gate` 的确定性检查会失败。
-  已知例外：`src/env/cel.ts` 里还剩两处——地板 / 露台板木纹笔触按屏幕宽度淡出用的 `fwidth(vCelWorld.z)`，和板端缝偏移用的 `fract(sin(celRow * 12.9898) * 43758.5453)`。最终审查实测它们目前不翻像素（4 个机位各取 60 次帧哈希，两块显卡上都只有 1 个值），M2a 的画面已验收所以没有动；M2b 的全场 critic 循环里换成解析的像素足迹（`paintMpp`）和 `paintHash`。
+- 着色器里不用屏幕导数（`dFdx` / `dFdy` / `fwidth`）和 `sin` 哈希（`fract(sin(x) * 43758.5453)` 那种）：它们会让同一机位的两帧差几个像素，`gate` 的确定性检查会失败。要"每像素多少米"就用解析的像素足迹（`paintMpp`，或板缝用的 `celPz` / `celPx`），哈希用 `paintHash`；`gl_FragCoord` 只许出现在白名单里的用途（纸纹、阴影取样圆盘的逐像素旋转）。`src/env/shaderRules.test.ts` 强制（扫 `src/` 下全部源码，新写的着色器不用登记）。
 - 绘制顺序（`renderOrder`）只存在于 `src/env/renderOrder.ts` 的 `RENDER_ORDER` 表。不透明物体从前往后画：家具等（默认的 content 档）→ 建筑细部 → 藤 → 外壳（地板、天花板、墙）→ 海和沙 → 天空；帧代价主要花在片元上，被挡住的东西不该先画。规矩：
   - 新的不透明网格默认什么都不用做（content 档，材质用 `celFor` / `celMaterial`）：家具、摆件、墙上的装饰都在这一档，和墙、墙裙深度相等时总是它们赢。
   - 只有"大面积、多半被挡住"的东西才进推迟档：加进 `buildArchitecture` / `buildShell` / `buildVines` 现有的合并流程（那里已经调用 `deferToTier`），材质用 `celDeferredFor` / `celDeferredMaterial`。不要在别处对同一档再调一次 `deferToTier`。
