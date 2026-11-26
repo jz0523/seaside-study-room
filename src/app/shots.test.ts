@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { DIMS, LAYOUT, seatById } from "../layout";
 import { buildNav, isFree } from "../nav/nav";
 import { projectToFrame } from "./probes";
-import { AVATAR_CLOSE, AVATAR_SHOT_NAMES, SHOT_NAMES, avatarShotPose, isShotName, shotPose } from "./shots";
+import { SHOT_NAMES, shotPose } from "./shots";
 
 const wallNav = buildNav(LAYOUT, { radius: 0.2, wallsOnly: true });
 
@@ -123,32 +123,4 @@ test("the bookshelf shot stands in the walkable aisle between the long tables an
   const sconces = LAYOUT.decor.filter((d) => d.asset === "sconce_wall");
   expect(sconces.filter((d) => { const n = projectToFrame(p, { x: d.pos.x, y: d.y, z: d.pos.z }); return Math.abs(n.x) < 0.95 && Math.abs(n.y) < 0.95; }).length, "sconces in frame").toBeGreaterThanOrEqual(1);
   inFrame({ x: tableA.rect.x1 - 0.2, y: tableA.height, z: (tableA.rect.z0 + tableA.rect.z1) / 2 }, "east end of table-a");
-});
-
-test("the avatar close shot (M3, ?avatar=a / b only) is not one of the regular shots; it looks at the avatar on the spawn point from its front-left, 2.2 m away at 1.1 m, inside the library, with the avatar right of centre and the south window wall in the left half of the frame", () => {
-  expect([...AVATAR_SHOT_NAMES]).toEqual(["avatar-close"]);
-  for (const n of AVATAR_SHOT_NAMES) expect(isShotName(n)).toBe(false); // 默认的截图流程（__shotNames）不含它
-  const p = avatarShotPose("avatar-close", LAYOUT);
-  const { pos, yaw } = LAYOUT.spawn;
-  const lib = LAYOUT.rooms.find((r) => r.id === "library")!.rect;
-  expect(p.pos.x > lib.x0 && p.pos.x < lib.x1 && p.pos.z > lib.z0 && p.pos.z < lib.z1).toBe(true);
-  expect(isFree(wallNav, p.pos.x, p.pos.z)).toBe(true);
-  expect(Math.hypot(p.pos.x - pos.x, p.pos.z - pos.z)).toBeCloseTo(AVATAR_CLOSE.dist, 9);
-  expect(AVATAR_CLOSE.dist).toBe(2.2);
-  expect(p.pos.y).toBe(1.1);
-  // 在小人的前方（朝向与它的正面夹角 30°–45°：四分之三正面）
-  const to = { x: (p.pos.x - pos.x) / AVATAR_CLOSE.dist, z: (p.pos.z - pos.z) / AVATAR_CLOSE.dist };
-  const cos = to.x * Math.sin(yaw) + to.z * Math.cos(yaw);
-  expect(cos).toBeGreaterThan(Math.cos((45 * Math.PI) / 180));
-  expect(cos).toBeLessThan(Math.cos((30 * Math.PI) / 180));
-  const head = projectToFrame(p, { x: pos.x, y: DIMS.avatarHeight - 0.25, z: pos.z });
-  const feet = projectToFrame(p, { x: pos.x, y: 0, z: pos.z });
-  expect(head.x).toBeGreaterThan(0.05);
-  expect(head.x).toBeLessThan(0.5);
-  expect(head.y).toBeLessThan(0.9);
-  expect(feet.y).toBeGreaterThan(-0.9);
-  // 南墙（z = 房间的 z1）上、出生点以西 1 m 的一点（窗台以上）落在画面左半边
-  const win = projectToFrame(p, { x: pos.x - 1.0, y: 1.6, z: lib.z1 });
-  expect(win.x).toBeLessThan(-0.2);
-  expect(win.x).toBeGreaterThan(-1);
 });

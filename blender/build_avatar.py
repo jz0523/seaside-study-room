@@ -1,71 +1,106 @@
-"""M3 第一步：小人底模的两个候选（avatar_a：2.5 头身；avatar_b：3 头身）和一件共用的临时头发 hair_short。
-由 build_furniture.py 注册成三件资产；`-- --avatar-preview` 只出这三件的转身预览图（blender/out/preview/avatar_*.png）。
+"""M3 批次 A：小人的底模（定稿）、骨骼和蒙皮 → public/assets/models/avatar.glb + avatar.manifest.json。
 
-做法（两个候选同一套）：身体是一个隐式曲面（lib/sdf.py）：头、躯干、四肢各是几个椭球 / 圆台胶囊，零件之间用平滑并相融，
-没有"球接圆柱"的接缝；surface nets 取出等值面，顶点投影回等值面上，再减面到预算内。
-衣服不是另一层壳：减面之后在袖口 / 衣摆 / 领口 / 裤脚 / 鞋底各切两刀（相距 CUT 的两个平面），布料一侧的顶点沿法线外推一个厚度，
-两刀之间的那一圈窄面就立起来成了一道台阶（布的断面）；颜色按同一套分区函数分给面。
-脸（眼睛、高光、嘴、腮红）是贴着头表面的小片实体：从正前方把轮廓投到最终的网格上，前表面离皮肤 FACE_LIFT。
+用法（tools/assets.mjs --avatar 启动，见 blender/README.md 的"小人"一节）：
+  npm run assets:avatar                    完整构建、自查、导出
+  npm run assets:avatar -- -- --preview    只出预览图（blender/out/preview/avatar_turn.png、avatar_wire.png、avatar_detail_*.png、avatar_bends*.png），不导出
+  npm run assets:avatar -- -- --check      只建、只打印读数（三角面、各处边长、每个弯曲姿势的自查），不出图、不导出
+  环境变量 AVATAR_SPEC='{"tris": 3600}' 临时改尺寸表里的几项；AVATAR_DEBUG=1 多打印减面和翻面的细节
 
-坐标：Blender 的 Z 向上，小人面朝 -Y（glTF +Z），原点在两脚之间的地面上。小人自己的右手在 -X。
+做法：
+1. 身体是一个隐式曲面（lib/sdf.py）：头、脖子、躯干、四肢各是几个椭球 / 圆台胶囊，零件之间用平滑并相融；surface nets 取等值面，
+   再按一个尺寸场减面（Body.importance：关节两侧最密，头顶和躯干最疏；三角形各向同性，关节的过渡带里有几排顶点）。
+2. 衣服不是另一层壳：在袖口 / 衣摆 / 领口 / 裤脚各切一刀，分界上的顶点分成里外两份，布料的一份沿法线外推一个厚度，两份之间补一圈窄面（台阶）。
+3. 脸（眼睛、嘴、腮红、高光）是贴着头表面的小片，并进同一个网格。整个身体一个网格、一个材质，顶点色的 R 通道 = 区域（REGIONS）。
+4. 骨骼 17 根（BONES），位置从同一张尺寸表（SPEC）推出；每根骨的静止朝向在 glTF 里都是单位旋转（见 _armature），
+   所以"骨的局部旋转"在 Blender 和 three.js 里是同一组数。
+5. 蒙皮权重解析地算（Body.weights）：顶点到各组基本体（相融之前）的距离做 softmax 得到"属于哪一组"，组内再沿骨的方向分给上下两根骨；
+   每顶点最多 4 根骨、归一化。不用 Blender 的自动权重。
+6. 五个弯曲姿势（BENDS）在这里解出来（手臂用两段骨的解析 IK），写进清单；运行时的 avatar-bends 机位读同一组四元数，
+   清单里另有 Blender 算出的摆姿势后的关节位置和包围盒，测试拿它和 three.js 的结果对。
+
+坐标：Blender 的 Z 向上，小人面朝 -Y（glTF +Z），原点在两脚之间的地面上。小人自己的右手在 -X，左手（骨名带 L）在 +X。
 """
+import json
 import math
 import os
+import sys
 
-import bmesh
-import bpy
-import kit
-import numpy as np
-import sdf
-from mathutils import Vector
-from mathutils.bvhtree import BVHTree
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lib"))
+import bmesh  # noqa: E402
+import bpy  # noqa: E402
+import kit  # noqa: E402
+import numpy as np  # noqa: E402
+import sdf  # noqa: E402
+from mathutils import Matrix, Vector  # noqa: E402
+from mathutils.bvhtree import BVHTree  # noqa: E402
 
 HEIGHT = kit.DIMS["avatarHeight"]
-BASE = kit.LAYOUT["avatarBase"]      # layout.ts 的 AVATAR_BASE：a / b 的头高，hairHead = 头发建模时用的头高
-CUT = 0.002                          # 每条衣服分界切两刀，相距这么多：两刀之间的窄面立起来就是台阶
+SEAT = kit.DIMS["seatHeight"]
+TABLE = kit.DIMS["tableHeight"]
+BASE = kit.LAYOUT["avatarBase"]      # layout.ts 的 AVATAR_BASE：headHeight、armAngle
 FACE_LIFT = 0.0015                   # 脸上的小片离皮肤表面多远（高光再高一层）
-FACE_DEPTH = 0.004                   # 小片的背面埋进头里多深
 
-# 布料厚度（米）：皮肤 = 0。上衣压在裤子外面，裤脚压在鞋外面；分界处另有一点外翻（flare，按离分界的距离指数衰减）
+# 布料厚度（米）：皮肤 = 0。上衣压在裤子外面，裤脚压在鞋外面；分界处另有一点外翻（按离分界的距离指数衰减）
 T_TOP = 0.011
 T_BOTTOM = 0.005
-SOLE = 0.007                         # 鞋底比鞋帮宽出的一圈
 
-# ── 两个候选的尺寸（米）。左右对称的量只写 +X 一侧。 ──
-SPEC = {
-    # A：2.5 头身。头大、身体短圆、四肢短粗、手脚大。没有脖子：头直接坐在肩上。
-    "a": dict(
-        head=BASE["a"]["headHeight"],
-        neck=((0, 0.004, 0.765), (0, 0.0, 0.87), 0.098, 0.07), neck_k=0.05,
-        chest=((0, 0.008, 0.705), (0.118, 0.098, 0.118)),
-        belly=((0, -0.012, 0.53), (0.152, 0.130, 0.168)), torso_k=0.09,
-        shoulder=(0.112, 0.006, 0.762), arm_angle=38, arm_fwd=0.06, arm_len=0.215, arm_r=(0.055, 0.046), shoulder_k=0.045,
-        hand_at=0.29, hand_r=(0.064, 0.052, 0.042), thumb_r=0.023, hand_k=0.035,
-        hip=(0.08, 0.0, 0.40), ankle=(0.096, 0.0, 0.10), leg_r=(0.086, 0.064), hip_k=0.06, crotch_k=0.018,
-        shoe_c=(0.1, -0.04, 0.05), shoe_r=(0.07, 0.112, 0.055), toe=((0.102, -0.108, 0.048), 0.054), toe_out=9, shoe_k=0.03,
-        head_k=0.014,
-        hem=0.428, sleeve=0.118, cuff=0.112, sole=0.02,
-        tris=2950,
-    ),
-    # B：3 头身。头小一号、有一点脖子和肩线、四肢稍长稍细、手脚小一点。
-    "b": dict(
-        head=BASE["b"]["headHeight"],
-        neck=((0, 0.006, 0.84), (0, 0.0, 0.955), 0.05, 0.046), neck_k=0.025,
-        chest=((0, 0.012, 0.79), (0.108, 0.086, 0.098)),
-        yoke=((0.092, 0.006, 0.842), 0.046),
-        belly=((0, -0.012, 0.615), (0.124, 0.108, 0.148)), torso_k=0.08,
-        shoulder=(0.112, 0.006, 0.838), arm_angle=37, arm_fwd=0.05, arm_len=0.27, arm_r=(0.045, 0.036), shoulder_k=0.04,
-        hand_at=0.335, hand_r=(0.055, 0.044, 0.034), thumb_r=0.019, hand_k=0.028,
-        hip=(0.066, 0.0, 0.50), ankle=(0.08, 0.0, 0.085), leg_r=(0.07, 0.047), hip_k=0.05, crotch_k=0.015,
-        shoe_c=(0.083, -0.032, 0.041), shoe_r=(0.054, 0.09, 0.045), toe=((0.085, -0.088, 0.039), 0.042), toe_out=8, shoe_k=0.025,
-        head_k=0.012,
-        collar=(0.004, 0.058, 0.054, 0.8), hem=0.535, sleeve=0.135, cuff=0.092, sole=0.017,
-        tris=2950,
-    ),
-}
+# 顶点色 R 通道的区域编码：R = (序号 + 0.5) / 8（运行时 floor(R * 8)；src/avatar/regions.ts 是同一张表）
+REGIONS = ["skin", "top", "bottom", "shoes", "ink", "blush", "shine"]
+REGION_SLOT = {"skin": "skin", "top": "clothCream", "bottom": "clothMist", "shoes": "woodWhite", "ink": "faceInk", "blush": "blush", "shine": "ceramic"}  # 预览用的默认配色
+
+# 骨骼：名字、父骨。L = 小人自己的左手边（+X）。
+BONES = [
+    ("hips", None), ("spine", "hips"), ("chest", "spine"), ("neck", "chest"), ("head", "neck"),
+    ("upperArmL", "chest"), ("foreArmL", "upperArmL"), ("handL", "foreArmL"),
+    ("upperArmR", "chest"), ("foreArmR", "upperArmR"), ("handR", "foreArmR"),
+    ("thighL", "hips"), ("shinL", "thighL"), ("footL", "shinL"),
+    ("thighR", "hips"), ("shinR", "thighR"), ("footR", "shinR"),
+]
+BONE_INDEX = {name: i for i, (name, _) in enumerate(BONES)}
+SIDE = {1: "L", -1: "R"}
+
+# ── 尺寸表（米；左右对称的量只写 +X 一侧）。候选 B 的 3 头身骨架长度，四肢和躯干往候选 A 的圆润靠。 ──
+SPEC = dict(
+    head=BASE["headHeight"],
+    # 脖子：一根圆台，底在胸腔里、顶在头里；直径约头宽的 30 %
+    neck=((0, 0.008, 0.80), (0, 0.004, 0.955), 0.072, 0.067), neck_k=0.045,
+    chest=((0, 0.012, 0.772), (0.120, 0.097, 0.100)),
+    yoke=((0.094, 0.006, 0.822), 0.048),                 # 肩线：两肩之间一根横着的胶囊
+    belly=((0, -0.016, 0.600), (0.138, 0.122, 0.150)), torso_k=0.08,
+    butt=((0.064, 0.058, 0.500), (0.082, 0.076, 0.076)), butt_k=0.05,
+    # 手臂：肩 → 肘 → 腕两段圆台（半径：肩、肘、腕），手是比手腕略大的连指手，拇指朝前内侧
+    shoulder=(0.120, 0.006, 0.820), arm_angle=BASE["armAngle"], arm_fwd=0.05,
+    elbow_at=0.160, arm_len=0.320, arm_r=(0.054, 0.046, 0.038), shoulder_k=0.028,
+    hand_at=0.382, hand_r=(0.062, 0.052, 0.040), hand_twist=50, thumb_r=0.022, hand_k=0.03,
+    # 腿：髋 → 膝 → 踝两段圆台（半径：髋、膝、踝）；两条腿从裆下起就分开
+    hip=(0.096, 0.0, 0.490), knee=(0.099, 0.0, 0.290), ankle=(0.102, 0.0, 0.085), leg_r=(0.080, 0.062, 0.046), hip_k=0.05, crotch_k=0.012,
+    shoe_c=(0.104, -0.036, 0.047), shoe_r=(0.064, 0.104, 0.052), toe=((0.106, -0.098, 0.045), 0.050), toe_out=8, shoe_k=0.028,
+    head_k=0.014,
+    # 衣服的分界：领口（一个球：球心在脖子的轴上，球里面是露出来的皮肤）、衣摆、袖口（沿手臂量）、裤脚
+    collar=((0, 0.006, 0.905), 0.100), hem=0.525, sleeve=0.105, cuff=0.108,
+    # 躯干那串骨的关节高度、头的转轴
+    spine_z=0.600, chest_z=0.710, neck_pivot=(0, 0.008, 0.850), head_pivot=(0, 0.010, 0.940),
+    eye_x=0.185,
+    tau=0.012, tau_arm=0.016, tau_leg=0.014,        # 权重 softmax 的"温度"：过渡带约 ±3 τ
+    blend=dict(elbow=0.04, knee=0.05),   # 肘、膝两侧各多宽的过渡带（沿骨的方向）
+    # 减面：目标三角面数，和各处"留多密"的相对值（Body.importance；边长大致和它成反比）
+    tris=3800, keep_factor=1.0, keep=dict(joint=0.9, hand=0.7, limb=0.7, foot=0.55, torso=0.5, face=0.42, head=0.3),
+)
+if os.environ.get("AVATAR_SPEC"):   # 调参用：环境变量 AVATAR_SPEC 是一段 JSON，临时改尺寸表里的几项，不用改文件
+    SPEC.update(json.loads(os.environ["AVATAR_SPEC"]))
 
 
-# ───────────── 头（两个候选同一个形，只按头高缩放；头发按它建模） ─────────────
+def _unit(v):
+    v = np.asarray(v, float)
+    return v / np.linalg.norm(v)
+
+
+def _smoothstep(a, b, x):
+    t = np.clip((x - a) / (b - a), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+# ───────────── 头（发型按它建模） ─────────────
 
 def head_fn(h, chin):
     """头：略扁的圆（宽 ≥ 高）。颅顶一个椭球、下半张脸一个更宽更矮的椭球，两团脸颊，两只融进去的小耳朵。h = 头高，chin = 下巴的 z。"""
@@ -84,7 +119,7 @@ def head_fn(h, chin):
 # ───────────── 身体 ─────────────
 
 class Body:
-    """一个候选的距离场和分区函数。"""
+    """距离场、衣服分区、骨骼的关节位置和蒙皮权重：全部出自 SPEC 这一张表。"""
 
     def __init__(self, s):
         self.s = s
@@ -92,43 +127,70 @@ class Body:
         self.chin = HEIGHT - self.h
         self.head = head_fn(self.h, self.chin)
         a = math.radians(s["arm_angle"])
-        self.arm_dir = {}
+        self.arm_dir, self.hand_frame, self.sh, self.el, self.wr, self.hip, self.knee, self.ankle, self.leg_dir = {}, {}, {}, {}, {}, {}, {}, {}, {}
+        fwd = np.array([0.0, -1.0, 0.0])
         for sx in (-1, 1):
-            d = np.array([sx * math.sin(a), -s["arm_fwd"], -math.cos(a)])
-            self.arm_dir[sx] = d / np.linalg.norm(d)
+            d = _unit([sx * math.sin(a), -s["arm_fwd"], -math.cos(a)])
+            self.arm_dir[sx] = d
+            self.sh[sx] = np.array(self._mirror(s["shoulder"], sx))
+            self.el[sx] = self.sh[sx] + d * s["elbow_at"]
+            self.wr[sx] = self.sh[sx] + d * s["arm_len"]
+            # 手的局部轴：d 沿手臂，f 朝前，o 朝身体外侧；手掌绕手臂转 hand_twist 度（0 = 掌心贴大腿、拇指朝前；90 = 掌心朝后、拇指朝内）
+            f = _unit(fwd - (fwd @ d) * d)
+            o = np.array([float(sx), 0.0, 0.0])
+            o = _unit(o - (o @ d) * d - (o @ f) * f)
+            tw = math.radians(s["hand_twist"])
+            w = f * math.cos(tw) - o * math.sin(tw)        # 手掌宽的方向（拇指一侧）
+            nrm = -o * math.cos(tw) - f * math.sin(tw)     # 掌心的朝向
+            self.hand_frame[sx] = (w, nrm)
+            self.hip[sx] = np.array(self._mirror(s["hip"], sx))
+            self.knee[sx] = np.array(self._mirror(s["knee"], sx))
+            self.ankle[sx] = np.array(self._mirror(s["ankle"], sx))
+            self.leg_dir[sx] = _unit(self.knee[sx] - self.hip[sx])
+        self.thigh_len = float(np.linalg.norm(self.knee[1] - self.hip[1]))
 
     def _mirror(self, c, sx):
         return (sx * c[0], c[1], c[2])
 
-    def torso(self, p):
+    # ── 各组基本体（相融之前） ──
+    def neck(self, p):
+        na, nb, r1, r2 = self.s["neck"]
+        return sdf.round_cone(p, na, nb, r1, r2)
+
+    def core(self, p):
+        """躯干（不含脖子）：胸、肚子、肩线、两瓣臀。"""
         s = self.s
         d = sdf.smin(sdf.ellipsoid(p, *s["chest"]), sdf.ellipsoid(p, *s["belly"]), s["torso_k"])
-        if "yoke" in s:  # 肩线：两肩之间一根横着的胶囊
-            (yx, yy, yz), yr = s["yoke"]
-            d = sdf.smin(d, sdf.round_cone(p, (-yx, yy, yz), (yx, yy, yz), yr, yr), 0.04)
-        na, nb, r1, r2 = s["neck"]
-        return sdf.smin(d, sdf.round_cone(p, na, nb, r1, r2), s["neck_k"])
+        (yx, yy, yz), yr = s["yoke"]
+        d = sdf.smin(d, sdf.round_cone(p, (-yx, yy, yz), (yx, yy, yz), yr, yr), 0.04)
+        bc, br = s["butt"]
+        for sx in (-1, 1):
+            d = sdf.smin(d, sdf.ellipsoid(p, self._mirror(bc, sx), br), s["butt_k"])
+        return d
+
+    def torso(self, p):
+        return sdf.smin(self.core(p), self.neck(p), self.s["neck_k"])
 
     def arm(self, p, sx):
         s = self.s
-        sh = np.array(self._mirror(s["shoulder"], sx))
         d = self.arm_dir[sx]
-        out = sdf.round_cone(p, sh, sh + d * s["arm_len"], *s["arm_r"])
-        # 连指手套：一个压扁的椭球（长轴沿手臂，扁的方向在身体的左右平面里：掌心朝大腿）+ 朝前的拇指小凸起
-        fwd = np.array([0.0, -1.0, 0.0])
-        w = fwd - (fwd @ d) * d
-        w /= np.linalg.norm(w)
-        t = np.cross(d, w)
-        rot = np.stack([d, w, t], axis=1)
-        hc = sh + d * s["hand_at"]
+        r0, r1, r2 = s["arm_r"]
+        out = np.minimum(sdf.round_cone(p, self.sh[sx], self.el[sx], r0, r1), sdf.round_cone(p, self.el[sx], self.wr[sx], r1, r2))
+        w, nrm = self.hand_frame[sx]
+        rot = np.stack([d, w, nrm], axis=1)
+        hc = self.sh[sx] + d * s["hand_at"]
         ra, rw, rt = s["hand_r"]
         out = sdf.smin(out, sdf.ellipsoid(p, hc, (ra, rw, rt), rot), s["hand_k"])
-        out = sdf.smin(out, sdf.sphere(p, hc + w * (rw * 0.9) - d * (ra * 0.3), s["thumb_r"]), s["thumb_r"] * 0.9)
-        return out
+        # 拇指：手掌宽的一侧斜着伸出去的一小段圆台
+        tr = s["thumb_r"]
+        ta = hc - d * (ra * 0.40) + w * (rw * 0.55)
+        tb = hc + d * (ra * 0.10) + w * (rw * 1.02)
+        return sdf.smin(out, sdf.round_cone(p, ta, tb, tr, tr * 0.86), 0.012)
 
     def leg(self, p, sx):
         s = self.s
-        out = sdf.round_cone(p, self._mirror(s["hip"], sx), self._mirror(s["ankle"], sx), *s["leg_r"])
+        r0, r1, r2 = s["leg_r"]
+        out = np.minimum(sdf.round_cone(p, self.hip[sx], self.knee[sx], r0, r1), sdf.round_cone(p, self.knee[sx], self.ankle[sx], r1, r2))
         rot = sdf.rot_xyz(0, 0, -sx * s["toe_out"])
         c = np.array(self._mirror(s["shoe_c"], sx))
         shoe = sdf.ellipsoid(p, c, s["shoe_r"], rot)
@@ -141,7 +203,7 @@ class Body:
         return sdf.smin(self.leg(p, -1), self.leg(p, 1), self.s["crotch_k"])
 
     def trunk(self, p):
-        """躯干 + 腿（分区时算一组）。"""
+        """躯干 + 腿（衣服分区时算一组）。"""
         return sdf.smin(self.torso(p), self.lower(p), self.s["hip_k"])
 
     def open(self, p):
@@ -154,27 +216,25 @@ class Body:
     def solid(self, p):
         return np.maximum(self.open(p), -p[:, 2])  # 鞋底是平的，踩在 z = 0 上
 
-    # ── 分区 ──
+    # ── 衣服分区 ──
     def group(self, p):
         """每个点属于哪一组：0 头，1 躯干和腿，2 / 3 = -X / +X 的手臂。按到各组（相融之前）的距离最近的算。"""
         return np.argmin(np.stack([self.head(p), self.trunk(p), self.arm(p, -1), self.arm(p, 1)]), axis=0)
 
     def collar_depth(self, p):
-        """到领口线的（近似）距离，> 0 = 上衣一侧。
-        有 collar（B）：领口是绕脖子的一个竖直椭圆柱面（中心 y0、半轴 ax / ay，只在 z_min 以上）和肩膀的交线——肩顶的面近乎水平，用平面去切会切出一条乱线，柱面切出来是一个干净的圈。
-        没有（A：没有脖子）：领口就是头和躯干相接的那道沟（到两者距离相等的面），上衣一直顶到头底下。"""
-        c = self.s.get("collar")
-        if c is None:
-            return (self.head(p) - self.trunk(p)) * 0.5
-        y0, ax, ay, z_min = c
-        rho = np.sqrt((p[:, 0] / ax) ** 2 + ((p[:, 1] - y0) / ay) ** 2)
-        return np.where(p[:, 2] < z_min, 1.0, (rho - 1.0) * min(ax, ay))  # 柱面只在肩膀以上算数（它往下还会穿过裆部）
+        """到领口线的距离，> 0 = 上衣一侧。领口是一个球和肩膀的交线：肩顶近乎水平、前胸和后背又很陡，用平面或竖直的柱面去切都会有一段切得很斜、切出锯齿；球面和这几处都是斜着相交的，交线是一个干净的圈。"""
+        c, r = self.s["collar"]
+        q = p - np.asarray(c, p.dtype)
+        return np.sqrt((q * q).sum(axis=1)) - r
 
     def arm_s(self, p, sx):
-        return (p - np.array(self._mirror(self.s["shoulder"], sx))) @ self.arm_dir[sx]
+        return (p - self.sh[sx]) @ self.arm_dir[sx]
+
+    def leg_s(self, p, sx):
+        return (p - self.hip[sx]) @ self.leg_dir[sx]
 
     def region(self, p):
-        """面的材质分区：0 皮肤，1 上衣，2 裤子，3 鞋。"""
+        """面的区域（REGIONS 的序号）：0 皮肤，1 上衣，2 裤子，3 鞋。"""
         s = self.s
         g = self.group(p)
         z = p[:, 2]
@@ -187,35 +247,137 @@ class Body:
             out[(g == gi) & (self.arm_s(p, sx) < s["sleeve"])] = 1
         return out
 
-    def strips(self, p):
-        """每条分界一行：点是否夹在这条分界的两刀之间（含两刀上）。三个顶点同在一行里为真的面 = 台阶面。"""
+    def cloth(self, p, r):
+        """区域 r 的布在 p 处有多厚（沿法线外推多少）。皮肤和鞋 = 0；上衣压在裤子外面，裤脚压在鞋外面，分界处另有一点外翻；
+        领口薄一些（领口线落在脖子根的凹沟里，外推得多会自己折进去）。"""
         s = self.s
-        g = self.group(p)
         z = p[:, 2]
-        e = 3e-4
-        band = lambda d: (d > -e) & (d < CUT + e)  # noqa: E731
-        rows = [band(self.collar_depth(p)) & (g <= 1), band(z - s["hem"]) & (g == 1), band(z - s["cuff"]) & (g == 1), band(s["sole"] - z)]
-        for gi, sx in ((2, -1), (3, 1)):
-            rows.append(band(s["sleeve"] - self.arm_s(p, sx)) & (g == gi))
-        return np.array(rows)
+        if r == 1:
+            g = self.group(p)
+            t = T_TOP + 0.005 * np.exp(-np.maximum(z - s["hem"], 0) / 0.04)
+            t = np.minimum(t, 0.005 + 0.006 * _smoothstep(0.0, 0.035, self.collar_depth(p)))
+            for gi, sx in ((2, -1), (3, 1)):
+                d = s["sleeve"] - self.arm_s(p, sx)
+                t = np.where(g == gi, T_TOP + 0.004 * np.exp(-np.maximum(d, 0) / 0.03), t)
+            return t
+        if r == 2:
+            return T_BOTTOM + 0.003 * np.exp(-np.maximum(z - s["cuff"], 0) / 0.045)
+        return np.zeros(len(p))
 
-    def thickness(self, p):
-        """每个顶点沿法线外推多少（布料厚度；分界处在 CUT 的宽度里从一侧的厚度升到另一侧）。"""
+    # ── 骨骼 ──
+    def joints(self):
+        """每根骨的关节（骨头的起点）在绑定姿势里的位置（Blender 坐标）。"""
         s = self.s
-        g = self.group(p)
-        z = p[:, 2]
-        ramp = lambda x: np.clip(x / CUT, 0.0, 1.0)  # noqa: E731
-        t = np.zeros(len(p))
-        body = g == 1
-        top = (T_TOP + 0.005 * np.exp(-np.maximum(z - s["hem"], 0) / 0.04)) * ramp(self.collar_depth(p))
-        bottom = (T_BOTTOM + 0.008 * np.exp(-np.maximum(z - s["cuff"], 0) / 0.045)) * ramp(z - s["cuff"])
-        t[body] = (bottom + (top - bottom) * ramp(z - s["hem"]))[body]
-        for gi, sx in ((2, -1), (3, 1)):
-            d = s["sleeve"] - self.arm_s(p, sx)
-            sleeve = (T_TOP + 0.005 * np.exp(-np.maximum(d, 0) / 0.03)) * ramp(d)
-            t[g == gi] = sleeve[g == gi]
-        return t
+        j = {
+            "hips": np.array([0.0, 0.0, s["hip"][2]]),
+            "spine": np.array([0.0, 0.0, s["spine_z"]]),
+            "chest": np.array([0.0, 0.004, s["chest_z"]]),
+            "neck": np.array(s["neck_pivot"], float),
+            "head": np.array(s["head_pivot"], float),
+        }
+        for sx, tag in SIDE.items():
+            j["upperArm" + tag] = self.sh[sx]
+            j["foreArm" + tag] = self.el[sx]
+            j["hand" + tag] = self.wr[sx]
+            j["thigh" + tag] = self.hip[sx]
+            j["shin" + tag] = self.knee[sx]
+            j["foot" + tag] = self.ankle[sx]
+        return j
 
+    def importance(self, p):
+        """减面的尺寸场：每个顶点 0–1 的"留多密"（SPEC 的 keep_*）。减到最后边长大致和它成反比：关节两侧最密（弯的时候过渡带里要有几排顶点），
+        手脚和四肢次之，躯干再疏一些，头是一个大而平缓的曲面，最疏；耳朵和脸颊（脸上的小片要贴着它）比头顶密一档。"""
+        s = self.s
+        z = p[:, 2]
+        k = s["keep"]
+        out = np.full(len(p), k["torso"])
+        tor = self.torso(p)
+        head = self.head(p) < np.minimum(self.trunk(p), 0.02)
+        out[head] = k["head"]
+        hz = (z - self.chin) / self.h
+        out[head & (p[:, 1] < -0.05) & (hz > 0.1) & (hz < 0.7)] = k["face"]
+        out[head & (np.abs(p[:, 0]) > 0.44 * self.h) & (hz > 0.25) & (hz < 0.55)] = k["joint"]    # 耳朵
+        for sx in (-1, 1):
+            da, dl = self.arm(p, sx), self.leg(p, sx)
+            t = self.arm_s(p, sx)
+            arm = da < 0.012
+            out[arm] = np.maximum(out[arm], k["limb"])
+            out[arm & (np.abs(t - s["elbow_at"]) < s["blend"]["elbow"] + 0.01)] = k["joint"]
+            out[arm & (t > s["arm_len"] - 0.03)] = k["hand"]
+            sh = (np.abs(da - tor) < 0.03) & (z > s["shoulder"][2] - 0.14)
+            out[sh] = np.maximum(out[sh], k["joint"])                    # 肩和腋下
+            leg = dl < 0.012
+            ls = self.leg_s(p, sx)
+            out[leg] = np.maximum(out[leg], k["limb"])
+            out[leg & (np.abs(ls - self.thigh_len) < s["blend"]["knee"] + 0.01)] = k["joint"]
+            out[leg & (z < s["cuff"] + 0.02)] = k["foot"]
+            hipzone = (np.abs(dl - tor) < 0.035) & (z < s["hem"] + 0.02) & (z > s["hip"][2] - 0.12)
+            out[hipzone] = np.maximum(out[hipzone], k["joint"])          # 髋
+        nk = (self.neck(p) < 0.02) & (z > s["neck_pivot"][2]) & (z < self.chin + 0.02)
+        out[nk] = np.maximum(out[nk], k["limb"])
+        return out
+
+    def weights(self, p):
+        """蒙皮权重（N × 骨数，每行和为 1，没有 4 根的上限——那一步在 _top4）。p 是外推衣服之前、落在等值面上的位置。
+        第一步，分组：到头 / 脖子 / 躯干 / 左右臂 / 左右腿各组基本体的距离 d → exp(-d / τ) 归一化（softmax）。贴着某一组表面的点 d ≈ 0，
+        离它 3 τ 远的点只剩约 5 %：分界落在两组之间的那道沟上，过渡带约 ±3–4 cm。腿另乘两个限制：左右各管各的一半（两腿不串权重）、
+        衣摆以上不归腿（大腿根的球头有一半在衣摆上面，跟着大腿转的话衣摆会被拧走）。
+        第二步，组内沿骨的方向分给一串骨：躯干按高度分给 hips / spine / chest，手臂按沿臂的距离分给上臂 / 前臂 / 手，腿分给大腿 / 小腿 / 脚。"""
+        s = self.s
+        x, z = p[:, 0], p[:, 2]
+        tau = s["tau"]
+        e = {
+            "head": np.exp(-self.head(p) / tau),
+            "neck": np.exp(-self.neck(p) / tau),
+            "core": np.exp(-self.core(p) / tau),
+        }
+        for sx, tag in SIDE.items():
+            e["arm" + tag] = np.exp(-self.arm(p, sx) / s["tau_arm"])
+            e["leg" + tag] = np.exp(-self.leg(p, sx) / s["tau_leg"]) * _smoothstep(-0.012, 0.012, sx * x)   # 左右各管各的一半：这是去掉一个竞争者，乘在归一化之前
+        total = sum(e.values())
+        m = {k: v / total for k, v in e.items()}
+        # 下面两个限制是在归一化之后做的（把一部分份额让给躯干），不是去乘 softmax 的输入：离躯干远的点上躯干的份额本来就接近 0，乘输入等于没限制，权重会在限制的边上突变
+        def give(name, keep):
+            m["core"] = m["core"] + m[name] * (1.0 - keep)
+            m[name] = m[name] * keep
+        give("neck", _smoothstep(s["neck_pivot"][2] - 0.035, s["neck_pivot"][2] + 0.015, z))
+        for sx, tag in SIDE.items():
+            give("leg" + tag, 1.0 - _smoothstep(s["hem"] - 0.07, s["hem"] - 0.005, z))
+        w = np.zeros((len(p), len(BONES)))
+        chest = _smoothstep(s["chest_z"] - 0.05, s["chest_z"] + 0.05, z)
+        low = 1.0 - _smoothstep(s["spine_z"] - 0.05, s["spine_z"] + 0.05, z)
+        w[:, BONE_INDEX["hips"]] = m["core"] * low
+        w[:, BONE_INDEX["chest"]] = m["core"] * chest
+        w[:, BONE_INDEX["spine"]] = m["core"] * (1.0 - low - chest)
+        w[:, BONE_INDEX["neck"]] = m["neck"]
+        w[:, BONE_INDEX["head"]] = m["head"]
+        for sx, tag in SIDE.items():
+            t = self.arm_s(p, sx)
+            fore = _smoothstep(s["elbow_at"] - s["blend"]["elbow"], s["elbow_at"] + s["blend"]["elbow"], t)
+            hand = _smoothstep(s["arm_len"] - 0.025, s["arm_len"] + 0.02, t)
+            w[:, BONE_INDEX["upperArm" + tag]] = m["arm" + tag] * (1.0 - fore)
+            w[:, BONE_INDEX["foreArm" + tag]] = m["arm" + tag] * fore * (1.0 - hand)
+            w[:, BONE_INDEX["hand" + tag]] = m["arm" + tag] * fore * hand
+            ls = self.leg_s(p, sx)
+            shin = _smoothstep(self.thigh_len - s["blend"]["knee"], self.thigh_len + s["blend"]["knee"], ls)
+            foot = 1.0 - _smoothstep(s["ankle"][2] - 0.012, s["ankle"][2] + 0.02, z)
+            w[:, BONE_INDEX["thigh" + tag]] = m["leg" + tag] * (1.0 - shin)
+            w[:, BONE_INDEX["shin" + tag]] = m["leg" + tag] * shin * (1.0 - foot)
+            w[:, BONE_INDEX["foot" + tag]] = m["leg" + tag] * shin * foot
+        return w
+
+
+def _top4(w):
+    """每个顶点只留最大的 4 个权重，再归一化。返回 (N × 骨数) 的稀疏权重。"""
+    out = np.zeros_like(w)
+    idx = np.argsort(-w, axis=1)[:, :4]
+    rows = np.arange(len(w))[:, None]
+    out[rows, idx] = w[rows, idx]
+    out[out < 0.004] = 0.0
+    return out / out.sum(axis=1, keepdims=True)
+
+
+# ───────────── 取面、减面、切线 ─────────────
 
 def _mesh_from(verts, faces, name):
     mesh = bpy.data.meshes.new(name)
@@ -226,17 +388,27 @@ def _mesh_from(verts, faces, name):
     return o
 
 
-def _decimate(o, tris, symmetric=True):
-    """减面到 tris 个三角面左右。symmetric：按 x = 0 对称减（身体和头发现在都不用：缝上会留下折进去的面）。"""
+def _decimate(o, tris, keep=None, factor=0.0):
+    """减面到 tris 个三角面左右。keep：每个顶点 0–1 的"留多密"。Decimate 的顶点组是反的（权重 1 = 随便减，0 = 一条边都不许并），所以写进去的是 1 - keep；
+    它给每条边的代价加上"边长 × 两端的 keep 之和 × factor"：factor 取 1 时这一项远大于曲面误差那一项，减面就成了"先并短边"，
+    结果是各向同性的三角形、边长和 keep 成反比。不加这一项的话，四肢会被减成沿肢体方向十来厘米长的细条（圆截面留得很密、沿轴向一排顶点都没有），一弯就折。
+    不开对称：对称减面在 x = 0 的缝上会留下折进去的面。"""
     kit._select_only(o)
     o.data.calc_loop_triangles()
     have = len(o.data.loop_triangles)
     mod = o.modifiers.new("dec", "DECIMATE")
     mod.ratio = min(1.0, tris / have)
-    mod.use_symmetry = symmetric
-    mod.symmetry_axis = "X"
+    mod.use_symmetry = False
     mod.use_collapse_triangulate = True
+    if keep is not None and factor > 0:
+        vg = o.vertex_groups.new(name="melt")
+        for i, k in enumerate(keep):
+            vg.add([i], float(1.0 - k), "REPLACE")
+        mod.vertex_group = vg.name
+        mod.vertex_group_factor = factor
     bpy.ops.object.modifier_apply(modifier=mod.name)
+    for vg in list(o.vertex_groups):
+        o.vertex_groups.remove(vg)
     return o
 
 
@@ -278,138 +450,15 @@ def _cut_iso(bm, depth, mask, level):
     bm.faces.ensure_lookup_table()
 
 
-def _set_normals(o, vert_normals, wall):
-    """自定义法线：每个顶点用距离场的梯度（和减面后的三角形怎么分无关，明暗带不跟着三角形的棱走）；
-    wall 标出的面（衣服分界的台阶、鞋底的平面）用自己的面法线，是硬边。"""
-    mesh = o.data
-    for poly in mesh.polygons:
-        poly.use_smooth = True
-    normals = []
-    for poly in mesh.polygons:
-        flat = wall[poly.index]
-        for vi in poly.vertices:
-            normals.append(tuple(poly.normal) if flat else tuple(vert_normals[vi]))
-    mesh.normals_split_custom_set(normals)
-    mesh.update()
-
-
-def _body(key):
-    """一个候选的身体网格（一个对象四种材质：皮肤 / 上衣 / 裤子 / 鞋）。返回 (对象, Body)。"""
-    s = SPEC[key]
-    b = Body(s)
-    reach = s["shoulder"][0] + (s["hand_at"] + s["hand_r"][0]) * math.sin(math.radians(s["arm_angle"])) + 0.08
-    cell = 0.0065
-    reach = math.ceil(reach / cell) * cell  # 取样格关于 x = 0 对称：取出来的网格左右对称
-    verts, quads = sdf.surface_nets(b.solid, (-reach, -0.4, -0.0237), (reach, 0.4, HEIGHT + 0.04), cell)
-    o = _mesh_from(verts, quads, "body")
-    _decimate(o, s["tris"], symmetric=False)  # 对称减面在 x = 0 的缝上会留下折进去的面（实测每个候选 8–10 个），不用
-
-    bm = bmesh.new()
-    bm.from_mesh(o.data)
-    bm.faces.ensure_lookup_table()
-    # 分界各切两刀：第一刀在分界上，第二刀在布料一侧 CUT 处
-    # 选面只按"属于哪一组"（面心），不按离分界多远：减面后腿上的三角形有二三十厘米长，按面心的距离选会漏掉跨过分界的长面，
-    # 它的邻居被切开后它的棱上多出一个点，三角化时就成了一头搭在台阶上的长条
-    for k in (0.0, CUT):
-        _cut_iso(bm, b.collar_depth, b.group(_centres(bm)) <= 1, k)
-        _cut(bm, (0, 0, s["hem"] + k), (0, 0, 1), b.group(_centres(bm)) == 1)
-        _cut(bm, (0, 0, s["cuff"] + k), (0, 0, 1), b.group(_centres(bm)) == 1)
-        _cut(bm, (0, 0, s["sole"] - k), (0, 0, -1), np.ones(len(bm.faces), bool))
-        for gi, sx in ((2, -1), (3, 1)):
-            sh = np.array(b._mirror(s["shoulder"], sx))
-            d = b.arm_dir[sx]
-            _cut(bm, sh + d * (s["sleeve"] - k), -d, b.group(_centres(bm)) == gi)
-    bmesh.ops.triangulate(bm, faces=bm.faces)
-    bmesh.ops.dissolve_degenerate(bm, dist=1e-4, edges=bm.edges)
-    bm.verts.ensure_lookup_table()
-    bm.faces.ensure_lookup_table()
-
-    reg = b.region(_centres(bm))  # 分区按外推之前的位置算
-    head_pts = np.array([v.co for v in bm.verts], np.float32)
-    head_pts = head_pts[b.group(head_pts) == 0]
-    b.head_span = (float(head_pts[:, 2].min()), float(head_pts[:, 2].max()))  # 量出来的头：属于"头"这一组的顶点的最低点（下巴 / 头底）和最高点（头顶）
-    # 外推：布料沿法线，鞋底沿水平方向
-    p = np.array([v.co for v in bm.verts], np.float32)
-    n = sdf.gradient(b.open, p).astype(np.float64)
-    t = b.thickness(p)
-    hz = n.copy()
-    hz[:, 2] = 0
-    hl = np.sqrt((hz * hz).sum(axis=1))
-    sole = SOLE * np.clip((s["sole"] - p[:, 2]) / CUT, 0.0, 1.0)
-    move = n * t[:, None] + hz / np.maximum(hl, 0.35)[:, None] * sole[:, None]
-    for v, m in zip(bm.verts, move):
-        v.co += Vector(m)
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    # 台阶面：三个顶点都夹在某条分界的两刀之间（外推之前的位置）；鞋底：三个顶点都在地面上
-    strips = b.strips(p)
-    wall = []
-    for f in bm.faces:
-        idx = [v.index for v in f.verts]
-        wall.append(bool(strips[:, idx].all(axis=1).any() or all(p[i, 2] < 1e-4 for i in idx)))
-    bm.to_mesh(o.data)
-    bm.free()
-
-    kit._finish(o, "body", "skin", smooth=0)
-    for slot in ("clothCream", "clothMist", "woodWhite"):
-        o.data.materials.append(kit.pal(slot))
-    # _finish 里 materials.clear() 会复位材质序号：加完槽之后重设
-    for poly, r in zip(o.data.polygons, reg):
-        poly.material_index = int(r)
-    _set_normals(o, n, wall)
-    # 自查：不是台阶的面，面法线和顶点法线（距离场梯度）的平均差得太多 = 折进去的面或坑
-    bad = 0
-    for poly in o.data.polygons:
-        if wall[poly.index]:
-            continue
-        avg = Vector(np.mean([n[vi] for vi in poly.vertices], axis=0))
-        if poly.area > 5e-5 and poly.normal.dot(avg.normalized()) < 0.5:  # 只报 0.5 cm² 以上的：更小的都在领口的沟、鞋底的台阶、腋下的缝里
-            bad += 1
-            print("FOLD", key, [round(x, 3) for x in poly.center], round(poly.area * 1e4, 3), "cm2")
-    print(f"avatar_{key}: {len(o.data.polygons)} body faces, {sum(wall)} wall faces, {bad} folded")
-    return o, b
-
-
-# ───────────── 脸 ─────────────
-
-def _patch(bm, bvh, normal_fn, pts, tris, rim, lift=FACE_LIFT):
-    """一块贴在脸上的小片实体：pts 是正面看的 (x, z) 轮廓点，tris 是它们的三角剖分，rim 是外圈（顶点序号，首尾相接）。
-    每个点从正前方投到头的网格上；前表面 = 落点 + 法线 × lift，背面 = 落点 - 法线 × FACE_DEPTH（埋在头里）。"""
-    hits = []
-    for x, z in pts:
-        loc, _, _, _ = bvh.ray_cast(Vector((x, -2.0, z)), Vector((0, 1, 0)))
-        if loc is None:
-            raise RuntimeError(f"face patch point ({x:.3f}, {z:.3f}) misses the head")
-        hits.append(loc)
-    h = np.array(hits, np.float32)
-    n = normal_fn(h).astype(np.float64)
-    front = [bm.verts.new(Vector(a) + Vector(b) * lift) for a, b in zip(hits, n)]
-    back = [bm.verts.new(Vector(a) - Vector(b) * FACE_DEPTH) for a, b in zip(hits, n)]
-    for a, b, c in tris:
-        bm.faces.new((front[a], front[b], front[c]))
-        bm.faces.new((back[c], back[b], back[a]))
-    for i in range(len(rim)):
-        a, b = rim[i], rim[(i + 1) % len(rim)]
-        bm.faces.new((front[a], back[a], back[b], front[b]))
-
-
-def _disc(cx, cz, rx, rz, seg=12, rings=1, tilt=0.0):
-    """椭圆片：中心一个点 + rings 圈。返回 (点, 三角形, 外圈)。tilt = 绕正面法线转的角度（度）。"""
+def _disc(cx, cz, rx, rz, seg=12, tilt=0.0):
+    """椭圆片：中心一个点 + 一圈。返回 (点, 三角形)。tilt = 绕正面法线转的角度（度）。"""
     pts = [(cx, cz)]
     ca, sa = math.cos(math.radians(tilt)), math.sin(math.radians(tilt))
-    for r in range(1, rings + 1):
-        k = r / rings
-        for i in range(seg):
-            a = 2 * math.pi * i / seg
-            x, z = rx * k * math.cos(a), rz * k * math.sin(a)
-            pts.append((cx + x * ca - z * sa, cz + x * sa + z * ca))
-    tris = [(0, 1 + i, 1 + (i + 1) % seg) for i in range(seg)]
-    for r in range(1, rings):
-        a0, b0 = 1 + (r - 1) * seg, 1 + r * seg
-        for i in range(seg):
-            j = (i + 1) % seg
-            tris += [(a0 + i, b0 + i, b0 + j), (a0 + i, b0 + j, a0 + j)]
-    rim = [1 + (rings - 1) * seg + i for i in range(seg)]
-    return pts, tris, rim
+    for i in range(seg):
+        a = 2 * math.pi * i / seg
+        x, z = rx * math.cos(a), rz * math.sin(a)
+        pts.append((cx + x * ca - z * sa, cz + x * sa + z * ca))
+    return pts, [(0, 1 + i, 1 + (i + 1) % seg) for i in range(seg)]
 
 
 def _arc(cx, cz, half, sag, thick, seg=6):
@@ -421,238 +470,737 @@ def _arc(cx, cz, half, sag, thick, seg=6):
         th = thick * (0.45 + 0.55 * (1 - u * u)) / 2
         up.append((cx + u * half, z + th))
         lo.append((cx + u * half, z - th))
-    pts = up + lo
     m = seg + 1
     tris = []
     for i in range(seg):
         tris += [(i, m + i, m + i + 1), (i, m + i + 1, i + 1)]
-    rim = list(range(m)) + [m + i for i in reversed(range(m))]
-    return pts, tris, rim
+    return up + lo, tris
 
 
-def _face(body_obj, b):
-    """脸：两只竖椭圆的眼睛（偏低、偏开）、各一点高光、一张小嘴、两团腮红。三个零件（墨色 / 白 / 腮红），都不描边、不投影。"""
+def _face_patches(b):
+    """脸上的小片（正面看的 (x, z) 轮廓）：[(区域, 点, 三角形, 离皮肤多高)]。两只竖椭圆的眼睛、各一点高光、一张小嘴、两团腮红。"""
     h, chin = b.h, b.chin
-    bm0 = bmesh.new()
-    bm0.from_mesh(body_obj.data)
-    bvh = BVHTree.FromBMesh(bm0)
-    normal = lambda q: sdf.gradient(b.head, q)  # noqa: E731
-    ex, ez = 0.2 * h, chin + 0.40 * h
-    parts = []
-    ink = bmesh.new()
+    ex, ez = b.s["eye_x"] * h, chin + 0.40 * h
+    out = []
     for sx in (-1, 1):
-        _patch(ink, bvh, normal, *_disc(sx * ex, ez, 0.05 * h, 0.077 * h, seg=12))
-    _patch(ink, bvh, normal, *_arc(0.0, chin + 0.262 * h, 0.036 * h, 0.014 * h, 0.014 * h))
-    bmesh.ops.recalc_face_normals(ink, faces=ink.faces)
-    parts.append(kit.mesh_object(kit.nocast(kit.noline("faceInk")), ink, "faceInk", 60.0))
-    shine = bmesh.new()
-    for sx in (-1, 1):
-        _patch(shine, bvh, normal, *_disc(sx * ex - 0.015 * h, ez + 0.032 * h, 0.019 * h, 0.022 * h, seg=8), lift=FACE_LIFT * 2)
-    bmesh.ops.recalc_face_normals(shine, faces=shine.faces)
-    parts.append(kit.mesh_object(kit.nocast(kit.noline("faceShine")), shine, "ceramic", 60.0))
-    blush = bmesh.new()
-    for sx in (-1, 1):
-        _patch(blush, bvh, normal, *_disc(sx * 0.315 * h, chin + 0.285 * h, 0.07 * h, 0.04 * h, seg=12, rings=2, tilt=sx * 8))
-    bmesh.ops.recalc_face_normals(blush, faces=blush.faces)
-    parts.append(kit.mesh_object(kit.nocast(kit.noline("faceBlush")), blush, "blush", 60.0))
-    bm0.free()
-    return parts
+        out.append(("ink", *_disc(sx * ex, ez, 0.05 * h, 0.077 * h, seg=12), FACE_LIFT))
+        out.append(("shine", *_disc(sx * ex - 0.015 * h, ez + 0.032 * h, 0.019 * h, 0.022 * h, seg=8), FACE_LIFT * 2))
+        out.append(("blush", *_disc(sx * 0.30 * h, chin + 0.285 * h, 0.07 * h, 0.04 * h, seg=10, tilt=sx * 8), FACE_LIFT))
+    out.append(("ink", *_arc(0.0, chin + 0.262 * h, 0.036 * h, 0.014 * h, 0.014 * h), FACE_LIFT))
+    return out
 
 
-META = {}  # 资产 id → 写进清单的额外数据（头的范围：资产门核对头高）
+def build_mesh(b):
+    """身体的网格数据（还不是 Blender 对象）：位置、三角形、每个面的区域、每个顶点的法线和权重、哪些面是硬边的台阶。"""
+    s = b.s
+    reach = s["shoulder"][0] + (s["hand_at"] + s["hand_r"][0]) * math.sin(math.radians(s["arm_angle"])) + 0.08
+    cell = 0.0065
+    # 取样格相对身体转一个角度（在转过的坐标系里取面，再转回来）：腿是竖直的，格子也是竖直的话，腿上的顶点正好排成一列一列，
+    # 沿腿方向并边的曲面误差恰好是 0，减面时总是先并这个方向，腿上剩下一批十几厘米长的竖条
+    grid = sdf.rot_xyz(11.0, 17.0, 0.0)
+    corners = np.array([[sx * reach, sy * 0.4, z] for sx in (-1, 1) for sy in (-1, 1) for z in (-0.03, HEIGHT + 0.04)]) @ grid   # 行向量 @ grid = 转到格子的坐标系
+    verts, quads = sdf.surface_nets(lambda q: b.solid((q.astype(np.float64) @ grid.T).astype(np.float32)), corners.min(axis=0) - 0.02, corners.max(axis=0) + 0.02, cell)
+    verts = verts @ grid.T
+    o = _mesh_from(verts, quads, "body")
+    keep = b.importance(verts.astype(np.float32))
+    _decimate(o, s["tris"], keep, factor=float(s.get("keep_factor", 0.0)))
 
-
-def _avatar(key):
-    body, b = _body(key)
-    parts = [body] + _face(body, b)
-    # 头的范围（清单里的 head，glTF 的 y）：头和身体是一张皮，头没有自己的零件，所以在这里从最终的网格上量——
-    # 离"头"的距离场比离躯干、手臂都近的那些顶点的最低点和最高点。资产门拿 y1 - y0 和 layout 的 headHeight 比。
-    y0, y1 = b.head_span
-    META["avatar_" + key] = {"head": {"y0": round(y0, 4), "y1": round(y1, 4)}}
-    print(f"avatar_{key}: head {y0:.4f} .. {y1:.4f} = {y1 - y0:.4f} (target {b.h})")
-    return parts
-
-
-def avatar_a():
-    return _avatar("a")
-
-
-def avatar_b():
-    return _avatar("b")
-
-
-# ───────────── 头发 ─────────────
-
-def _on_head(h, chin, az, el, lift=0.0):
-    """头（颅顶椭球）表面上的点：az = 从正前方（-Y）向 +X 转的角度，el = 仰角（度）。返回 (点, 朝外的法线)。"""
-    c = np.array([0.0, 0.0, chin + 0.565 * h])
-    r = np.array([0.5 * h, 0.455 * h, 0.435 * h])
-    a, e = math.radians(az), math.radians(el)
-    d = np.array([math.sin(a) * math.cos(e), -math.cos(a) * math.cos(e), math.sin(e)])
-    n = d / r
-    n /= np.linalg.norm(n)
-    return c + d * r + n * lift, n
-
-
-def _tuft(p, h, chin, path, radii, flat=0.55, sink=0.0):
-    """一缕头发：沿头表面上的几个点（path：[(az, el, lift)]）串起来的圆台胶囊，朝头的法线方向压扁到 flat 倍。sink：整缕往头里沉多少。"""
-    pts, ns = zip(*[_on_head(h, chin, az, el, lift - sink) for az, el, lift in path])
-    n = np.mean(ns, axis=0)
-    n /= np.linalg.norm(n)
-    o = np.asarray(pts[len(pts) // 2])
-    k = 1.0 / flat - 1.0
-
-    def squash(q):
-        return q + np.outer((q - o) @ n, n) * k
-    q = squash(p.astype(np.float64)).astype(np.float32)
-    qp = [squash(np.asarray(x)[None, :])[0] for x in pts]
-    d = None
-    for i in range(len(qp) - 1):
-        seg = sdf.round_cone(q, qp[i], qp[i + 1], radii[i] * h, radii[i + 1] * h)
-        d = seg if d is None else np.minimum(d, seg)
-    return d * flat
-
-
-def hair_fn(h, chin):
-    """短发：罩住头顶和后脑勺的一层壳（比头皮厚 0.045 h），前面四缕刘海，两侧各一缕盖到耳朵上沿，后面三大缕到后颈（露出一截后颈），头顶一撮翘起的呆毛。
-    发际线是一个前高后低的斜面；壳和各缕之间用平滑并相融，缕与缕之间留得出沟。每一缕都做得粗（800 面分辨不出细的）。"""
-    def u(x, y, z):
-        return (x * h, y * h, chin + z * h)
-
-    def fn(p):
-        scalp = sdf.smin(sdf.ellipsoid(p, u(0, 0.0, 0.565), (0.5 * h, 0.455 * h, 0.435 * h)), sdf.ellipsoid(p, u(0, -0.015, 0.37), (0.5 * h, 0.44 * h, 0.37 * h)), 0.14 * h)
-        # 发际线：过前额 (y = -0.40 h, z = 0.80 h) 和后颈 (y = +0.42 h, z = 0.33 h) 的斜面，上面是头发
-        a = np.array([0.0, -0.40 * h, chin + 0.80 * h])
-        bq = np.array([0.0, 0.42 * h, chin + 0.40 * h])
-        t = bq - a
-        nrm = np.array([0.0, -t[2], t[1]])
-        nrm /= np.linalg.norm(nrm)
-        if nrm[2] < 0:
-            nrm = -nrm
-        above = (p - a.astype(p.dtype)) @ nrm.astype(p.dtype)
-        cap = sdf.smax(scalp - 0.045 * h, -above, 0.035 * h)
-        tufts = [
-            # 刘海四缕（发梢略向 +X 甩），长短错开；发梢在眼睛上方
-            _tuft(p, h, chin, [(-42, 52, 0.02), (-39, 30, 0.03), (-35, 12, 0.025)], (0.13, 0.115, 0.055)),
-            _tuft(p, h, chin, [(-16, 56, 0.02), (-11, 32, 0.035), (-6, 7, 0.025)], (0.13, 0.12, 0.055)),
-            _tuft(p, h, chin, [(10, 56, 0.02), (15, 33, 0.035), (20, 11, 0.025)], (0.13, 0.12, 0.055)),
-            _tuft(p, h, chin, [(37, 52, 0.02), (42, 30, 0.03), (48, 14, 0.025)], (0.13, 0.11, 0.055)),
-            # 两侧：盖到耳朵上沿
-            _tuft(p, h, chin, [(-72, 45, 0.02), (-78, 18, 0.03), (-82, -5, 0.03)], (0.14, 0.125, 0.06)),
-            _tuft(p, h, chin, [(74, 45, 0.02), (81, 18, 0.03), (86, -3, 0.03)], (0.14, 0.125, 0.06)),
-            # 后面三大缕到后颈，发梢略翘
-            _tuft(p, h, chin, [(-128, 30, 0.01), (-131, 2, 0.015), (-133, -22, 0.03)], (0.19, 0.18, 0.08), flat=0.4),
-            _tuft(p, h, chin, [(180, 30, 0.01), (180, 0, 0.015), (180, -27, 0.03)], (0.19, 0.185, 0.08), flat=0.4),
-            _tuft(p, h, chin, [(128, 30, 0.01), (131, 2, 0.015), (133, -22, 0.03)], (0.19, 0.18, 0.08), flat=0.4),
-            # 头顶偏后的一小撮翘起的头发：贴着头顶向 +X 弯过去（不是直立的一根）
-            _tuft(p, h, chin, [(165, 84, 0.0), (110, 80, 0.055), (82, 68, 0.085)], (0.045, 0.036, 0.02), flat=0.9),
-        ]
-        blend = [0.035] * 6 + [0.06] * 3 + [0.02]  # 后面三缕之间融得更开：是一片头发下沿的三个弧，不是三根香肠
-        d = cap
-        for tf, k in zip(tufts, blend):
-            d = sdf.smin(d, tf, k * h)
-        # 头的内芯（比头皮小一圈）：头发是实心的，埋在头里的一侧并到内芯上，不浪费面在看不见的里层
-        core = sdf.smin(sdf.ellipsoid(p, u(0, 0.0, 0.565), (0.44 * h, 0.395 * h, 0.375 * h)), sdf.ellipsoid(p, u(0, -0.015, 0.39), (0.43 * h, 0.37 * h, 0.31 * h)), 0.1 * h)
-        return np.minimum(d, core)
-    return fn
-
-
-def hair_short():
-    """临时的默认发型。按候选 A 的头建模，原点 = 戴着它的 A 的原点（两脚之间的地面）；两个候选的头顶都在 (0, 0, HEIGHT)，
-    所以戴到别的头上 = 绕头顶按头高等比缩放（src/avatar/base.ts 的 hairMatrix）。一个零件，≤ 800 三角面。"""
-    h = BASE["hairHead"]
-    chin = HEIGHT - h
-    fn = hair_fn(h, chin)
-    r = 0.5 * h + 0.09
-    verts, quads = sdf.surface_nets(fn, (-r, -r, chin - 0.02), (r, r, HEIGHT + 0.12), 0.005)
-    o = _mesh_from(verts, quads, "hair")
-    # 埋在头里的面（内芯、各缕贴头皮的一侧）占三成多，减面时会白白分走三角形：先删掉深于 HIDE 的，
-    # 洞口（一圈都在头皮下面 HIDE 处）用一个多边形封上再三角化——封口的面整个在头里，看不见，减面时几乎不花面
-    HIDE = 0.012
-    head = head_fn(h, chin)
     bm = bmesh.new()
     bm.from_mesh(o.data)
-    depth = head(np.array([v.co for v in bm.verts], np.float32))
-    bmesh.ops.delete(bm, geom=[f for f in bm.faces if all(depth[v.index] < -HIDE for v in f.verts)], context="FACES")
-    bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context="VERTS")
-    filled = bmesh.ops.holes_fill(bm, edges=[e for e in bm.edges if len(e.link_faces) == 1], sides=0)
-    bmesh.ops.triangulate(bm, faces=filled["faces"])
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    bm.to_mesh(o.data)
+    bpy.data.objects.remove(o)
+    if os.environ.get("AVATAR_DEBUG"):
+        bm.verts.ensure_lookup_table()
+        vv = np.array([v.co for v in bm.verts], np.float32)
+        kk = b.importance(vv)
+        ee = np.array([[e.verts[0].index, e.verts[1].index] for e in bm.edges])
+        ln = np.linalg.norm(vv[ee[:, 0]] - vv[ee[:, 1]], axis=1)
+        km = (kk[ee[:, 0]] + kk[ee[:, 1]]) / 2
+        zmid = (vv[ee[:, 0], 2] + vv[ee[:, 1], 2]) / 2
+        for lo, hi in ((0.0, 0.2), (0.2, 0.4), (0.4, 0.6), (0.6, 0.8), (0.8, 1.0)):
+            m = (km >= lo) & (km < hi + 1e-9)
+            if m.any():
+                print(f"  DECIMATED keep {lo:.1f}-{hi:.1f}: {int(m.sum())} edges, mean {ln[m].mean() * 100:.1f} cm, p90 {np.percentile(ln[m], 90) * 100:.1f}, max {ln[m].max() * 100:.1f}")
+        legs = (zmid > 0.12) & (zmid < 0.42)
+        for i in np.argsort(-ln)[:5]:
+            print("  LONG", round(float(ln[i]) * 100, 1), [round(float(x), 3) for x in vv[ee[i, 0]]], [round(float(x), 3) for x in vv[ee[i, 1]]])
+        print(f"  DECIMATED legs: {int(legs.sum())} edges, mean {ln[legs].mean() * 100:.1f}, p90 {np.percentile(ln[legs], 90) * 100:.1f}, max {ln[legs].max() * 100:.1f}; keep there min {kk[(vv[:, 2] > 0.12) & (vv[:, 2] < 0.42)].min():.2f}")
+    bm.faces.ensure_lookup_table()
+    base_tris = len(bm.faces)
+    # 衣服的分界各切一刀（面不跨分界）。选面只按"属于哪一组"（面心），不按离分界多远：减面后的三角形可以很长，按面心的距离选会漏掉跨过分界的长面
+    _cut_iso(bm, b.collar_depth, b.group(_centres(bm)) <= 1, 0.0)
+    _cut(bm, (0, 0, s["hem"]), (0, 0, 1), b.group(_centres(bm)) == 1)
+    _cut(bm, (0, 0, s["cuff"]), (0, 0, 1), b.group(_centres(bm)) == 1)
+    for gi, sx in ((2, -1), (3, 1)):
+        d = b.arm_dir[sx]
+        _cut(bm, b.sh[sx] + d * s["sleeve"], -d, b.group(_centres(bm)) == gi)
+    bmesh.ops.triangulate(bm, faces=bm.faces)
+    bmesh.ops.dissolve_degenerate(bm, dist=1e-4, edges=bm.edges)
+    bmesh.ops.triangulate(bm, faces=bm.faces)
+    bm.verts.ensure_lookup_table()
+    bm.faces.ensure_lookup_table()
+    bm.verts.index_update()
+    cut_tris = len(bm.faces)
+
+    base = np.array([v.co for v in bm.verts], np.float64)      # 落在等值面上的位置（外推衣服之前）：法线、权重、分区都按它算
+    p32 = base.astype(np.float32)
+    freg = b.region(_centres(bm))
+    ftris = np.array([[v.index for v in f.verts] for f in bm.faces])
+    head_pts = base[b.group(p32) == 0]
+    b.head_span = (float(head_pts[:, 2].min()), float(head_pts[:, 2].max()))
+    b.head_width = float(head_pts[:, 0].max() - head_pts[:, 0].min())
+    grad = sdf.gradient(b.open, p32).astype(np.float64)
+    # 每个顶点按它挨着的区域各有一份：同一个位置上，上衣的那一份外推一个上衣的厚度，皮肤的那一份不动——分界上的顶点就此分成里外两圈，
+    # 两圈之间补一圈竖着的窄面（台阶 = 布的断面，硬边），颜色也就不会在分界上插值
+    thick = [b.cloth(p32, r) for r in range(4)]
+    copy = {}
+    pos, rest, nrm = [], [], []
+
+    def vert(i, r):
+        k = (int(i), int(r))
+        if k not in copy:
+            copy[k] = len(pos)
+            pos.append(base[i] + grad[i] * thick[r][i])
+            rest.append(base[i])
+            nrm.append(grad[i])
+        return copy[k]
+    tris = [[vert(i, r) for i in t] for t, r in zip(ftris, freg)]
+    reg = [int(r) for r in freg]
+    wall = [bool(all(base[i, 2] < 1e-4 for i in t)) for t in ftris]   # 鞋底的平面也是硬边
+    edge_faces = {}
+    for fi, t in enumerate(ftris):
+        for a, c in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
+            edge_faces.setdefault((min(a, c), max(a, c)), []).append(fi)
+    centre = base[ftris].mean(axis=1)
+    for (a, c), fs in edge_faces.items():
+        if len(fs) != 2 or freg[fs[0]] == freg[fs[1]]:
+            continue
+        hi, lo = (fs[0], fs[1]) if (thick[freg[fs[0]]][a] + thick[freg[fs[0]]][c]) >= (thick[freg[fs[1]]][a] + thick[freg[fs[1]]][c]) else (fs[1], fs[0])
+        rh, rl = freg[hi], freg[lo]
+        if max(abs(thick[rh][a] - thick[rl][a]), abs(thick[rh][c] - thick[rl][c])) < 1e-5:
+            continue                                               # 两边一样厚（都贴着皮肤）：没有台阶
+        quad = [vert(a, rh), vert(c, rh), vert(c, rl), vert(a, rl)]
+        fn = np.cross(pos[quad[1]] - pos[quad[0]], pos[quad[3]] - pos[quad[0]])
+        if fn @ (centre[lo] - centre[hi]) < 0:                     # 台阶面朝薄的那一侧
+            quad = quad[::-1]
+        for t in ((quad[0], quad[1], quad[2]), (quad[0], quad[2], quad[3])):
+            tris.append(list(t))
+            reg.append(int(rh))
+            wall.append(True)
+    body_tris = len(tris)
+    n_body_verts = len(pos)
+
+    # 脸：每个轮廓点从正前方投到头的网格上，小片的顶点 = 落点 + 法线 × lift（只有朝外的一面：背面在头里，看不见）
+    bvh = BVHTree.FromBMesh(bm)
+    for name, pts, ptris, lift in _face_patches(b):
+        hits = []
+        for x, z in pts:
+            loc, _, _, _ = bvh.ray_cast(Vector((x, -2.0, z)), Vector((0, 1, 0)))
+            if loc is None:
+                raise RuntimeError(f"face patch point ({x:.3f}, {z:.3f}) misses the head")
+            hits.append(np.array(loc))
+        hn = sdf.gradient(b.head, np.array(hits, np.float32)).astype(np.float64)
+        first = len(pos)
+        for hp, nn in zip(hits, hn):
+            pos.append(hp + nn * lift)
+            rest.append(hp)
+            nrm.append(nn)
+        for a, c, d in ptris:
+            tri = [first + a, first + c, first + d]
+            fn = np.cross(pos[tri[1]] - pos[tri[0]], pos[tri[2]] - pos[tri[0]])
+            if fn @ hn[a] < 0:
+                tri = [tri[0], tri[2], tri[1]]
+            tris.append(tri)
+            reg.append(REGIONS.index(name))
+            wall.append(False)
     bm.free()
-    _decimate(o, 780, symmetric=False)
+    rest = np.array(rest)
+    w = b.weights(rest.astype(np.float32))
+    w[n_body_verts:] = 0.0
+    w[n_body_verts:, BONE_INDEX["head"]] = 1.0                    # 脸上的小片 100 % 跟头
+    data = dict(pos=np.array(pos), tris=np.array(tris), region=np.array(reg), normal=np.array(nrm), weight=_top4(w), wall=np.array(wall), rest=rest, n_body=n_body_verts)
+    print(f"avatar: decimated {base_tris}, +cloth cuts {cut_tris - base_tris}, +steps {body_tris - cut_tris}, +face {len(tris) - body_tris} = {len(tris)} triangles; {len(pos)} vertices")
+    # 各处的平均边长（厘米）：关节过渡带里要有几排顶点，弯的时候靠它们
+    ea, eb = base[ftris], base[np.roll(ftris, -1, axis=1)]
+    elen = np.linalg.norm(ea - eb, axis=2).mean(axis=1)
+    c32 = centre.astype(np.float32)
+    zones = {"head": b.head(c32) < 0.005, "torso": (b.core(c32) < 0.005) & (b.arm(c32, 1) > 0.03) & (b.arm(c32, -1) > 0.03)}
+    for sx, tag in SIDE.items():
+        zones["elbow" + tag] = (np.abs(b.arm_s(c32, sx) - s["elbow_at"]) < 0.035) & (b.arm(c32, sx) < 0.01)
+        zones["knee" + tag] = (np.abs(b.leg_s(c32, sx) - b.thigh_len) < 0.035) & (b.leg(c32, sx) < 0.01)
+        zones["hand" + tag] = (b.arm_s(c32, sx) > s["arm_len"]) & (b.arm(c32, sx) < 0.01)
+    el3 = np.linalg.norm(ea - eb, axis=2)
+    aspect = el3.max(axis=1) / np.maximum(el3.min(axis=1), 1e-6)
+    print("  mean edge (cm) / triangles / median aspect:", ", ".join(f"{k} {elen[v].mean() * 100:.1f} / {int(v.sum())} / {np.median(aspect[v]):.1f}" for k, v in zones.items()))
+    return data
+
+
+# ───────────── 姿势：线性混合蒙皮（numpy）和五个弯曲姿势 ─────────────
+
+def _rot(axis, deg):
+    """绕 axis（Blender 世界轴）转 deg 度的 3×3 矩阵。"""
+    return np.array(Matrix.Rotation(math.radians(deg), 3, Vector(axis)))
+
+
+def _arc_rot(a, c):
+    """把方向 a 转到方向 c 的最短弧旋转。"""
+    a, c = _unit(a), _unit(c)
+    ax = np.cross(a, c)
+    sn = np.linalg.norm(ax)
+    if sn < 1e-9:
+        return np.eye(3)
+    return np.array(Matrix.Rotation(math.atan2(sn, float(a @ c)), 3, Vector(ax / sn)))
+
+
+def pose_globals(joints, pose):
+    """pose = {"rot": {骨: 3×3（在父骨的坐标系里、按绑定姿势的世界轴表示的旋转）}, "hips": 根骨的平移}。
+    返回每根骨的 (全局旋转 G, 关节的位置 P)：顶点 v 跟着这根骨走到 P + G (v - 绑定姿势的关节)。"""
+    g, pos = {}, {}
+    for name, parent in BONES:
+        d = pose.get("rot", {}).get(name, np.eye(3))
+        if parent is None:
+            g[name] = d
+            pos[name] = joints[name] + np.asarray(pose.get("hips", (0, 0, 0)), float)
+        else:
+            g[name] = g[parent] @ d
+            pos[name] = pos[parent] + g[parent] @ (joints[name] - joints[parent])
+    return g, pos
+
+
+def skin(data, joints, pose):
+    """线性混合蒙皮后的顶点位置和法线。"""
+    g, pos = pose_globals(joints, pose)
+    out = np.zeros_like(data["pos"])
+    nrm = np.zeros_like(data["normal"])
+    for name, i in BONE_INDEX.items():
+        wi = data["weight"][:, i:i + 1]
+        if not wi.any():
+            continue
+        out += wi * (pos[name] + (data["pos"] - joints[name]) @ g[name].T)
+        nrm += wi * (data["normal"] @ g[name].T)
+    return out, nrm / np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-9)
+
+
+def arm_ik(b, joints, pose, sx, wrist, pole):
+    """两段骨的解析 IK：让 sx 一侧的手腕到 wrist（世界坐标；够不着就伸到最远），手肘朝 pole 的方向拐。把上臂和前臂的旋转写进 pose。"""
+    tag = SIDE[sx]
+    g, pos = pose_globals(joints, pose)
+    gp = g["chest"]
+    sh = pos["upperArm" + tag]
+    la = float(np.linalg.norm(joints["foreArm" + tag] - joints["upperArm" + tag]))
+    lb = float(np.linalg.norm(joints["hand" + tag] - joints["foreArm" + tag]))
+    v = np.asarray(wrist, float) - sh
+    dist = float(np.clip(np.linalg.norm(v), abs(la - lb) + 1e-4, la + lb - 1e-4))
+    u = _unit(v)
+    pp = np.asarray(pole, float)
+    pp = _unit(pp - (pp @ u) * u)
+    ca = (la * la + dist * dist - lb * lb) / (2 * la * dist)
+    elbow = sh + la * (ca * u + math.sqrt(max(0.0, 1 - ca * ca)) * pp)
+    target = sh + dist * u
+    d0 = b.arm_dir[sx]
+    g_upper = _arc_rot(gp @ d0, elbow - sh) @ gp
+    g_fore = _arc_rot(g_upper @ d0, target - elbow) @ g_upper
+    pose.setdefault("rot", {})["upperArm" + tag] = gp.T @ g_upper
+    pose["rot"]["foreArm" + tag] = g_upper.T @ g_fore
+    return target
+
+
+def bend_poses(b, data, joints):
+    """计划 A4 的五个弯曲姿势。前 = -Y，上 = +Z；绕 X 轴转正角 = 低头 / 向后踢，负角 = 向前抬。"""
+    X, Y = (1, 0, 0), (0, 1, 0)
+    mouth = np.array(b.mouth)
+    poses = {}
+
+    # 坐姿：髋、膝各 90°，髋部落在 0.40 的座面上；两只前臂搭在 0.66 高的桌面上（手腕在桌面上方一个前臂的半径）
+    sit = {"rot": {}}
+    for tag in ("L", "R"):
+        sit["rot"]["thigh" + tag] = _rot(X, -90)
+        sit["rot"]["shin" + tag] = _rot(X, 90)
+    low = skin(data, joints, sit)[0]
+    under = low[(np.abs(low[:, 0]) < 0.16) & (low[:, 1] > -0.10) & (low[:, 1] < 0.02)][:, 2].min()   # 坐骨下面那一段大腿的底
+    sit["hips"] = (0.0, 0.0, SEAT - float(under))
+    b.seat_drop = float(joints["hips"][2] - under)        # 坐下时髋关节比座面高多少
+    for sx in (-1, 1):
+        arm_ik(b, joints, sit, sx, (sx * 0.125, -0.25, TABLE + b.s["arm_r"][2] + 0.008), (sx * 0.9, 0.25, -1.0))
+    poses["sit"] = sit
+
+    poses["bow"] = {"rot": {"neck": _rot(X, 10), "head": _rot(X, 20)}}
+
+    # 右手举到嘴边：手心（离手腕约一个手的半长）在嘴前下方
+    drink = {"rot": {}}
+    palm = mouth + np.array([-0.015, -0.055, -0.03])
+    wrist = palm + np.array([-0.03, -0.01, -0.06])
+    for _ in range(6):   # 手心跟着前臂的方向走：迭代几次，让"手腕 + 前臂方向 × 手心到手腕的距离"落在嘴前
+        arm_ik(b, joints, drink, -1, wrist, (-0.75, 0.05, -1.0))
+        g, _ = pose_globals(joints, drink)
+        wrist = palm - (g["foreArmR"] @ b.arm_dir[-1]) * (b.s["hand_at"] - b.s["arm_len"])
+    poses["drink"] = drink
+
+    # 手臂垂到身侧
+    down = b.s["arm_angle"] - 22   # 垂到离竖直 22°：再往里手就插进大腿了（胯和肩一样宽）
+    poses["armsDown"] = {"rot": {"upperArmL": _rot(Y, down), "upperArmR": _rot(Y, -down)}}
+
+    # 走路的跨步：左腿在前（髋 -30°）、右腿在后（髋 +30°、膝 40°），手臂反着摆
+    flex = {sx: _unit(np.cross(b.arm_dir[sx], (0, -1, 0))) for sx in (-1, 1)}
+    poses["stride"] = {"rot": {
+        "thighL": _rot(X, -30), "shinL": _rot(X, 8), "footL": _rot(X, -10),
+        "thighR": _rot(X, 30), "shinR": _rot(X, 40), "footR": _rot(X, 12),
+        "upperArmR": _rot(X, -26) @ _rot(Y, -(down - 2)), "foreArmR": _rot(flex[-1], 28),
+        "upperArmL": _rot(X, 24) @ _rot(Y, down - 2), "foreArmL": _rot(flex[1], 12),
+    }}
+    return poses
+
+
+def bend_report(b, data, joints, poses):
+    """每个姿势的自查读数（不靠看图的那部分）：翻面的三角形、下巴插进胸口多深、手离嘴多远、垂下的手臂插进身体多深、坐姿的肩 / 肘高。"""
+    out = {}
+    tris = data["tris"][: None]
+    body = tris[data["region"] < 4]
+    rest_n = np.cross(data["pos"][body[:, 1]] - data["pos"][body[:, 0]], data["pos"][body[:, 2]] - data["pos"][body[:, 0]])
+    w = data["weight"]
+    for name, pose in poses.items():
+        p, n = skin(data, joints, pose)
+        fn = np.cross(p[body[:, 1]] - p[body[:, 0]], p[body[:, 2]] - p[body[:, 0]])
+        avg = n[body].mean(axis=1)
+        area0 = np.linalg.norm(rest_n, axis=1)
+        area = np.linalg.norm(fn, axis=1)
+        flipped = int((((fn * avg).sum(axis=1) < 0) & (area0 > 2e-5) & ~data["wall"][data["region"] < 4]).sum())
+        ratio = np.where(area0 > 2e-5, area / np.maximum(area0, 1e-9), 1.0)
+        r = {"flipped": flipped, "maxStretch": round(float(ratio.max()), 2)}
+        if os.environ.get("AVATAR_DEBUG"):
+            bad = ((fn * avg).sum(axis=1) < 0) & (area0 > 2e-5) & ~data["wall"][data["region"] < 4]
+            near = {}
+            for i in np.nonzero(bad)[0]:
+                c = data["pos"][body[i]].mean(axis=0)
+                k = min(joints, key=lambda j: float(np.linalg.norm(joints[j] - c)))
+                near[k] = near.get(k, 0) + 1
+            print("  FLIPPED", name, near)
+            for i in np.argsort(-ratio)[:4]:
+                names = [f"{BONES[k][0]}:{w[v, k]:.2f}" for v in body[i] for k in np.nonzero(w[v])[0]]
+                print("  STRETCH", name, round(float(ratio[i]), 1), [round(float(c), 3) for c in data["pos"][body[i]].mean(axis=0)], " ".join(names))
+        p32 = p.astype(np.float32)
+        if name == "bow":
+            sel = w[:, BONE_INDEX["head"]] > 0.85
+            r["chinIntoChest"] = round(float(max(0.0, -(b.core(p32[sel]) - T_TOP).min())), 4)
+            r["chinToChestGap"] = round(float((b.core(p32[sel]) - T_TOP).min()), 4)
+        if name == "drink":
+            sel = w[:, BONE_INDEX["handR"]] > 0.6
+            r["handToMouth"] = round(float(np.linalg.norm(p[sel] - np.array(b.mouth), axis=1).min()), 4)
+            r["handIntoHead"] = round(float(max(0.0, -b.head(p32[sel]).min())), 4)
+        if name == "armsDown":
+            sel = (w[:, [BONE_INDEX[k] for k in ("foreArmL", "foreArmR", "handL", "handR")]].sum(axis=1) > 0.9)
+            depth = np.minimum(b.core(p32[sel]) - T_TOP, np.minimum(b.leg(p32[sel], 1), b.leg(p32[sel], -1)) - T_BOTTOM)
+            r["armIntoBody"] = round(float(max(0.0, -depth.min())), 4)
+            r["handToThighGap"] = round(float(depth.min()), 4)
+        if name == "sit":
+            _, pos = pose_globals(joints, pose)
+            r["shoulderY"] = round(float(pos["upperArmL"][2]), 4)
+            r["elbowY"] = round(float(pos["foreArmL"][2]), 4)
+            r["wristY"] = round(float(pos["handL"][2]), 4)
+            r["footClear"] = round(float(p[:, 2].min()), 4)
+        out[name] = r
+    return out
+
+
+# ───────────── Blender 对象：网格、骨架、姿势 ─────────────
+
+def _linear(c):
+    return [kit._srgb_to_linear(v) for v in c]
+
+
+def make_object(data, joints):
+    """网格对象 avatar_body（一个材质、顶点色 Color = 区域编码、Preview = 预览用的默认配色、自定义法线、每根骨一个顶点组）
+    和骨架对象 avatar。返回 (骨架, 网格)。"""
+    mesh = bpy.data.meshes.new("avatar_body")
+    mesh.from_pydata(data["pos"].tolist(), [], data["tris"].tolist())
+    mesh.update()
+    mat = bpy.data.materials.new("avatar.body")
+    mesh.materials.append(mat)
+    for poly in mesh.polygons:
+        poly.use_smooth = True
+    normals = []
+    for poly in mesh.polygons:
+        flat = bool(data["wall"][poly.index])
+        for vi in poly.vertices:
+            normals.append(tuple(poly.normal) if flat else tuple(data["normal"][vi]))
+    mesh.normals_split_custom_set(normals)
+    code = mesh.color_attributes.new("Color", "FLOAT_COLOR", "CORNER")
+    view = mesh.color_attributes.new("Preview", "FLOAT_COLOR", "CORNER")
+    lit = [_linear(kit.PALETTE["slots"][REGION_SLOT[r]]["lit"]) for r in REGIONS]
+    for poly in mesh.polygons:
+        r = int(data["region"][poly.index])
+        for li in poly.loop_indices:
+            code.data[li].color = ((r + 0.5) / 8.0, 0.0, 0.0, 1.0)
+            view.data[li].color = (*lit[r], 1.0)
+    mesh.update()
+    body = bpy.data.objects.new("avatar_body", mesh)
+    bpy.context.collection.objects.link(body)
+    for name, i in BONE_INDEX.items():
+        vg = body.vertex_groups.new(name=name)
+        col = data["weight"][:, i]
+        for vi in np.nonzero(col)[0]:
+            vg.add([int(vi)], float(col[vi]), "REPLACE")
+
+    # 骨架：每根骨都竖直朝上（Blender +Z）、骨的 Z 轴朝 -Y——这样骨的局部坐标轴 = (X, Z, -Y)，正好是 glTF 的 (X, Y, Z)：
+    # 导出后每个关节的静止旋转都是单位旋转，骨的局部四元数在 Blender 的 pose bone 和 three.js 的 bone.quaternion 里是同一组数
+    arm = bpy.data.armatures.new("avatar")
+    rig = bpy.data.objects.new("avatar", arm)
+    bpy.context.collection.objects.link(rig)
+    kit._select_only(rig)
+    rig.select_set(True)
+    bpy.ops.object.mode_set(mode="EDIT")
+    for name, parent in BONES:
+        eb = arm.edit_bones.new(name)
+        eb.head = Vector(joints[name])
+        eb.tail = Vector(joints[name]) + Vector((0, 0, 0.05))
+        eb.align_roll(Vector((0, -1, 0)))
+        if parent:
+            eb.parent = arm.edit_bones[parent]
+            eb.use_connect = False
+    bpy.ops.object.mode_set(mode="OBJECT")
+    for bone in arm.bones:
+        m = bone.matrix_local.to_3x3()
+        want = Matrix(((1, 0, 0), (0, 0, -1), (0, 1, 0)))
+        if max(abs(m[i][j] - want[i][j]) for i in range(3) for j in range(3)) > 1e-6:
+            raise RuntimeError(f"bone {bone.name}: rest axes are not (X, Z, -Y): {m}")
+    body.parent = rig
+    mod = body.modifiers.new("rig", "ARMATURE")
+    mod.object = rig
+    return rig, body
+
+
+def _local_quat(d):
+    """父骨坐标系里的旋转（Blender 世界轴的 3×3）→ 骨的局部四元数 (x, y, z, w)（= glTF / three.js 的坐标：(x, y, z) ← (x, z, -y)）。"""
+    q = Matrix(d.tolist()).to_quaternion()
+    return [q.x, q.z, -q.y, q.w]
+
+
+def set_pose(rig, pose):
+    for pb in rig.pose.bones:
+        pb.rotation_mode = "QUATERNION"
+        x, y, z, w = _local_quat(pose.get("rot", {}).get(pb.name, np.eye(3))) if pose else (0, 0, 0, 1)
+        pb.rotation_quaternion = (w, x, y, z)
+        pb.location = (0, 0, 0)
+    if pose and "hips" in pose:
+        hx, hy, hz = pose["hips"]
+        rig.pose.bones["hips"].location = (hx, hz, -hy)   # 骨的局部轴 = (X, Z, -Y)
+    bpy.context.view_layer.update()
+
+
+def posed_positions(body):
+    deps = bpy.context.evaluated_depsgraph_get()
+    ev = body.evaluated_get(deps)
+    mesh = ev.to_mesh()
+    out = np.array([v.co for v in mesh.vertices])
+    ev.to_mesh_clear()
+    return out
+
+
+def _gltf(v):
+    """Blender (x, y, z) → glTF (x, z, -y)。"""
+    return [round(float(v[0]), 5), round(float(v[2]), 5), round(float(-v[1]), 5)]
+
+
+# ───────────── 量取与清单 ─────────────
+
+def measure(b, data, joints):
+    s = b.s
+    pos, reg = data["pos"], data["region"]
+    tris = data["tris"]
+    vreg = np.zeros(len(pos), int)
+    for r in range(len(REGIONS)):
+        vreg[np.unique(tris[reg == r])] = r
     bm = bmesh.new()
-    bm.from_mesh(o.data)
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    bm.to_mesh(o.data)
+    for v in pos:
+        bm.verts.new(Vector(v))
+    bm.verts.ensure_lookup_table()
+    for t in tris:
+        try:
+            bm.faces.new([bm.verts[int(i)] for i in t])
+        except ValueError:
+            pass
+    bvh = BVHTree.FromBMesh(bm)
+    # 裆高：x = 0 的竖直面里，从地面往上打到的最低点
+    crotch = min(float(bvh.ray_cast(Vector((0, y, -0.05)), Vector((0, 0, 1)))[0].z) for y in np.linspace(-0.06, 0.09, 16))
+    # 两腿之间的净距：裆下 2 cm 到脚踝，每个高度上两条腿内侧面之间最窄多少
+    gaps = []
+    for z in np.linspace(crotch - 0.02, s["ankle"][2] + 0.03, 24):
+        row = []
+        for y in np.linspace(-0.05, 0.05, 11):
+            hit = bvh.ray_cast(Vector((0, y, z)), Vector((1, 0, 0)))[0]
+            if hit is not None:
+                row.append(2 * float(hit.x))
+        gaps.append(min(row))
     bm.free()
-    # 法线用网格自己的平滑法线，不用距离场的梯度：800 面分辨不出每一缕的沟，梯度在一个三角形的三个角上能差 50°，插值出来是一块块的
-    return [kit._finish(o, "hair", "hairBrown", smooth=75.0)]
+    head_pts = pos[: data["n_body"]][b.group(data["rest"][: data["n_body"]].astype(np.float32)) == 0]
+    top = pos[np.unique(tris[reg == 1])]
+    neck_sel = (np.abs(pos[:, 2] - (s["neck_pivot"][2] + 0.055)) < 0.012) & (data["weight"][:, BONE_INDEX["neck"]] + data["weight"][:, BONE_INDEX["head"]] > 0.6)
+    near_axis = np.hypot(head_pts[:, 0], head_pts[:, 1] - s["neck_pivot"][1]) < 0.09
+    collar_top = float(top[np.hypot(top[:, 0], top[:, 1]) < 0.13][:, 2].max())
+    sh_band = pos[(pos[:, 2] > s["shoulder"][2] - 0.005) & (pos[:, 2] < s["shoulder"][2] + 0.06)]
+    hand = pos[data["weight"][:, BONE_INDEX["handL"]] > 0.5]
+    tip = float(((hand - joints["handL"]) @ b.arm_dir[1]).max())
+    return {
+        "headHeight": round(b.head_span[1] - b.head_span[0], 4),
+        "headWidth": round(b.head_width, 4),
+        "shoulderWidth": round(float(2 * np.abs(sh_band[:, 0]).max()), 4),
+        "armLength": round(float(np.linalg.norm(joints["handL"] - joints["upperArmL"])), 4),
+        "upperArm": round(float(np.linalg.norm(joints["foreArmL"] - joints["upperArmL"])), 4),
+        "handLength": round(tip, 4),
+        "legLength": round(float(joints["thighL"][2]), 4),
+        "crotchHeight": round(crotch, 4),
+        "legGapMin": round(float(min(gaps)), 4),
+        "neckWidth": round(float(2 * np.abs(pos[neck_sel][:, 0]).max()), 4),
+        "neckHeight": round(float(head_pts[near_axis][:, 2].min()) - collar_top, 4),
+        "foreArmRadius": s["arm_r"][2],
+        "seatDrop": round(b.seat_drop, 4),
+        "mouth": _gltf(b.mouth),
+        "footLength": round(float(pos[vreg == 3][:, 1].max() - pos[vreg == 3][:, 1].min()), 4),
+    }
 
 
-# ───────────── 预览 ─────────────
+def build():
+    """建网格和骨架，解出弯曲姿势，自查。返回 (骨架, 网格, 清单, 问题列表, 上下文)。"""
+    kit.reset()
+    b = Body(SPEC)
+    data = build_mesh(b)
+    joints = b.joints()
+    # 嘴的位置：嘴的小片（最后一个 ink 小片）的顶点的中心
+    ink = np.unique(data["tris"][data["region"] == REGIONS.index("ink")])
+    mouth_pts = data["pos"][ink][np.abs(data["pos"][ink][:, 0]) < 0.04 * b.h * 1.2]
+    b.mouth = tuple(float(x) for x in mouth_pts.mean(axis=0))
+    poses = bend_poses(b, data, joints)
+    report = bend_report(b, data, joints, poses)
+    rig, body = make_object(data, joints)
+    issues = []
 
-def turnaround(setup_render, look_at):
-    """三件资产建好之后调用：每个候选一张转身图（光头正面、带头发的正面 / 四分之三 / 侧面 / 背面），外加两个候选并排的远看图。"""
+    # 自查 1：绑定姿势下，不是台阶的面的面法线和顶点法线（距离场梯度）差得太多 = 折进去的面
+    folded = 0
+    tri_n = np.cross(data["pos"][data["tris"][:, 1]] - data["pos"][data["tris"][:, 0]], data["pos"][data["tris"][:, 2]] - data["pos"][data["tris"][:, 0]])
+    area = np.linalg.norm(tri_n, axis=1) / 2
+    avg = data["normal"][data["tris"]].mean(axis=1)
+    cosv = (tri_n * avg).sum(axis=1) / np.maximum(np.linalg.norm(tri_n, axis=1) * np.linalg.norm(avg, axis=1), 1e-12)
+    for i in np.nonzero((cosv < 0.5) & (area > 5e-5) & ~data["wall"])[0]:
+        folded += 1
+        print("FOLD", [round(float(x), 3) for x in data["pos"][data["tris"][i]].mean(axis=0)], round(float(area[i]) * 1e4, 3), "cm2")
+    # 自查 1b：没有顶点离身体的等值面超过 2.5 cm（布最厚 1.6 cm；再远就是一根刺）
+    off = b.open(data["pos"][: data["n_body"]].astype(np.float32))
+    for i in np.nonzero((off > 0.025) | (off < -0.004))[0]:
+        issues.append(f"vertex {i} at {[round(float(x), 3) for x in data['pos'][i]]} is {off[i] * 1000:.1f} mm off the surface (rest {[round(float(x), 3) for x in data['rest'][i]]})")
+    # 自查 2：每个顶点的权重和为 1、最多 4 根骨
+    wsum = data["weight"].sum(axis=1)
+    if np.abs(wsum - 1).max() > 1e-6 or ((data["weight"] > 0).sum(axis=1) > 4).any():
+        issues.append("weights are not normalised to 4 influences")
+    # 自查 3：Blender 的骨架修改器摆出来的姿势 = 这里 numpy 算的线性混合蒙皮（骨的朝向、四元数的换轴、权重都对才会相等）
+    bends = {}
+    for name, pose in poses.items():
+        set_pose(rig, pose)
+        got = posed_positions(body)
+        want, _ = skin(data, joints, pose)
+        err = float(np.abs(got - want).max())
+        if err > 2e-4:
+            issues.append(f"pose {name}: Blender's armature and the numpy skinning differ by {err * 1000:.2f} mm")
+        _, jp = pose_globals(joints, pose)
+        bends[name] = {
+            "hips": _gltf(pose.get("hips", (0, 0, 0))),
+            "rot": {k: [round(x, 6) for x in _local_quat(v)] for k, v in pose.get("rot", {}).items()},
+            "joints": {k: _gltf(v) for k, v in jp.items()},
+            "box": {"min": _gltf((got[:, 0].min(), got[:, 1].max(), got[:, 2].min())), "max": _gltf((got[:, 0].max(), got[:, 1].min(), got[:, 2].max()))},
+            "check": report[name],
+        }
+        print(f"bend {name}: {report[name]} (armature vs numpy {err * 1000:.3f} mm)")
+    set_pose(rig, None)
+    pos = data["pos"]
+    m = measure(b, data, joints)
+    manifest = {"avatar": {
+        "min": _gltf((pos[:, 0].min(), pos[:, 1].max(), pos[:, 2].min())), "max": _gltf((pos[:, 0].max(), pos[:, 1].min(), pos[:, 2].max())),
+        "triangles": int(len(data["tris"])), "vertices": int(len(pos)),
+        "head": {"y0": round(b.head_span[0], 4), "y1": round(b.head_span[1], 4)},
+        "regions": REGIONS,
+        "bones": [{"name": n, "parent": p, "at": _gltf(joints[n])} for n, p in BONES],
+        "size": m,
+        "bends": bends,
+    }}
+    counts = {r: int((data["region"] == i).sum()) for i, r in enumerate(REGIONS)}
+    print(f"avatar: {len(data['tris'])} triangles {counts}, {folded} folded; head {b.head_span[0]:.4f} .. {b.head_span[1]:.4f}")
+    print("avatar size:", json.dumps(m))
+    if len(data["tris"]) > 5000:
+        issues.append(f"{len(data['tris'])} triangles > 5000")
+    return rig, body, manifest, issues, (b, data, joints, poses)
+
+
+def export(rig, body, manifest):
+    out = os.path.join(kit.ROOT, "public", "assets", "models")
+    os.makedirs(out, exist_ok=True)
+    body.data.color_attributes.active_color = body.data.color_attributes["Color"]
+    body.data.color_attributes.render_color_index = body.data.color_attributes.find("Color")
+    bpy.ops.object.select_all(action="DESELECT")
+    rig.select_set(True)
+    body.select_set(True)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.export_scene.gltf(
+        filepath=os.path.join(out, "avatar.glb"),
+        export_format="GLB",
+        use_selection=True,
+        export_apply=False,
+        export_yup=True,
+        export_texcoords=False,
+        export_normals=True,
+        export_tangents=False,
+        export_materials="EXPORT",
+        export_image_format="NONE",
+        export_vertex_color="NAME",
+        export_vertex_color_name="Color",
+        export_all_vertex_colors=False,
+        export_active_vertex_color_when_no_material=True,
+        export_cameras=False,
+        export_lights=False,
+        export_animations=False,   # 批次 B 才导动作
+        export_skins=True,
+        export_all_influences=False,
+        export_influence_nb=4,
+        export_def_bones=False,
+        export_rest_position_armature=True,
+        export_armature_object_remove=False,
+        export_hierarchy_flatten_bones=False,
+        export_leaf_bone=False,
+        export_morph=False,
+        export_extras=False,
+    )
+    with open(os.path.join(out, "avatar.manifest.json"), "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=2)
+        f.write("\n")
+    print("exported", os.path.join(out, "avatar.glb"), os.path.getsize(os.path.join(out, "avatar.glb")), "bytes")
+
+
+# ───────────── 预览（Workbench，正交相机） ─────────────
+
+def _look_at(cam, target, direction, dist):
+    cam.location = Vector(target) + Vector(direction).normalized() * dist
+    cam.rotation_euler = (-Vector(direction)).to_track_quat("-Z", "Y").to_euler()
+
+
+def preview(rig, body, ctx):
+    b, data, joints, poses = ctx
     out = os.path.join(kit.ROOT, "blender", "out", "preview")
     os.makedirs(out, exist_ok=True)
-    sc, cam = setup_render(2600, 900)
-    sc.display.shading.show_cavity = False  # 屏幕空间的 cavity 是按深度算的，会把减面后的三角形棱全勾出来；运行时用的是插值法线，看不到这些
+    sc = bpy.context.scene
+    sc.render.engine = "BLENDER_WORKBENCH"
+    sc.render.image_settings.file_format = "PNG"
+    sh = sc.display.shading
+    sh.light = "STUDIO"
+    sh.color_type = "VERTEX"
+    sh.show_cavity = False
+    sh.show_object_outline = True
+    sh.show_shadows = False
+    world = bpy.data.worlds.new("w")
+    world.color = (0.74, 0.86, 0.95)
+    sc.world = world
+    cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
+    bpy.context.collection.objects.link(cam)
+    sc.camera = cam
     cam.data.type = "ORTHO"
     cam.data.clip_end = 100
-    bpy.ops.mesh.primitive_plane_add(size=60, location=(0, 0, -0.002))
-    floor = bpy.context.active_object
-    m = bpy.data.materials.new("preview_floor")
-    m.diffuse_color = (0.93, 0.85, 0.7, 1)
-    floor.data.materials.append(m)
-    hair = bpy.data.objects["hair_short"]
+    body.data.color_attributes.active_color = body.data.color_attributes["Preview"]
+    body.data.color_attributes.render_color_index = body.data.color_attributes.find("Preview")
     made = []
 
-    def figure(key, x, yaw, with_hair):
-        src = [bpy.data.objects["avatar_" + key]] + ([hair] if with_hair else [])
-        holder = bpy.data.objects.new(f"fig_{key}_{len(made)}", None)
-        bpy.context.collection.objects.link(holder)
-        for root in src:
-            for part in root.children:
-                c = part.copy()
-                bpy.context.collection.objects.link(c)
-                c.parent = holder
-                if root is hair:
-                    k = SPEC[key]["head"] / BASE["hairHead"]
-                    c.scale = (k, k, k)
-                    c.location = (0, 0, HEIGHT * (1 - k))
-                made.append(c)
-        holder.location = (x, 0, 0)
-        holder.rotation_euler = (0, 0, math.radians(yaw))
-        made.append(holder)
+    def figure(pose, x, yaw, row=0.0):
+        set_pose(rig, pose)
+        deps = bpy.context.evaluated_depsgraph_get()
+        mesh = bpy.data.meshes.new_from_object(body.evaluated_get(deps), preserve_all_data_layers=True, depsgraph=deps)
+        mesh.color_attributes.active_color = mesh.color_attributes["Preview"]
+        mesh.color_attributes.render_color_index = mesh.color_attributes.find("Preview")
+        o = bpy.data.objects.new("fig", mesh)
+        bpy.context.collection.objects.link(o)
+        o.location = (x, row, 0)
+        o.rotation_euler = (0, 0, math.radians(yaw))
+        made.append(o)
+        return o
 
-    for root in (bpy.data.objects["avatar_a"], bpy.data.objects["avatar_b"], hair):
-        for o in [root] + list(root.children):
-            o.hide_render = True
-    views = [(0, False), (0, True), (40, True), (90, True), (180, True)]
-    pitch = 1.0
-    for row, key in enumerate(("a", "b")):
-        for i, (yaw, wh) in enumerate(views):
-            figure(key, i * pitch, yaw, wh)
-    for o in made:
-        o.hide_render = False
-    for key in ("a", "b"):
+    def wire(o):
+        """o 的线框（看三角形怎么分布）：一份带 Wireframe 修改器的拷贝，烘成深色的细管。"""
+        w = bpy.data.objects.new("wire", o.data.copy())
+        bpy.context.collection.objects.link(w)
+        mod = w.modifiers.new("w", "WIREFRAME")
+        mod.thickness = 0.0016
+        deps = bpy.context.evaluated_depsgraph_get()
+        mesh = bpy.data.meshes.new_from_object(w.evaluated_get(deps), depsgraph=deps)
+        bpy.data.objects.remove(w)
+        col = mesh.color_attributes.new("Preview", "FLOAT_COLOR", "CORNER")
+        for c in col.data:
+            c.color = (0.05, 0.03, 0.02, 1.0)
+        mesh.color_attributes.active_color = col
+        mesh.color_attributes.render_color_index = mesh.color_attributes.find("Preview")
+        w = bpy.data.objects.new("wire", mesh)
+        bpy.context.collection.objects.link(w)
+        w.location, w.rotation_euler = o.location, o.rotation_euler
+        made.append(w)
+
+    def shoot(name, centre, width, res, direction=(0.0, -1.0, 0.05)):
+        cam.data.ortho_scale = width
+        _look_at(cam, centre, direction, 20)
+        sc.render.resolution_x, sc.render.resolution_y = res
+        sc.render.filepath = os.path.join(out, name + ".png")
+        bpy.ops.render.render(write_still=True)
+        print("preview", sc.render.filepath)
+
+    def clear():
         for o in made:
-            if o.name.startswith("fig_"):
-                show = o.name.startswith(f"fig_{key}_")
-                o.hide_render = not show
-                for c in o.children:
-                    c.hide_render = not show
-        cam.data.ortho_scale = pitch * len(views) + 0.1
-        look_at(cam, Vector((pitch * (len(views) - 1) / 2, 0, 0.74)), Vector((0.0, -1.0, 0.07)), 20)
-        sc.render.resolution_x, sc.render.resolution_y = 2600, 860
-        sc.render.filepath = os.path.join(out, f"avatar_{key}.png")
-        bpy.ops.render.render(write_still=True)
-        print("preview", sc.render.filepath)
-        # 头的特写：光头正面 + 带头发的正面 + 四分之三
-        cam.data.ortho_scale = pitch * 3 + 0.05
-        look_at(cam, Vector((pitch, 0, HEIGHT - SPEC[key]["head"] * 0.5 - 0.02)), Vector((0.0, -1.0, 0.05)), 20)
-        sc.render.resolution_x, sc.render.resolution_y = 2400, 640
-        sc.render.filepath = os.path.join(out, f"avatar_{key}_head.png")
-        bpy.ops.render.render(write_still=True)
-        print("preview", sc.render.filepath)
+            bpy.data.objects.remove(o)
+        made.clear()
+
+    body.hide_render = True
+    # 转身图：正面、四分之三、纯侧面、背面（正交相机：侧面就是纯侧面）
+    for i, yaw in enumerate((0, 40, 90, 180)):
+        figure(None, i * 0.95, yaw)
+    shoot("avatar_turn", (0.95 * 1.5, 0, 0.72), 0.95 * 4 + 0.1, (2600, 1000))
+    clear()
+    for i, (pose, yaw) in enumerate(((None, 0), (None, 90), (poses["sit"], 60), (poses["drink"], 20))):
+        wire(figure(pose, i * 0.95, yaw))
+    shoot("avatar_wire", (0.95 * 1.5, 0, 0.72), 0.95 * 4 + 0.1, (2600, 1000))
+    clear()
+    # 细节：头和脖子（正面、侧面）、手（正面看的右手、左手）、腿和脚（正面、侧面）
+    figure(None, 0.0, 0)
+    figure(None, 0.75, 90)
+    shoot("avatar_detail_head", (0.375, 0, 1.0), 1.45, (2000, 1000))
+    shoot("avatar_detail_legs", (0.375, 0, 0.36), 1.45, (2000, 1000))
+    clear()
+    # 弯曲图：五个姿势，上面一张是四分之三正面，下面一张是纯侧面
+    names = list(poses)
+    for tag, yaw in (("avatar_bends", 35), ("avatar_bends_side", 90), ("avatar_bends_back", 205)):
+        for i, n in enumerate(names):
+            figure(poses[n], i * 1.0, yaw)
+        shoot(tag, (2.0, 0, 0.72), 5.1, (3000, 950))
+        clear()
+    # 关节特写：坐姿的髋和膝（侧面、背面）、举手的肘（正面）、低头的脖子（侧面）
+    figure(poses["sit"], 0.0, 90)
+    figure(poses["sit"], 0.8, 150)
+    figure(poses["sit"], 1.6, 0)
+    shoot("avatar_bends_sit", (0.8, 0, 0.62), 2.5, (2500, 1000))
+    clear()
+    figure(poses["drink"], 0.0, 0)
+    figure(poses["drink"], 0.8, 60)
+    figure(poses["bow"], 1.6, 90)
+    figure(poses["bow"], 2.4, 30)
+    shoot("avatar_bends_upper", (1.2, 0, 0.95), 3.3, (3000, 900))
+    clear()
+    set_pose(rig, None)
+    body.hide_render = False
+
+
+def main():
+    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    rig, body, manifest, issues, ctx = build()
+    for s in issues:
+        print("ISSUE", s)
+    if "--preview" in argv:
+        preview(rig, body, ctx)
+        return
+    if "--check" in argv:   # 只建、只打印读数，不出图、不导出
+        return
+    if issues:
+        raise SystemExit("avatar checks failed")
+    export(rig, body, manifest)
+
+
+main()

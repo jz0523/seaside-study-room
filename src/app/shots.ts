@@ -24,26 +24,6 @@ export type ShotName = (typeof SHOT_NAMES)[number];
 
 export const isShotName = (name: string): name is ShotName => (SHOT_NAMES as readonly string[]).includes(name);
 
-/**
- * M3 底模对比的机位（只在 ?avatar=a / b 的页面上截；不在 __shotNames 里，默认的截图流程不受影响）。
- * avatar-close：从小人的左前方（面对着它看是右手边）约 2.2 m、眼高 1.1 m 看它的四分之三正面。
- */
-export const AVATAR_SHOT_NAMES = ["avatar-close"] as const;
-export type AvatarShotName = (typeof AVATAR_SHOT_NAMES)[number];
-export const isAvatarShotName = (name: string): name is AvatarShotName => (AVATAR_SHOT_NAMES as readonly string[]).includes(name);
-/** 机位相对小人正前方转多少（弧度，朝它的左手边 = 朝东：出生点面朝东南偏东，这样南墙的窗在画面里）、多远、多高，镜头对准小人身上多高、往它的右手边（南）偏多少。 */
-export const AVATAR_CLOSE = { turn: 0.62, dist: 2.2, eye: 1.1, aim: 0.8, aimSide: 0.55 } as const;
-
-export function avatarShotPose(_name: AvatarShotName, layout: Layout): Pose {
-  const { pos, yaw } = layout.spawn;
-  const a = yaw + AVATAR_CLOSE.turn;
-  // 小人的右手边 = (-cos yaw, sin yaw)：镜头往那边偏一点，小人落在画面右侧三分之一处，左边让给窗
-  return {
-    pos: { x: pos.x + Math.sin(a) * AVATAR_CLOSE.dist, y: AVATAR_CLOSE.eye, z: pos.z + Math.cos(a) * AVATAR_CLOSE.dist },
-    target: { x: pos.x - Math.cos(yaw) * AVATAR_CLOSE.aimSide, y: AVATAR_CLOSE.aim, z: pos.z + Math.sin(yaw) * AVATAR_CLOSE.aimSide },
-  };
-}
-
 function seated(seatId: string): Pose {
   const s = seatById(seatId);
   return firstPersonPose({ x: s.pos.x, y: s.seatHeight + DIMS.eyeSeatOffset, z: s.pos.z }, s.yaw, SEATED_DEFAULT_PITCH);

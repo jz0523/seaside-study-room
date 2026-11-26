@@ -234,8 +234,7 @@ async function stepAssets(c) {
   const a = await c.page.evaluate(() => window.__assets());
   check(a.loaded === true, `the furniture GLB is loaded (loaded ${a.loaded})`);
   const missing = ASSET_IDS.filter((id) => !a.ids.includes(id));
-  // 45 = 42 件家具 + M3 第一步的三件（avatar_a、avatar_b、hair_short：在库里，但不在默认场景的摆放清单里）
-  check(ASSET_IDS.length === 45 && missing.length === 0, `all ${ASSET_IDS.length} assets are in the library (missing: ${missing.join(", ") || "none"})`);
+  check(ASSET_IDS.length === 42 && missing.length === 0, `all ${ASSET_IDS.length} assets are in the library (missing: ${missing.join(", ") || "none"})`);
   // 逐件降级：有真模型的座位 / 障碍物不能再画灰盒占位（否则两样东西叠在一起，画面里是淡紫色的盒子套着木椅子）。
   // covered = 被真模型取代的布局 id，graybox = 灰盒实际画了占位盒的布局 id，都由页面报告；这里不写死任何 id。
   // 图书馆的三类座位（窗边椅、长桌椅、扶手椅）和休息室的吧台凳、懒人沙发全部是真模型：按 fixture 从 __world() 取，不写死 id

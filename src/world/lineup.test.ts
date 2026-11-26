@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ASSET_SPECS, type AssetId } from "./assetSpecs";
 import { type Footprint } from "./assets";
-import { AVATAR_ROW, LINEUP, LINEUP_GROUPS, LINEUP_LIFT, lineupPlacements } from "./lineup";
+import { AVATAR_STAGE, BEND_NAMES, LINEUP, LINEUP_GROUPS, LINEUP_LIFT, lineupPlacements } from "./lineup";
 
 const box = (w: number, d: number): Footprint => ({ minX: -w / 2, maxX: w / 2, minZ: -d / 2, maxZ: d / 2 });
 const fp = new Map<AssetId, Footprint>([
@@ -47,9 +47,6 @@ const fp = new Map<AssetId, Footprint>([
   ["planter_hydrangea", box(0.5, 0.5)],
   ["palm_tree", { minX: -0.749, maxX: 2.439, minZ: -1.852, maxZ: 1.718 }],
   ["sailboat", box(1.6, 5.0)],
-  ["avatar_a", box(0.684, 0.528)],
-  ["avatar_b", box(0.713, 0.444)],
-  ["hair_short", box(0.672, 0.612)],
 ]);
 
 /** Axis-aligned world rectangle of a placement (square of the larger side so any yaw fits). */
@@ -107,7 +104,7 @@ describe("lineupPlacements", () => {
   });
 
   it("the lounge bands (M2c) stand to the right of everything else, their front row on the same line as the small assets, the long pieces behind the seating", () => {
-    const later = [...LINEUP_GROUPS.lounge, ...LINEUP_GROUPS.loungeLong, ...LINEUP_GROUPS.terrace, ...LINEUP_GROUPS.outdoor, ...LINEUP_GROUPS.avatar] as AssetId[];
+    const later = [...LINEUP_GROUPS.lounge, ...LINEUP_GROUPS.loungeLong, ...LINEUP_GROUPS.terrace, ...LINEUP_GROUPS.outdoor] as AssetId[];
     const others = placements.filter((p) => !later.includes(p.asset));
     const right = Math.max(...others.map((p) => rect(p).x1));
     expect(groups.lounge.minX).toBeGreaterThan(right + 0.5);
@@ -147,26 +144,42 @@ describe("lineupPlacements", () => {
     for (const p of placements) expect(p.y, p.asset).toBe(LINEUP_LIFT[p.asset] ?? 0);
   });
 
-  it("the avatar comparison row (M3) stands right of everything on the front line: A bald / hair front / hair three-quarter / hair back, the scale chair, the same four of B, then four pure side views; the a and b frames are equally wide and both contain the chair", () => {
-    const { avatarRow } = lineupPlacements(fp);
+  it("the avatar rows (M3) stand right of everything on the front line: the bind pose turned front / three-quarter / pure side / back with a scale chair, then the five bend poses three-quarter, then the same five in pure side view; figures do not touch, the seated one sits on a chair of its own", () => {
+    const { avatar } = lineupPlacements(fp);
     const right = Math.max(...placements.map((p) => rect(p).x1));
-    const fs = avatarRow.figures;
-    const q = AVATAR_ROW.threeQuarter.toFixed(2);
-    expect(fs.map((f) => `${f.base}${f.hair ? "h" : "-"}${f.yaw.toFixed(2)}`)).toEqual(["a-0.00", "ah0.00", `ah${q}`, "ah3.14", "b-0.00", "bh0.00", `bh${q}`, "bh3.14", "a-1.57", "ah1.57", "b-1.57", "bh1.57"]);
-    for (let i = 1; i < fs.length; i++) expect(fs[i]!.x - fs[i - 1]!.x, `figure ${i}`).toBeGreaterThanOrEqual(AVATAR_ROW.pitch - 1e-9); // 臂展约 0.7 m：中心距 0.95 不相碰
-    for (const f of fs) {
-      expect(f.z).toBe(0);
-      expect(f.x - AVATAR_ROW.pitch / 2).toBeGreaterThan(right + 0.5);
+    const { turnaround, bends, bendsSide } = avatar;
+    expect(turnaround.figures.map((f) => [f.pose, +f.yaw.toFixed(2)])).toEqual([[null, 0], [null, AVATAR_STAGE.threeQuarter], [null, 1.57], [null, 3.14]]);
+    expect([...BEND_NAMES]).toEqual(["sit", "bow", "drink", "armsDown", "stride"]);
+    expect(bends.figures.map((f) => f.pose)).toEqual([...BEND_NAMES]);
+    expect(bendsSide.figures.map((f) => f.pose)).toEqual([...BEND_NAMES]);
+    for (const f of bends.figures) expect(f.yaw).toBe(AVATAR_STAGE.threeQuarter);
+    for (const f of bendsSide.figures) expect(f.yaw).toBe(Math.PI / 2); // 正交相机下就是纯侧面
+    const rows = [turnaround, bends, bendsSide];
+    for (const row of rows) {
+      for (let i = 1; i < row.figures.length; i++) expect(row.figures[i]!.x - row.figures[i - 1]!.x).toBeCloseTo(AVATAR_STAGE.pitch, 9); // A-pose 的臂展约 0.9 m
+      for (const f of row.figures) {
+        expect(f.z).toBe(0);
+        expect(f.x - AVATAR_STAGE.pitch / 2).toBeGreaterThan(right + 0.5);
+        expect(f.x > row.frame.minX + 0.4 && f.x < row.frame.maxX - 0.4, "figure inside its row's frame").toBe(true);
+      }
     }
-    const { a, b, all, side } = avatarRow.frames;
-    expect(a.maxX - a.minX).toBeCloseTo(b.maxX - b.minX, 9); // 一样宽 → 一样的镜头距离
-    const chair = avatarRow.chair;
-    expect(chair.asset).toBe("chair_windsor");
-    for (const r of [a, b, all]) expect(chair.x > r.minX + 0.2 && chair.x < r.maxX - 0.2).toBe(true);
-    expect(chair.x - fs[3]!.x).toBeGreaterThan(0.7);
-    expect(fs[4]!.x - chair.x).toBeGreaterThan(0.7);
-    for (const f of fs.slice(0, 4)) expect(f.x > a.minX && f.x < a.maxX && f.x < b.minX, "A figure in the a frame only").toBe(true);
-    for (const f of fs.slice(4, 8)) expect(f.x > b.minX && f.x < b.maxX && f.x > a.maxX, "B figure in the b frame only").toBe(true);
-    for (const f of fs.slice(8)) expect(f.x > side.minX && f.x < side.maxX && f.x > all.maxX + 1).toBe(true);
+    expect(AVATAR_STAGE.pitch).toBeGreaterThanOrEqual(1.0);
+    // 三排互不重叠（各自一张图）
+    expect(bends.frame.minX).toBeGreaterThan(turnaround.frame.maxX + 1);
+    expect(bendsSide.frame.minX).toBeGreaterThan(bends.frame.maxX + 1);
+    // 转身那一排：一把椅子当比例尺，在画面里、离最后一个小人够远
+    expect(turnaround.chairs.map((c) => c.asset)).toEqual(["chair_windsor"]);
+    const chair = turnaround.chairs[0]!;
+    expect(chair.x - turnaround.figures[3]!.x).toBeGreaterThan(0.8);
+    expect(chair.x > turnaround.frame.minX && chair.x < turnaround.frame.maxX - 0.2).toBe(true);
+    // 坐姿：一把同朝向的椅子，原点在小人身后 sitForward
+    for (const row of [bends, bendsSide]) {
+      expect(row.chairs.length).toBe(1);
+      const sit = row.figures.find((f) => f.pose === "sit")!;
+      const c = row.chairs[0]!;
+      expect(c.yaw).toBe(sit.yaw);
+      const back = { x: sit.x - c.x, z: sit.z - c.z };
+      expect(back.x * Math.sin(sit.yaw) + back.z * Math.cos(sit.yaw)).toBeCloseTo(AVATAR_STAGE.sitForward, 9);
+    }
   });
 });

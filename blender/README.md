@@ -7,11 +7,13 @@ npm run exports                 # 重写 blender/palette.json 和 blender/layout
 npm run assets                  # （tools/assets.mjs 启动器：Blender 路径取环境变量 BLENDER，缺省为默认安装路径；额外参数透传）完整构建 → public/assets/models/furniture.glb + furniture.manifest.json（要提交的）
 npm run assets -- -- --only chair_spindle_low   # 单件迭代：写到 blender/out/furniture.partial.glb，不碰要提交的 GLB
 npm run assets -- -- --preview  # Workbench 预览图 → blender/out/preview/<id>.png、<id>_back.png、_lineup.png（已 git 忽略）
-npm run assets -- -- --avatar-preview   # 只建小人的两个候选和头发，出转身预览图 → blender/out/preview/avatar_a.png、avatar_a_head.png、avatar_b…（Workbench，不导出）
+npm run assets:avatar           # 小人（blender/build_avatar.py）：完整构建、自查、导出 → public/assets/models/avatar.glb + avatar.manifest.json（要提交的）
+npm run assets:avatar -- -- --preview   # 小人的预览图 → blender/out/preview/avatar_turn.png（转身）、avatar_wire.png（线框）、avatar_bends*.png（五个弯曲姿势）；不导出
+npm run assets:avatar -- -- --check     # 只建、只打印读数（三角面、各处边长、每个弯曲姿势的自查），不出图、不导出
 node blender/inspect_glb.mjs public/assets/models/furniture.glb --nodes [--part <名字片段>]   # 检查 GLB 的 JSON/节点/包围盒
 ```
 
-文件：`lib/sdf.py`（隐式曲面：numpy 距离场 + surface nets，小人和头发用）、`build_avatar.py`（M3 小人底模的两个候选和临时头发，由 `build_furniture.py` 注册；见下面"小人底模"）、`lib/kit.py`（建模工具；读 `layout.json` 的 `dims` / `obstacles` / `seats`（座高）/ `shelf` / `chairWindsorTop` / `wallShelf` / `terrace` / `palm`）、`build_furniture.py`（全部资产 + 构建/预览入口）、`palette.json` / `layout.json`（生成物，`src/exports.test.ts` 校验它们与源码一致）。
+文件：`lib/sdf.py`（隐式曲面：numpy 距离场 + surface nets，小人用）、`build_avatar.py`（M3 的小人：底模、骨骼、蒙皮，自己一个入口、自己一个 GLB；见下面"小人"）、`lib/kit.py`（建模工具；读 `layout.json` 的 `dims` / `obstacles` / `seats`（座高）/ `shelf` / `chairWindsorTop` / `wallShelf` / `terrace` / `palm`）、`build_furniture.py`（全部资产 + 构建/预览入口）、`palette.json` / `layout.json`（生成物，`src/exports.test.ts` 校验它们与源码一致）。
 
 ## 资产清单
 
@@ -52,24 +54,26 @@ node blender/inspect_glb.mjs public/assets/models/furniture.glb --nodes [--part 
 | `palm_tree` | 椰子树（露台东边沙地上两棵） | 原点例外（见"坐标"）；全部零件 `_noline` + `_nocast`；`_trunk`（13 节，顶端向本地 +X 偏 `palm.lean`）+ `_base`（树脚的一圈根，`palmTrunk`）+ `_crown` + `_coconuts`（`woodDark`）+ 三层羽状叶 `_fronds_<槽位>`（`leafLight` / `leaf` / `leafOlive`，共 11 片；每片 = 三棱的中脉 + 两侧各 9 片带脊的菱形小叶）；树干和树脚在 `palm.trunkRadius` 的范围里，叶子最低点 ≥ `palm.frondMin`（构建时自查，资产门再查）；规格里 `overhead`：不进拾取索引 |
 | `sailboat` | 远处的小帆船 | **不摆进静态批次**：运行时 `src/env/boat.ts` 把它的零件并成一个顶点色网格、按环境时间移动。船头朝 glTF +Z；原点在船底中心，水线约在 y = 0.35（`BOAT.draft`）；`_hull`（`woodWhite`）+ `_deck`（`woodHoney`，比船身宽 3 cm：侧面看是一道木色的舷边）+ `_cabin` + `_mast` / `_boom` + `_sailMain` / `_sailJib`（`linen`，4 cm 厚的三角片） |
 
-| `avatar_a` / `avatar_b` | M3 第一步：小人底模的两个候选（a = 2.5 头身、头高 0.56；b = 3 头身、头高 0.47；数在 `layout.ts` 的 `AVATAR_BASE`） | **不进默认场景**：只在排排站（`lineup-avatar*`）和 `?avatar=a` / `?avatar=b` 的机位里。总高 1.40，原点在两脚之间的地面上，面朝 glTF +Z，A-pose，≤ 5 000 三角面。`_body`：一个连续的网格、四种材质（`skin` / `clothCream` / `clothMist` / `woodWhite` = 皮肤 / 上衣 / 裤子 / 鞋，导出后是四个图元）；脸是三个贴在头表面的小片：`_faceInk`（眼睛和嘴）、`_faceShine`（眼睛的高光，`ceramic`）、`_faceBlush`（腮红），都 `_noline` + `_nocast`。清单里多一项 `head: { y0, y1 }`（从最终网格上量的头底和头顶，资产门核对头高） |
-| `hair_short` | 临时的默认短发（一个零件，`hairBrown`，≤ 800 三角面） | 原点例外（见"坐标"，规格里 `origin: "worn"`）：按候选 A 的头建模，原点 = 戴着它的 A 的原点；戴到别的头上 = 绕头顶 (0, 1.40, 0) 按头高等比缩放（`src/avatar/base.ts` 的 `hairFit`） |
-
 有座位的资产（`seatY`）：零件 `<id>_cushion` 的顶面 = 座高，最高的零件在 glTF −Z 一侧（资产门的通用检查）。
 
-### 小人底模（`build_avatar.py` + `lib/sdf.py`）
+### 小人（`build_avatar.py` + `lib/sdf.py` → `avatar.glb`）
 
-两个候选是同一套做法、不同的尺寸表（`SPEC`）：
+小人不在 `furniture.glb` 里：它有骨架和蒙皮，自己一个 GLB（`public/assets/models/avatar.glb`，上限 600 KB）和一份清单（`avatar.manifest.json`），门是 `src/avatar/avatar.test.ts`。
+定稿的底模 = 底模对比里候选 B 的 3 头身骨架长度（头高 0.47，`layout.ts` 的 `AVATAR_BASE`）+ 候选 A 的肉感；全部尺寸在 `build_avatar.py` 的 `SPEC` 一张表里，骨骼的位置也从它推出。
+临时头发 `hair_short` 和落选的候选 A 已经从脚本里删掉（在提交 f929862 的 `blender/build_avatar.py` 里：`hair_fn` / `hair_short`），发型是 M3 批次 C 的事。
 
-1. **身体是一个距离场**：头、躯干、四肢各是几个椭球 / 圆台胶囊，零件之间用平滑并（`sdf.smin`，融合宽度 k）相融，所以没有"球接圆柱"的接缝。头形两个候选共用（`head_fn`，只按头高缩放），头发才能共用一份几何。
-2. **取面**：`sdf.surface_nets`（6.5 mm 的格子）取等值面，顶点沿梯度投影回等值面上；格面的四个角正负相间时（两个形体隔着不到一格的缝）先把缝合上，否则会出连着四个面的棱。
-3. **减面**：Decimate（collapse）到约 2 950 面。不开对称：对称减面在 x = 0 的缝上会留下折进去的面。
-4. **衣服是表面上的分区，不是另一层壳**：在领口 / 衣摆 / 袖口 / 裤脚 / 鞋底各切两刀（相距 `CUT` = 2 mm），布料一侧的顶点沿法线外推一个厚度（上衣 1.1 cm、裤子 0.5 cm，分界附近再外翻一点；鞋底水平外推 0.7 cm），两刀之间的那一圈窄面立起来就是台阶。领口不是平面：B 用绕脖子的竖直椭圆柱面（肩顶近乎水平，平面切不干净），A 没有脖子，领口就是头和躯干相接的那道沟。**选要切的面只按"属于哪一组"选，不按离分界多远**：减面后腿上的三角形有二三十厘米长，按距离会漏掉跨过分界的长面。
-5. **法线**：每个顶点用距离场的梯度（自定义法线），所以三带着色的明暗带不跟着减面后的三角形走；台阶面和鞋底用面法线（硬边）。头发只有 800 面，分辨不出每一缕的沟，用网格自己的平滑法线。
-6. **脸**：眼睛、高光、嘴、腮红的轮廓从正前方投到最终的头网格上（BVH 射线），前表面离皮肤 1.5 mm（高光 3 mm），背面埋进头里 4 mm；每块是封闭实体。
-7. **头发**：也是距离场（头皮外扩一层的壳 ∩ 前高后低的发际线斜面，加上沿头表面摆的十缕压扁的圆台胶囊）；取面之后先删掉埋在头里 1.2 cm 以下的面、把洞封上，再减面——否则三成多的三角形花在看不见的里层。
+1. **身体是一个距离场**：头、脖子、躯干（胸、肚子、肩线、两瓣臀）、四肢（肩 → 肘 → 腕、髋 → 膝 → 踝各两段圆台）、连指手、鞋，各是椭球 / 圆台胶囊，零件之间用平滑并（`sdf.smin`）相融。
+2. **取面**：`sdf.surface_nets`（6.5 mm 的格子）。取样格相对身体转了 (11°, 17°)：腿是竖直的，格子也竖直的话减面会沿腿的方向并出十几厘米长的竖条。
+3. **减面按尺寸场**（`Body.importance` + `SPEC.keep`）：Decimate 的顶点组给每条边的代价加上"边长 × 两端的 keep"，`vertex_group_factor = 1` 时减面变成"先并短边"——三角形各向同性，边长和 keep 大致成反比。关节两侧（肘、膝、肩和腋下、髋）最密（边长约 2.6 cm，过渡带里有三四排顶点），手和四肢次之，躯干再疏，头最疏（约 4–6 cm）。**不要用不带权重的 Decimate**：它按曲面误差减，四肢会被减成"圆截面很密、沿轴向一排顶点都没有"的长条，一弯就折。顶点组权重是反的（1 = 随便减，0 = 锁死，所以 keep 不要写 1）。
+4. **衣服是表面上的分区，不是另一层壳**：领口（一个球和肩膀的交线）、衣摆、袖口、裤脚各切一刀（面不跨分界）；分界上的顶点按它挨着的区域各有一份，布料的那一份沿法线外推一个厚度（上衣 1.1 cm、裤子 0.5 cm、领口处薄到 0.5 cm），里外两圈之间补一圈窄面 = 台阶（硬边）。
+5. **法线**：每个顶点用距离场的梯度（自定义法线），明暗带不跟着三角形走；台阶面和鞋底用面法线。
+6. **脸**：眼睛、高光、嘴、腮红的轮廓从正前方投到头的网格上，离皮肤 1.5 mm（高光 3 mm），只有朝外的一面，并进同一个网格。
+7. **一个网格、一个材质、顶点色分区**：`COLOR_0` 的 R = (区域序号 + 0.5) / 8，区域 = 皮肤 / 上衣 / 裤子 / 鞋 / 眼和嘴 / 腮红 / 高光（`REGIONS`，运行时的同一张表在 `src/avatar/regions.ts`）。颜色属性是 `FLOAT_COLOR`（线性），导出成 16 位归一化整数，值不被转换（测试读回来核对）；预览用的配色在另一个属性 `Preview` 里，不导出。
+8. **骨骼 17 根**：`hips` → `spine` → `chest` → `neck` → `head`；`chest` → 左右 `upperArm` → `foreArm` → `hand`；`hips` → 左右 `thigh` → `shin` → `foot`（L = 小人自己的左手边 = +X）。**每根骨都竖直朝上、骨的 Z 轴朝 Blender −Y**，所以骨的局部轴 = (X, Z, −Y) = glTF 的 (X, Y, Z)：导出后每个关节的静止旋转都是单位旋转，骨的局部四元数在 Blender 的 pose bone 和 three.js 的 `bone.quaternion` 里是同一组数（"绕模型的 x 轴转 −90°" = 大腿向前抬平）。绑定姿势是 A-pose（手臂离竖直 45°，`AVATAR_BASE.armAngle`）。
+9. **蒙皮权重解析地算**（`Body.weights`，不用自动权重）：顶点到各组基本体（头 / 脖子 / 躯干 / 左右臂 / 左右腿，相融之前）的距离做 softmax（τ = 1.2–1.6 cm，过渡带约 ±3–4 cm，分界落在两组之间的沟上）；组内沿骨的方向用 smoothstep 分给一串骨（肘 ±4 cm、膝 ±5 cm、腕和踝更窄，躯干按高度）。腿另有两个限制：左右各管各的一半；衣摆以上不归腿（否则大腿一抬衣摆被拧走）。每顶点留最大的 4 个权重、归一化。脸上的小片 100 % 跟 `head`。
+10. **弯曲姿势和自查**：五个姿势（坐、低头 30°、右手举到嘴边、手臂垂下、跨步；手臂用两段骨的解析 IK）在脚本里解出来，四元数写进清单的 `bends`，运行时的 `avatar-bends` 机位读的就是它。构建时核对：Blender 骨架修改器摆出来的顶点 = 脚本里 numpy 的线性混合蒙皮（差 > 0.2 mm 就中止）；清单里记下摆姿势后的关节位置和包围盒，`avatar.test.ts` 拿 three.js 的结果来对。每个姿势另打印翻面的三角形数、下巴离胸口多远、手离嘴多远、垂下的手臂离大腿多远。
 
-构建时会打印 `avatar_<x>: N body faces, M wall faces, K folded`（folded = 不是台阶、面法线却和顶点法线差 60° 以上的面，≥ 0.5 cm² 的才算；现在的二十来个都在领口的沟、腋下和鞋底台阶旁边）和量到的头高。
+导出：`export_skins`、`export_rest_position_armature`、4 个权重、`export_vertex_color="NAME"`（只导 `Color`），不导动画（批次 B 再开）。GLB 里：根节点 `avatar`（骨架对象）→ `hips` 那棵骨骼树 + 蒙皮网格 `avatar_body`。
 
 ### 书架的几个平面（摆书、摆壁灯时用）
 
@@ -114,7 +118,6 @@ Blender Z 向上、资产正面朝 −Y；导出器（`export_yup=True`）做 `(
 - `plant_monstera`：原点在**盆底中心**（规格里 `origin: "pot"`），叶子的包围盒不以它居中：x −0.29 … +0.42、z −0.38 … +0.42（glTF）。摆在布局的 `plant-monstera` 矩形中心、yaw 0 时，−x 一侧离西墙室内面还有约 11 cm。
 - `palm_tree`：原点在**树脚（零件 `_base`）底面的中心**（规格里 `origin: "base"`，检查同 `"pot"`；锚零件的名字可以带 `_noline` / `_nocast` 标记）。树干顶向本地 +X 偏 0.8 m，树冠的包围盒不以原点居中：x −0.75 … +2.44、z −1.85 … +1.72（glTF）。摆放的 y = 沙面高度 − 5 cm（树脚埋进沙里）。
 - `sailboat`：原点在船底中心（水线在它上面约 0.35 m），船头朝 glTF +Z；不由摆放清单摆放（见资产清单）。
-- `hair_short`：原点在**戴着它的小人（候选 A）的原点**，也就是两脚之间的地面；它自己悬在 y 0.99–1.47（规格里 `origin: "worn"`：资产门查它不低于 A 的下巴、比头顶高出不到 12 cm、不比头宽出 10 cm 以上）。排排站里单独摆时降 0.8 m。
 - `counter_window`、`curtain_l` / `curtain_r`：见下。
 
 `counter_window` 是贴墙家具，墙在海那一侧（+z），所以它的背板（靠墙）在 Blender −Y = glTF +Z，人坐的一侧是 glTF −Z；yaw 0 摆放即可。`curtain_l`：从房间里朝窗（朝 +z）看是左手边那幅，贴窗间墙的外缘在本地 +X，系带把中段束向 +X；`curtain_r` 是它在 Blender 里的镜像（外缘 −X）。窗帘（第 2 轮评审后）：包围盒宽 0.656、布只有 `fabricSheer` 一个材质槽、全部平滑着色（第 3 轮评审：褶的明暗不再逐面换色，而由运行时纱着色器按世界空间法线算，见 `src/env/cel.ts` 的 `SHEER_FOLD`），系带 `_noline` + `fabricSheerFold`、下垂 6 cm，带一个黄铜挂钩；注意 `kit.mesh_object` 里 `materials.clear()` 会复位所有面的材质序号，多材质网格要在加完槽之后再设 `material_index`。

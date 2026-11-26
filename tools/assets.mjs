@@ -12,7 +12,10 @@ if (!fs.existsSync(exe)) {
   console.error(`blender not found at "${exe}"; set the BLENDER environment variable to the executable`);
   process.exit(1);
 }
-const r = spawnSync(exe, ["-b", "-P", path.join(root, "blender", "build_furniture.py"), ...process.argv.slice(2)], { stdio: "inherit", cwd: root });
+const args = process.argv.slice(2);
+const avatar = args[0] === "--avatar";
+const script = avatar ? "build_avatar.py" : "build_furniture.py";
+const r = spawnSync(exe, ["-b", "-P", path.join(root, "blender", script), ...(avatar ? args.slice(1) : args)], { stdio: "inherit", cwd: root });
 if (r.error) {
   console.error(r.error.message);
   process.exit(1);

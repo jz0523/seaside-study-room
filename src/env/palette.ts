@@ -81,15 +81,17 @@ export const SLOTS = {
   placeholder: cel(0xd9cbf0, 0xc0b0e0, 0xa898cc),
   placeholderAvatar: cel(0xbcaae6, 0xa392d4, 0x8c7cc0),
   /**
-   * M3：小人（底模对比这一步先按槽位分区；正式版改成顶点色编码区域 + 运行时换色）。加在最后：不改变前面各槽位材质的创建先后。
-   * skin = 暖的浅肤色，背光两档往桃色走（G 降得比 R 快、B 不抬），不往灰里收。
+   * M3：小人的默认配色（身体网格按顶点色分区，运行时每个区域取一个槽位：src/avatar/regions.ts）。加在最后：不改变前面各槽位材质的创建先后。
+   * skin = 暖的浅肤色，背光两档往桃色走（G 降得比 R 快），不往灰里收。
+   * M3 批次 A：shade #f2bea0 → #f0c0a6、deep #e2a68c → #e0a792（下巴下那条背光带远看像红围脖：往肤色本身收一点——少一点红、多一点蓝，饱和度 34 % → 31 %）。
+   * 能收的只有这么多：palette.test.ts 要求上衣在背光两档比皮肤亮 ≥ 24 级（皮肤不能再亮）、皮肤和腮红同一档的 R 相差 ≤ 2（R 不能再降）。
    * clothCream = 默认的奶油色上衣。没有复用 fabricCream / linen：它们的 shade（#f4cf9c / #e3c9a2）和 skin.shade 的亮度只差 12 / 5 级，
    * 袖口和手臂会糊成一片；这里背光两档更亮、更黄白，比皮肤亮 25 级（palette.test.ts 的 M3 一节）。
    * clothMist = 默认的雾蓝色长裤：从 bookBlue 往灰里收、压暗一档。鞋用现有的 woodWhite，不另加槽位。
    * hairBrown = 默认的暖棕色头发：和 woodDark 差不多深，但没那么橙（小人常站在蜂蜜色的木头前面）；背光两档不压得太暗——玩家多半从背后看它，后脑勺不能是一团黑。
    * faceInk = 眼睛和嘴的墨色（描边色 FLAT.outline 提亮到"不是死黑"的下限以上）；blush = 腮红：每一档都是同一档的 skin 往粉里偏一点。
    */
-  skin: cel(0xfadec4, 0xf2bea0, 0xe2a68c),
+  skin: cel(0xfadec4, 0xf0c0a6, 0xe0a792),
   clothCream: cel(0xfaf3e2, 0xf3dfba, 0xe4c79c),
   clothMist: cel(0xacc2da, 0x869cba, 0x7086a6),
   hairBrown: cel(0xb87a48, 0x965c34, 0x7c4828),

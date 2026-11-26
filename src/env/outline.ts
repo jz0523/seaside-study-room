@@ -33,10 +33,11 @@ export function setOutlineAspect(aspect: number): void {
 /**
  * 复制一份几何体并加上 outlineNormal 属性：同一位置的所有顶点取它们面法线的平均。
  * 硬边模型（方盒、倒角）的顶点法线在棱上是分开的，直接沿它外扩，外壳会在每条棱上裂开。
+ * keep：除 position 之外还要留下的属性（蒙皮的外壳要 skinIndex / skinWeight；缺省只留 position）。
  */
-export function withOutlineNormals(source: THREE.BufferGeometry): THREE.BufferGeometry {
+export function withOutlineNormals(source: THREE.BufferGeometry, keep: readonly string[] = []): THREE.BufferGeometry {
   const g = source.index ? source.toNonIndexed() : source.clone();
-  for (const name of Object.keys(g.attributes)) if (name !== "position") g.deleteAttribute(name);
+  for (const name of Object.keys(g.attributes)) if (name !== "position" && !keep.includes(name)) g.deleteAttribute(name);
   const p = g.getAttribute("position");
   const sums = new Map<string, THREE.Vector3>();
   const keys: string[] = [];
@@ -87,7 +88,11 @@ export function injectOutlineVertex(src: string): string {
       "#include <project_vertex>",
       /* glsl */ `#include <project_vertex>
 {
-	vec4 oClip = projectionMatrix * vec4(normalize(normalMatrix * outlineNormal), 0.0);
+	vec3 oN = outlineNormal;
+	#ifdef USE_SKINNING
+	oN = (skinMatrix * vec4(oN, 0.0)).xyz; // 蒙皮的外壳（小人）：法线跟着骨头转，外推在蒙皮之后做
+	#endif
+	vec4 oClip = projectionMatrix * vec4(normalize(normalMatrix * oN), 0.0);
 	vec2 oDir = oClip.xy / max(length(oClip.xy), 1e-6);
 	float worldPerNdc = gl_Position.w / projectionMatrix[1][1];
 	float oScale = mix(1.0, uOutlineFade.z, smoothstep(uOutlineFade.x, uOutlineFade.y, gl_Position.w));
@@ -106,14 +111,14 @@ export function outlineMaterial(): THREE.MeshBasicMaterial {
       Object.assign(shader.uniforms, uniforms);
       shader.vertexShader = injectOutlineVertex(shader.vertexShader);
     };
-    material.customProgramCacheKey = () => "outline-v2";
+    material.customProgramCacheKey = () => "outline-v3";
   }
   return material;
 }
 
 /** 把若干几何体（已在同一坐标系里）合并成一个描边外壳网格。 */
 export function outlineHull(geometries: THREE.BufferGeometry[]): THREE.Mesh {
-  const merged = mergeGeometries(geometries.map(withOutlineNormals));
+  const merged = mergeGeometries(geometries.map((g) => withOutlineNormals(g)));
   if (!merged) throw new Error("outline: mergeGeometries failed");
   const mesh = new THREE.Mesh(merged, outlineMaterial());
   mesh.name = "outline";

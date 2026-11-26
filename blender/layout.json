@@ -76,13 +76,8 @@
     "frondMin": 2.6
   },
   "avatarBase": {
-    "a": {
-      "headHeight": 0.56
-    },
-    "b": {
-      "headHeight": 0.47
-    },
-    "hairHead": 0.56
+    "headHeight": 0.47,
+    "armAngle": 45
   },
   "rooms": [
     {

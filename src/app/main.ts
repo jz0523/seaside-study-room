@@ -14,7 +14,6 @@ import { setPaint } from "../env/cel";
 import { setOutlineAspect } from "../env/outline";
 import { buildScene } from "./scene";
 import { bootLineup } from "./lineup";
-import { isAvatarBaseId } from "../avatar/base";
 import { createStore, type UiState } from "./store";
 
 let resolveReady!: () => void;
@@ -44,8 +43,6 @@ async function boot(): Promise<App> {
   const { renderer, scene, camera, lights, shell, architecture, graybox, avatar, ring, ref, outdoor, batch, assetsLoaded, assetIds, coveredIds, grayboxIds } = await buildScene(canvas, {
     refMode,
     forceAssetFail: params.get("assets") === "fail",
-    // ?avatar=a / b：M3 底模对比的截图用（见 app/scene.ts）；别的值和不带参数一样
-    avatarBase: isAvatarBaseId(params.get("avatar")) ? (params.get("avatar") as "a" | "b") : null,
   });
   loading.remove();
 

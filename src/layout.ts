@@ -64,11 +64,10 @@ export const DIMS = {
 } as const;
 
 /**
- * M3 小人底模的两个候选（blender/build_avatar.py 读它，资产门核对）：总高都是 DIMS.avatarHeight，头顶都在 (0, avatarHeight, 0)。
- * headHeight = 下巴到头顶：a 是 2.5 头身，b 是 3 头身。hairHead = 临时头发 hair_short 建模时用的头高（= a 的）：
- * 戴到别的头上时绕头顶按头高等比缩放（src/avatar/base.ts）。底模选定之后，落选的那一个从这里删掉。
+ * M3 小人底模（定稿：候选 B 的 3 头身骨架长度，补上候选 A 的肉感；blender/build_avatar.py 读它，src/avatar/avatar.test.ts 核对）：
+ * 总高 DIMS.avatarHeight，头顶在 (0, avatarHeight, 0)。headHeight = 下巴到头顶（3 头身）；armAngle = 绑定姿势（A-pose）里手臂离竖直方向多少度。
  */
-export const AVATAR_BASE = { a: { headHeight: 0.56 }, b: { headHeight: 0.47 }, hairHead: 0.56 } as const;
+export const AVATAR_BASE = { headHeight: 0.47, armAngle: 45 } as const;
 
 /** 室外地形（只有 z 方向的剖面）：建筑周围一圈平的沙地，往南是匀坡，坡到 floorMin 为止。 */
 export const SHORE = {

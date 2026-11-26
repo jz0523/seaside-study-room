@@ -13,7 +13,8 @@
     "e2e": "npm run build && node tools/e2e.mjs",
     "stats": "node tools/stats.mjs docs/reference/*.webp shots/*.png",
     "exports": "vitest run src/exports.test.ts -u",
-    "assets": "node tools/assets.mjs"
+    "assets": "node tools/assets.mjs",
+    "assets:avatar": "node tools/assets.mjs --avatar"
   },
   "dependencies": {
     "preact": "^11.2.0",

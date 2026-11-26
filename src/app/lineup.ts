@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { CAMERA_FAR, CAMERA_NEAR } from "../camera/math";
 import { createLights } from "../env/lights";
-import { celFor, celMaterial } from "../env/cel";
+import { PAINT_PIXEL_ANGLE, celFor, celMaterial } from "../env/cel";
 import { outlineHull, setOutlineAspect } from "../env/outline";
 import { FLAT } from "../env/palette";
 import { createRenderer, pixelRatio } from "../env/renderer";
@@ -9,18 +9,28 @@ import { type AssetId } from "../world/assetSpecs";
 import { contactFootprints, footprints, loadFurniture } from "../world/assets";
 import { buildStaticBatch } from "../world/batch";
 import { contactPatches, lampPools } from "../world/contact";
-import { lineupPlacements, type LineupRect } from "../world/lineup";
-import { buildAvatarBase } from "../avatar/base";
+import { lineupPlacements, type AvatarRow, type BendName } from "../world/lineup";
+import { createAvatarFigure, loadAvatarAssets } from "../avatar/assets";
+import { type Pose } from "../avatar/rig";
 import { DIMS } from "../layout";
-import { FURNITURE_URL } from "./scene";
+import { AVATAR_MANIFEST_URL, AVATAR_URL, FURNITURE_URL } from "./scene";
 
 const LINEUP_FOV = 60;
 
 const SHOTS = ["lineup", "lineup-detail", "lineup-furniture", "lineup-decor", "lineup-table", "lineup-shelf", "lineup-books", "lineup-lounge", "lineup-lounge-small", "lineup-lounge-long", "lineup-terrace", "lineup-outdoor"] as const;
-/** M3 底模对比：lineup-avatar = 两组八个小人加中间的椅子；lineup-avatar-a / -b = 各自的四个加椅子（两张的镜头距离和取景相同）；lineup-avatar-side = 四个纯侧面（看身体的厚度）。 */
-const AVATAR_SHOTS = ["lineup-avatar", "lineup-avatar-a", "lineup-avatar-b", "lineup-avatar-side"] as const;
-/** 底模对比用长焦一点的镜头（视角 28°）从正前方略高处看：60° 的广角在画面两侧会把小人拉宽，比不了比例。 */
-const AVATAR_VIEW = { fov: 28, dir: new THREE.Vector3(0, 0.14, 1).normalize(), aim: 0.74, margin: 1.04 } as const;
+/**
+ * M3 的小人（批次 A）：avatar-turnaround = 光头的绑定姿势转一圈（正面、四分之三、纯侧面、背面）加一把椅子；
+ * avatar-bends = 计划 A4 的五个弯曲姿势（坐、低头、举手到嘴边、手臂垂下、跨步）的四分之三正面；avatar-bends-side = 同样五个的纯侧面。
+ */
+const AVATAR_SHOTS = ["avatar-turnaround", "avatar-bends", "avatar-bends-side"] as const;
+/**
+ * 这三张用正交相机从正前方略高处拍：透视相机下站在画面边上的小人会被转走十几度（上一步的"侧面"图其实是四分之三背面），正交下每个都是它摆的那个角度。
+ * dir = 从小人看相机的方向；aim = 镜头对准多高；margin = 取景范围比那一排宽多少；minHeight = 画面至少这么高（米）。
+ * 相机离小人的距离取"正交画面的每像素米数 ÷ 透视相机每像素的视角"，这样水彩晕染按距离淡出的那一套（paintMpp）看到的和同样大小的透视画面一样。
+ */
+const AVATAR_VIEW = { dir: new THREE.Vector3(0, 0.16, 1).normalize(), aim: 0.7, margin: 1.02, minHeight: DIMS.avatarHeight * 1.2 } as const;
+/** 地面比内容多铺出去多少：四周各 margin；朝相机的一侧（+Z）再多铺 front——正交相机俯角很小，画面下沿的视线要往前十几米才落到地面上。 */
+const GROUND = { margin: 4, front: 12 } as const;
 
 /**
  * ?lineup=1：只有一块地面、一个 1 m 参考立方、一把 10 cm 刻度的尺，和全部资产（各转 4 个朝向）按真实尺寸排开（分组见 world/lineup.ts）。
@@ -35,22 +45,28 @@ export async function bootLineup(canvas: HTMLCanvasElement): Promise<void> {
 
   const lib = await loadFurniture(FURNITURE_URL); // 失败就让页面报错：这个视图是检查资产用的，不降级
   const fp = footprints(lib);
-  const { placements, small, avatarRow } = lineupPlacements(fp);
+  const { placements, small, avatar: stage } = lineupPlacements(fp);
   const batch = buildStaticBatch(lib, placements);
   scene.add(batch.group);
   const patches = contactPatches(placements, contactFootprints(lib));
   if (patches) scene.add(patches);
-  // M3 底模对比的那一排：小人是运行时拼的（身体 + 按头的大小摆上去的头发），中间一把长桌椅当比例尺
-  for (const f of avatarRow.figures) {
-    const g = buildAvatarBase(lib, f.base, { hair: f.hair });
-    if (!g) throw new Error(`lineup: avatar base ${f.base} is not in the library`);
-    g.position.set(f.x, 0, f.z);
-    g.rotation.y = f.yaw;
-    scene.add(g);
+  // M3 的小人：自己的 GLB（骨架 + 蒙皮），姿势是 avatar.manifest.json 里 Blender 解出来的那几组四元数；坐姿的那个坐在一把长桌椅上
+  const avatarAssets = await loadAvatarAssets(AVATAR_URL);
+  const manifest = (await (await fetch(AVATAR_MANIFEST_URL)).json()) as { avatar: { bends: Record<BendName, Pose> } };
+  const rows: AvatarRow[] = [stage.turnaround, stage.bends, stage.bendsSide];
+  for (const row of rows) {
+    for (const f of row.figures) {
+      const pose = f.pose ? manifest.avatar.bends[f.pose] : null;
+      if (f.pose && !pose) throw new Error(`lineup: avatar.manifest.json has no bend pose "${f.pose}"`);
+      const fig = createAvatarFigure(avatarAssets, pose, { contact: f.pose !== "sit" });
+      fig.group.position.set(f.x, 0, f.z);
+      fig.group.rotation.y = f.yaw;
+      scene.add(fig.group);
+    }
   }
-  const scaleChair = buildStaticBatch(lib, [avatarRow.chair]);
-  scene.add(scaleChair.group);
-  const chairPatch = contactPatches([avatarRow.chair], contactFootprints(lib));
+  const stageChairs = rows.flatMap((r) => r.chairs);
+  scene.add(buildStaticBatch(lib, stageChairs).group);
+  const chairPatch = contactPatches(stageChairs, contactFootprints(lib));
   if (chairPatch) scene.add(chairPatch);
   const pools = lampPools(placements);
   if (pools) scene.add(pools);
@@ -73,8 +89,8 @@ export async function bootLineup(canvas: HTMLCanvasElement): Promise<void> {
   scene.add(content);
 
   const box = new THREE.Box3().setFromObject(scene);
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(box.max.x - box.min.x + 8, box.max.z - box.min.z + 8).rotateX(-Math.PI / 2), celFor("floor"));
-  ground.position.set((box.min.x + box.max.x) / 2, 0, (box.min.z + box.max.z) / 2);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(box.max.x - box.min.x + 2 * GROUND.margin, box.max.z - box.min.z + 2 * GROUND.margin + GROUND.front).rotateX(-Math.PI / 2), celFor("floor"));
+  ground.position.set((box.min.x + box.max.x) / 2, 0, (box.min.z + box.max.z) / 2 + GROUND.front / 2);
   ground.receiveShadow = true;
   scene.add(ground);
 
@@ -127,31 +143,29 @@ export async function bootLineup(canvas: HTMLCanvasElement): Promise<void> {
     "lineup-outdoor": [span(["palm_tree", "sailboat"], 6.5), 0.7],
   };
 
-  /** 底模对比的取景：正前方略高处、长焦；距离按范围的宽度定，所以一样宽的范围（a / b 两组）得到一样的镜头距离。 */
-  const fitFront = (r: LineupRect) => {
-    const half = THREE.MathUtils.degToRad(AVATAR_VIEW.fov) / 2;
-    const w = r.maxX - r.minX;
-    const dist = Math.max(w / 2 / (Math.tan(half) * camera.aspect), (DIMS.avatarHeight * 0.62) / Math.tan(half)) * AVATAR_VIEW.margin;
+  /** 小人那几排的取景（正交）：画面宽 = 那一排的宽度 × margin，不够高就按 minHeight 放大。 */
+  // near 是负的：相机只离小人两米（见 AVATAR_VIEW），画面下沿看到的地面在相机所在的平面后面
+  const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, -GROUND.front, CAMERA_FAR);
+  let active: THREE.Camera = camera;
+  const fitRow = (row: AvatarRow) => {
+    const r = row.frame;
+    const aspect = window.innerWidth / window.innerHeight;
+    const width = Math.max((r.maxX - r.minX) * AVATAR_VIEW.margin, AVATAR_VIEW.minHeight * aspect);
+    ortho.left = -width / 2;
+    ortho.right = width / 2;
+    ortho.top = width / aspect / 2;
+    ortho.bottom = -width / aspect / 2;
+    ortho.updateProjectionMatrix();
     const target = new THREE.Vector3((r.minX + r.maxX) / 2, AVATAR_VIEW.aim, (r.minZ + r.maxZ) / 2);
-    camera.position.copy(target).addScaledVector(AVATAR_VIEW.dir, dist);
-    camera.lookAt(target);
-    camera.updateMatrixWorld(true);
+    ortho.position.copy(target).addScaledVector(AVATAR_VIEW.dir, width / window.innerWidth / PAINT_PIXEL_ANGLE);
+    ortho.lookAt(target);
+    ortho.updateMatrixWorld(true);
   };
-  const avatarPoses: Record<(typeof AVATAR_SHOTS)[number], LineupRect> = {
-    "lineup-avatar": avatarRow.frames.all,
-    "lineup-avatar-a": avatarRow.frames.a,
-    "lineup-avatar-b": avatarRow.frames.b,
-    "lineup-avatar-side": avatarRow.frames.side,
-  };
-  const setFov = (fov: number) => {
-    if (camera.fov === fov) return;
-    camera.fov = fov;
-    camera.updateProjectionMatrix();
-  };
+  const avatarRows: Record<(typeof AVATAR_SHOTS)[number], AvatarRow> = { "avatar-turnaround": stage.turnaround, "avatar-bends": stage.bends, "avatar-bends-side": stage.bendsSide };
 
   const render = () => {
     renderer.info.reset();
-    renderer.render(scene, camera);
+    renderer.render(scene, active);
   };
   const resize = () => {
     renderer.setPixelRatio(pixelRatio());
@@ -170,14 +184,14 @@ export async function bootLineup(canvas: HTMLCanvasElement): Promise<void> {
 
   window.__shotNames = () => [...SHOTS, ...AVATAR_SHOTS];
   window.__shot = (name) => {
-    if (name in avatarPoses) {
-      setFov(AVATAR_VIEW.fov);
-      fitFront(avatarPoses[name as (typeof AVATAR_SHOTS)[number]]);
+    if (name in avatarRows) {
+      active = ortho;
+      fitRow(avatarRows[name as (typeof AVATAR_SHOTS)[number]]);
       render();
       return true;
     }
     if (!(name in poses)) return false;
-    setFov(LINEUP_FOV);
+    active = camera;
     fit(...poses[name as (typeof SHOTS)[number]]);
     render();
     return true;

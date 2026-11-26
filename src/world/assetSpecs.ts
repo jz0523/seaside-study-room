@@ -46,11 +46,7 @@ export type AssetId =
   | "parasol"
   | "planter_hydrangea"
   | "palm_tree"
-  | "sailboat"
-  // M3 第一步：小人底模的两个候选和一件临时头发（不进默认场景；只在排排站和 ?avatar=a / b 的机位里）
-  | "avatar_a"
-  | "avatar_b"
-  | "hair_short";
+  | "sailboat";
 export type AssetSpec = {
   /** 预期外形尺寸（米，glTF 坐标：x 宽、y 高、z 深），每项允许 ±tol。null = 不检查该项。 */
   size: [number | null, number | null, number | null];
@@ -65,10 +61,8 @@ export type AssetSpec = {
    * "pot"：花盆（零件 <id>_pot）底面的中心——叶和藤可以伸到别处、垂到盆底以下；
    * "wall"：背板（零件 <id>_plate）中心的安装平面上（壁灯：摆放的 y 是背板中心的高度，z 是它贴的那个面）；
    * "base"：树脚（零件 <id>_base）底面的中心——椰子树的树干是斜的、树冠偏在一边，包围盒不以树脚居中（检查同 "pot"）。
-   * "worn"：戴在小人头上的东西（头发）：原点 = 戴着它的小人（候选 A）的原点，也就是两脚之间的地面；它自己悬在头的高度上，
-   * 不落地、也不必以原点居中（刘海甩向一侧）。资产门改查它整个在头的范围里（world/assets.test.ts）。
    */
-  origin?: "floor" | "pot" | "wall" | "base" | "worn";
+  origin?: "floor" | "pot" | "wall" | "base";
   /**
    * 踩在脚下的东西（地毯）：不进拾取索引（world/pick.ts）——点它等于点它下面的地板，可以走上去；也不垫接触贴片。
    */
@@ -157,10 +151,4 @@ export const ASSET_SPECS: Record<AssetId, AssetSpec> = {
   palm_tree: { size: [null, 5.1, null], tol: 0.2, maxTriangles: 2600, origin: "base", overhead: true },
   // 小帆船：不摆进静态批次（src/env/boat.ts 单独成一个网格）；船头朝 +Z，原点在船底中心
   sailboat: { size: [1.6, 6.5, 5.0], tol: 0.05, maxTriangles: 500 },
-  // ── M3 第一步：小人底模对比（规格第 5.1 节）。总高 = DIMS.avatarHeight，原点在两脚之间的地面上，面朝 +Z，A-pose；≤ 5 000 三角面（脸上的小片算在内）──
-  // 头高（a 0.56、b 0.47：layout.ts 的 AVATAR_BASE）在资产门里用清单的 head 核对
-  avatar_a: { size: [null, DIMS.avatarHeight, null], tol: 0.02, maxTriangles: 5000 },
-  avatar_b: { size: [null, DIMS.avatarHeight, null], tol: 0.02, maxTriangles: 5000 },
-  // 临时的默认短发：按候选 A 的头建模，戴到 B 上时绕头顶等比缩小（src/avatar/base.ts）
-  hair_short: { size: [null, null, null], tol: 0, maxTriangles: 800, origin: "worn" },
 };

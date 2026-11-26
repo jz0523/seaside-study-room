@@ -14,7 +14,7 @@ import { t, type StringKey } from "../i18n/strings";
 import { type PlaceholderAvatar } from "../avatar/placeholder";
 import { sceneProbes, seaProbes, sphereProbes, type RefPlacement } from "./probes";
 import { type Store, type UiState } from "./store";
-import { SHOT_NAMES, avatarShotPose, isAvatarShotName, isShotName, shotPose } from "./shots";
+import { SHOT_NAMES, isShotName, shotPose } from "./shots";
 import { FRAME_COST, PICK_GRID, frameSync, measurePickCost, median, p95, pickGridPoints, type FrameSync, type PickCost } from "./cost";
 
 type Sample = { r: number; g: number; b: number; luma: number; sd: number; onScreen: boolean };
@@ -185,7 +185,7 @@ export function installHooks(ctx: HookContext): () => void {
   };
 
   window.__shot = (name) => {
-    const pose = name === "ref" && ctx.refMode ? ctx.ref.camera : isShotName(name) ? shotPose(name, LAYOUT, ctx.wallNav) : isAvatarShotName(name) ? avatarShotPose(name, LAYOUT) : null;
+    const pose = name === "ref" && ctx.refMode ? ctx.ref.camera : isShotName(name) ? shotPose(name, LAYOUT, ctx.wallNav) : null;
     if (!pose) return false;
     sim.frozen = true;
     ctx.uiRoot.style.display = "none";
