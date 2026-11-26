@@ -3,7 +3,9 @@ import { describe, expect, it } from "vitest";
 import { PAINT_UNIFORMS, celDecalMaterial, celMaterial } from "../env/cel";
 import { FLAT } from "../env/palette";
 import { type Layout } from "../layout";
-import { CONTACT, LAMP_POOL_RADIUS, POOL, WALL_GLOW, contactPatches, lampPools, patchGeometry } from "./contact";
+import { CONTACT, LAMP_POOL_RADIUS, POOL, SAND_CONTACT, WALL_GLOW, contactPatches, lampPools, patchGeometry, sandPatches } from "./contact";
+import { beachHeight } from "../env/shore";
+import { sunDir } from "../env/sun";
 import { type Footprint } from "./assets";
 import { type AssetId } from "./assetSpecs";
 import { type Placement } from "./placements";
@@ -222,5 +224,60 @@ describe("lampPools", () => {
   it("no lamp -> null", () => {
     expect(lampPools([p("chair_spindle_low", 0, 0, 0)])).toBeNull();
     expect(lampPools([])).toBeNull();
+  });
+});
+
+describe("sandPatches (M2c batch B: the palms' feet)", () => {
+  const foot: Footprint = { minX: -0.29, maxX: 0.29, minZ: -0.29, maxZ: 0.29 };
+  const feet = new Map<AssetId, Footprint[]>([
+    ["palm_tree", [foot, { minX: -0.25, maxX: 0.25, minZ: -0.25, maxZ: 0.25 }]],
+    ["chair_spindle_low", [{ minX: -0.21, maxX: 0.21, minZ: -0.22, maxZ: 0.2 }]],
+  ]);
+  const trees = [p("palm_tree", 24.9, -0.125, 11.6, 0.4), p("palm_tree", 26.4, -0.08, 9.3, 2.3)];
+  const mesh = sandPatches([...trees, p("chair_spindle_low", 1, 0, 1)], feet)!;
+  const pos = mesh.geometry.getAttribute("position");
+
+  it("one 12-gon per palm and nothing for furniture: an unlit wet-sand patch that neither casts nor is picked", () => {
+    expect(pos.count).toBe(2 * SAND_CONTACT.sides * 3);
+    const mat = mesh.material as THREE.MeshBasicMaterial;
+    expect(mat).toBeInstanceOf(THREE.MeshBasicMaterial);
+    expect(mat.color.getHex()).toBe(FLAT.sandWet);
+    expect(mat.polygonOffset).toBe(true);
+    expect(mesh.castShadow).toBe(false);
+    const hits: THREE.Intersection[] = [];
+    mesh.raycast(new THREE.Raycaster(new THREE.Vector3(24.9, 3, 11.6), new THREE.Vector3(0, -1, 0)), hits);
+    expect(hits).toEqual([]);
+    expect(sandPatches([p("chair_spindle_low", 1, 0, 1)], feet)).toBeNull();
+  });
+
+  it("every vertex lies on the sand (beachHeight(z) + lift: the patch follows the slope), within about 0.65 m of its tree, and every triangle faces up", () => {
+    const v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    for (let i = 0; i < pos.count; i += 3) {
+      for (let k = 0; k < 3; k++) {
+        v[k]!.fromBufferAttribute(pos, i + k);
+        expect(v[k]!.y).toBeCloseTo(beachHeight(v[k]!.z) + SAND_CONTACT.lift, 5);
+        const tree = trees[i < pos.count / 2 ? 0 : 1]!;
+        expect(Math.hypot(v[k]!.x - tree.x, v[k]!.z - tree.z)).toBeLessThanOrEqual(0.29 + SAND_CONTACT.grow + SAND_CONTACT.stretch + SAND_CONTACT.shift + 1e-6);
+      }
+      const n = v[1]!.clone().sub(v[0]!).cross(v[2]!.clone().sub(v[0]!));
+      expect(n.y).toBeGreaterThan(0);
+    }
+    // 第一棵树在坡上（z 11.6 > apronZ）：贴片的南北两端高度不同
+    const ys = Array.from({ length: pos.count / 2 }, (_, i) => pos.getY(i));
+    expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThan(0.02);
+  });
+
+  it("the patch reaches further on the side away from the sun than toward it (a hint of a shadow)", () => {
+    const sun = sunDir();
+    const h = Math.hypot(sun.x, sun.z);
+    let away = 0;
+    let toward = 0;
+    for (let i = 0; i < pos.count / 2; i++) {
+      const along = ((pos.getX(i) - trees[0]!.x) * -sun.x + (pos.getZ(i) - trees[0]!.z) * -sun.z) / h;
+      away = Math.max(away, along);
+      toward = Math.max(toward, -along);
+    }
+    expect(away - toward).toBeCloseTo(2 * SAND_CONTACT.shift, 3);
+    expect(away).toBeCloseTo(0.29 + SAND_CONTACT.grow + SAND_CONTACT.stretch + SAND_CONTACT.shift, 3);
   });
 });

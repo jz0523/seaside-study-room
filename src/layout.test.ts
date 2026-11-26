@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { BAR_DECOR_MAX, BOARDS, DIMS, LAYOUT, LOUNGE_DECOR, SHELF, TRIM, WALL_SHELF, forward, seatById, type Rect } from "./layout";
+import { BAR_DECOR_MAX, BOARDS, DIMS, LAYOUT, LOUNGE_DECOR, OUTDOOR_DECOR, PALM, SHELF, SHORE, TERRACE, TERRACE_DECOR, TRIM, WALL_SHELF, forward, seatById, type Rect } from "./layout";
 import { sunlit } from "./env/sun";
 import { buildNav, isFree } from "./nav/nav";
 
@@ -255,6 +255,62 @@ describe("M2c batch A: the lounge", () => {
     for (const d of LOUNGE_DECOR) expect(LAYOUT.decor, d.id).toContain(d);
     expect(new Set(LAYOUT.decor.map((d) => d.id)).size).toBe(LAYOUT.decor.length);
     expect(BAR_DECOR_MAX).toBeLessThanOrEqual(seatById("stool-1").seatHeight + DIMS.eyeSeatOffset - 0.15 - ob("bar-counter").height);
+  });
+});
+
+describe("M2c batch B: the terrace and the outdoors", () => {
+  const ob = (id: string) => LAYOUT.obstacles.find((o) => o.id === id)!;
+
+  test("the patio table stands between loungers 1 and 2, clear of both; lounger 1 is entered from its west side now (0.75 m between the lounger and the wall), the other two as before", () => {
+    const t = ob("patio-table");
+    expect(t.rect).toEqual({ x0: 15.8, z0: 7.75, x1: 16.3, z1: 8.25 });
+    expect(t.height).toBe(0.45);
+    const [a, b] = [ob("lounger-1").rect, ob("lounger-2").rect];
+    expect(t.rect.x0 - a.x1).toBeGreaterThanOrEqual(0.2);
+    expect(b.x0 - t.rect.x1).toBeGreaterThanOrEqual(0.2);
+    expect(t.rect.z0).toBeGreaterThanOrEqual(a.z0);
+    expect(t.rect.z1).toBeLessThanOrEqual(a.z1);
+    const s1 = seatById("lounger-1");
+    expect(s1.approach).toEqual({ x: 14.48, z: 8.3 });
+    const wallFace = LAYOUT.walls.find((w) => w.id === "mid")!.at + DIMS.wallThickness / 2;
+    expect(s1.approach.x).toBeGreaterThan(wallFace + DIMS.playerRadius);
+    expect(a.x0 - s1.approach.x).toBeGreaterThanOrEqual(DIMS.playerRadius + 0.1);
+    expect(seatById("lounger-2").approach).toEqual({ x: 17.65, z: 8.3 });
+    expect(seatById("lounger-3").approach).toEqual({ x: 20.65, z: 8.3 });
+    // 三个入座点都走得到（导航网格上是空的）；全局的"每个入座点从出生点可达"在 nav/nav.test.ts
+    const nav = buildNav(LAYOUT);
+    for (const id of ["lounger-1", "lounger-2", "lounger-3"]) expect(isFree(nav, seatById(id).approach.x, seatById(id).approach.z), id).toBe(true);
+  });
+
+  test("TERRACE: the lounger tops out under the beanbag's sea-view line, the planter under the bar stool's; the parasol is a thin pole under a canopy that clears a standing head and the glass wall", () => {
+    const eye = (id: string) => seatById(id).seatHeight + DIMS.eyeSeatOffset;
+    expect(TERRACE.loungerTop).toBeLessThanOrEqual(eye("bean-2") - 0.15);
+    expect(TERRACE.planterTop).toBeLessThanOrEqual(eye("stool-3") - 0.15);
+    expect(ob("planter").height).toBe(TERRACE.planterTop);
+    expect(TERRACE.parasol.pole).toBeLessThanOrEqual(0.06);
+    expect(TERRACE.parasol.clear).toBeGreaterThanOrEqual(DIMS.avatarHeight + 0.5);
+    const umbrella = TERRACE_DECOR.find((d) => d.asset === "parasol")!;
+    const glassFace = LAYOUT.walls.find((w) => w.id === "lounge-s")!.at + DIMS.wallThickness / 2;
+    expect(umbrella.pos.z - TERRACE.parasol.radius - glassFace).toBeGreaterThanOrEqual(0.1 - 1e-9);
+    for (const d of [...TERRACE_DECOR, ...OUTDOOR_DECOR]) expect(LAYOUT.decor, d.id).toContain(d);
+    expect(new Set(LAYOUT.decor.map((d) => d.id)).size).toBe(LAYOUT.decor.length);
+  });
+
+  test("the two palms stand on the sand east of the terrace (x >= 24, outside the building), their feet 5 cm under the sand surface, turned differently, their trunks at least 2 m apart", () => {
+    expect(OUTDOOR_DECOR.map((d) => [d.id, d.asset, d.pos.x, d.pos.z, d.yaw])).toEqual([
+      ["palm-a", "palm_tree", 24.9, 11.6, 0.4],
+      ["palm-b", "palm_tree", 26.4, 9.3, 2.3],
+    ]);
+    const east = Math.max(...LAYOUT.rooms.map((r) => r.rect.x1));
+    for (const d of OUTDOOR_DECOR) {
+      expect(d.pos.x, d.id).toBeGreaterThanOrEqual(24);
+      expect(d.pos.x - PALM.trunkRadius, d.id).toBeGreaterThan(east + 0.5);
+      const sand = SHORE.apronY - Math.max(0, d.pos.z - SHORE.apronZ) * SHORE.slope;
+      expect(d.y, d.id).toBeCloseTo(sand - 0.05, 3);
+      expect(d.pos.z, `${d.id} stands above the wet sand`).toBeLessThan(SHORE.shorelineZ - 2);
+    }
+    const [a, b] = OUTDOOR_DECOR;
+    expect(Math.hypot(a!.pos.x - b!.pos.x, a!.pos.z - b!.pos.z)).toBeGreaterThanOrEqual(2);
   });
 });
 

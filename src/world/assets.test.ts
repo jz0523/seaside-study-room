@@ -2,9 +2,10 @@ import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { describe, expect, it, vi } from "vitest";
-import { BAR_DECOR_MAX, BOARDS, CHAIR_WINDSOR_TOP, DIMS, LAYOUT, SHELF, TRIM, WALL_SHELF } from "../layout";
+import { BAR_DECOR_MAX, BOARDS, CHAIR_WINDSOR_TOP, DIMS, LAYOUT, PALM, SHELF, TERRACE, TRIM, WALL_SHELF } from "../layout";
 import { SHEER_FOLD } from "../env/cel";
 import { isSlotName } from "../env/palette";
+import { beachHeight } from "../env/shore";
 import { sunDir } from "../env/sun";
 import { architectureBoxes } from "./architecture";
 import { ASSET_SPECS, type AssetId } from "./assetSpecs";
@@ -117,12 +118,14 @@ export function gateViolations(j: Gltf, man: Manifest, size: number): string[] {
       if (Math.abs(m.min[1]!) > 0.002) v.push(`4: ${a.id} min.y ${m.min[1]} is not 0 ±2 mm`);
       for (const k of [0, 2]) if (Math.abs((m.min[k]! + m.max[k]!) / 2) > 0.01 + 1e-6) v.push(`4: ${a.id} axis ${k} is not centred (${m.min[k]}..${m.max[k]})`);
     } else {
-      const anchor = a.parts.find((p) => p.name === `${a.id}_${origin === "pot" ? "pot" : "plate"}`);
-      if (!anchor) v.push(`4: ${a.id} has origin "${origin}" but no ${origin === "pot" ? "_pot" : "_plate"} part`);
+      // 锚零件的名字可以带 _nocast / _noline 标记（椰子树整棵都带）
+      const tag = origin === "pot" ? "pot" : origin === "base" ? "base" : "plate";
+      const anchor = a.parts.find((p) => p.name.replace(/_nocast|_noline/g, "") === `${a.id}_${tag}`);
+      if (!anchor) v.push(`4: ${a.id} has origin "${origin}" but no _${tag} part`);
       else {
         const mid = (k: number) => (anchor.min[k]! + anchor.max[k]!) / 2;
         if (Math.abs(mid(0)) > 0.01 + 1e-6) v.push(`4: ${a.id} ${anchor.name} is not centred on x (${mid(0)})`);
-        if (origin === "pot") {
+        if (origin === "pot" || origin === "base") {
           if (Math.abs(anchor.min[1]!) > 0.002) v.push(`4: ${a.id} pot bottom ${anchor.min[1]} is not 0 ±2 mm`);
           if (Math.abs(mid(2)) > 0.01 + 1e-6) v.push(`4: ${a.id} pot is not centred on z (${mid(2)})`);
         } else {
@@ -789,6 +792,180 @@ describe("M2c lounge assets", () => {
   });
 });
 
+// M2c 批次 B：露台与室外的资产。
+describe("M2c terrace and outdoor assets", () => {
+  const A = (id: string) => assetsOf(json).find((a) => a.id === id)!;
+  const ob = (id: string) => LAYOUT.obstacles.find((o) => o.id === id)!;
+  const slotOf = (partName: string) => {
+    const n = json.nodes.find((x) => x.name === partName)!;
+    return json.meshes[n.mesh!]!.primitives.map((p) => json.materials![p.material!]!.name!.slice(4));
+  };
+  const has = (q: Part, mark: string) => q.name.includes(mark) || q.meshName.includes(mark);
+
+  it("the lounger: inside the layout's lounger rectangle (all three are the same size) and no taller than TERRACE.loungerTop; three linen cushion segments, the seat segment's top is the lounger seats' height and lies under each seat point; the back is on -Z (head north, feet to the sea); a sea-cloth towel with two cream stripes on a honey-wood frame", () => {
+    const l = A("lounger_deck");
+    const [w, d] = [l.max[0]! - l.min[0]!, l.max[2]! - l.min[2]!];
+    const seats = LAYOUT.seats.filter((s) => s.fixture === "lounger");
+    expect(seats).toHaveLength(3);
+    const cushion = l.parts.find((q) => q.name === "lounger_deck_cushion")!;
+    for (const s of seats) {
+      const o = ob(s.id); // 躺椅的障碍物和座位同名
+      expect(w, s.id).toBeLessThanOrEqual(o.rect.x1 - o.rect.x0 + 1e-6);
+      expect(d, s.id).toBeLessThanOrEqual(o.rect.z1 - o.rect.z0 + 1e-6);
+      expect(w, s.id).toBeGreaterThan(o.rect.x1 - o.rect.x0 - 0.05);
+      expect(d, s.id).toBeGreaterThan(o.rect.z1 - o.rect.z0 - 0.05);
+      expect(Math.abs(cushion.max[1]! - s.seatHeight), s.id).toBeLessThanOrEqual(0.005);
+      // 座位在资产局部坐标里的位置（摆放 = 矩形中心、yaw 0）落在坐段里，离它的边 ≥ 10 cm
+      const [lx, lz] = [s.pos.x - (o.rect.x0 + o.rect.x1) / 2, s.pos.z - (o.rect.z0 + o.rect.z1) / 2];
+      expect(lx - cushion.min[0]!, s.id).toBeGreaterThanOrEqual(0.1);
+      expect(cushion.max[0]! - lx, s.id).toBeGreaterThanOrEqual(0.1);
+      expect(lz - cushion.min[2]!, s.id).toBeGreaterThanOrEqual(0.1);
+      expect(cushion.max[2]! - lz, s.id).toBeGreaterThanOrEqual(0.1);
+      expect(furniturePlacements(LAYOUT).find((p) => p.replaces === s.id)!.yaw, s.id).toBe(s.yaw);
+    }
+    expect(l.max[1]!).toBeLessThanOrEqual(TERRACE.loungerTop);
+    expect(l.max[1]!).toBeGreaterThan(0.55); // 靠背确实斜起来了
+    const cushions = l.parts.filter((q) => /_cushion(Foot|Back)?$/.test(q.name));
+    expect(cushions).toHaveLength(3);
+    for (const q of cushions) expect(slotOf(q.name), q.name).toEqual(["linen"]);
+    const back = l.parts.find((q) => q.name === "lounger_deck_cushionBack")!;
+    expect(back.max[1]!).toBe(l.max[1]!);
+    expect((back.min[2]! + back.max[2]!) / 2).toBeLessThan(-0.4);
+    const foot = l.parts.find((q) => q.name === "lounger_deck_cushionFoot")!;
+    expect((foot.min[2]! + foot.max[2]!) / 2).toBeGreaterThan(0.4);
+    const towel = l.parts.filter((q) => /_towel/.test(q.name));
+    expect(towel.map((q) => slotOf(q.name)[0]).sort()).toEqual(["fabricCream", "fabricCream", "seaCloth"]);
+    for (const q of towel) expect(has(q, "_nocast"), q.name).toBe(true);
+    for (const q of l.parts.filter((x) => !/_cushion|_towel/.test(x.name))) expect(slotOf(q.name), q.name).toEqual(["woodHoney"]);
+    expect(l.parts.filter((q) => /_leg\d$/.test(q.name))).toHaveLength(4);
+  });
+
+  it("the patio table matches its obstacle (diameter and height within 5 mm), stands on three legs and has no central column, so the parasol pole passes through its centre", () => {
+    const [t, o] = [A("table_patio"), ob("patio-table")];
+    expect(Math.abs(t.max[0]! - t.min[0]! - (o.rect.x1 - o.rect.x0))).toBeLessThanOrEqual(0.005);
+    expect(Math.abs(t.max[2]! - t.min[2]! - (o.rect.z1 - o.rect.z0))).toBeLessThanOrEqual(0.005);
+    expect(Math.abs(t.max[1]! - o.height)).toBeLessThanOrEqual(0.005);
+    expect(t.parts.map((q) => q.name).sort()).toEqual(["table_patio_leg0", "table_patio_leg1", "table_patio_leg2", "table_patio_ring", "table_patio_top"]);
+    // 三条腿的包围盒都不含轴线周围 6 cm（杆的半径 2.5 cm）；横档是一个圈，圈的内径远大于杆
+    for (const q of t.parts.filter((x) => /_leg\d$/.test(x.name))) {
+      const dx = Math.max(q.min[0]!, -q.max[0]!, 0);
+      const dz = Math.max(q.min[2]!, -q.max[2]!, 0);
+      expect(Math.hypot(dx, dz), q.name).toBeGreaterThanOrEqual(0.06);
+    }
+    // 阳伞摆在桌心，桌上的茶杯不碰杆、也不出桌沿
+    const umbrella = LAYOUT.decor.find((q) => q.asset === "parasol")!;
+    expect(umbrella.pos).toEqual({ x: (o.rect.x0 + o.rect.x1) / 2, z: (o.rect.z0 + o.rect.z1) / 2 });
+    expect(umbrella.y).toBe(0);
+    const cup = LAYOUT.decor.find((q) => q.id === "patio-cup")!;
+    const cr = (manifest.tea_cup!.max[0]! - manifest.tea_cup!.min[0]!) / 2;
+    const off = Math.hypot(cup.pos.x - umbrella.pos.x, cup.pos.z - umbrella.pos.z);
+    expect(cup.y).toBe(o.height);
+    expect(off - cr).toBeGreaterThanOrEqual(TERRACE.parasol.pole / 2 + 0.03);
+    expect(off + cr).toBeLessThanOrEqual((o.rect.x1 - o.rect.x0) / 2);
+  });
+
+  it("the parasol: the pole is TERRACE.parasol.pole thick and stands on the origin; everything else (canopy, ribs, hub, finial) is above TERRACE.parasol.clear; the canopy is one un-outlined mesh in linen and sea cloth that casts; placed, the canopy clears the glass wall and stays over the terrace", () => {
+    const p = A("parasol");
+    const pole = p.parts.find((q) => q.name === "parasol_pole")!;
+    for (const k of [0, 2]) {
+      expect(pole.max[k]! - pole.min[k]!, `pole axis ${k}`).toBeLessThanOrEqual(TERRACE.parasol.pole + 1e-6);
+      expect(pole.max[k]! - pole.min[k]!, `pole axis ${k}`).toBeGreaterThan(TERRACE.parasol.pole * 0.9);
+      expect(Math.abs(pole.min[k]! + pole.max[k]!)).toBeLessThan(1e-6);
+    }
+    expect(pole.min[1]!).toBeCloseTo(0, 6);
+    for (const q of p.parts.filter((x) => x !== pole)) expect(q.min[1]!, q.name).toBeGreaterThanOrEqual(TERRACE.parasol.clear);
+    const canopy = p.parts.find((q) => q.name.startsWith("parasol_canopy"))!;
+    expect(slotOf(canopy.name).sort()).toEqual(["linen", "seaCloth"]);
+    expect(has(canopy, "_noline")).toBe(true);
+    expect(has(canopy, "_nocast")).toBe(false);
+    expect(canopy.max[1]! - canopy.min[1]!).toBeGreaterThan(0.2); // 是伞形，不是一块平板
+    for (const k of [0, 2]) expect((canopy.max[k]! - canopy.min[k]!) / 2).toBeCloseTo(TERRACE.parasol.radius, 3);
+    const ribs = p.parts.find((q) => q.name.startsWith("parasol_ribs"))!;
+    expect(has(ribs, "_nocast") && has(ribs, "_noline")).toBe(true);
+    // 头顶的东西不进拾取索引（world/pick.ts）：点伞面 = 点伞下的躺椅或地板
+    expect(ASSET_SPECS.parasol.overhead).toBe(true);
+    expect(ASSET_SPECS.palm_tree.overhead).toBe(true);
+    // 摆放后：伞面北沿离落地玻璃那面墙的室外面 ≥ 5 cm，整个伞面在露台的范围里
+    const d = LAYOUT.decor.find((q) => q.asset === "parasol")!;
+    const wall = LAYOUT.walls.find((q) => q.id === "lounge-s")!;
+    const terrace = LAYOUT.rooms.find((q) => q.id === "terrace")!.rect;
+    expect(d.pos.z + canopy.min[2]! - (wall.at + DIMS.wallThickness / 2)).toBeGreaterThanOrEqual(0.05);
+    expect(d.pos.x + canopy.min[0]!).toBeGreaterThan(terrace.x0 + DIMS.wallThickness / 2);
+    expect(d.pos.x + canopy.max[0]!).toBeLessThan(terrace.x1);
+    expect(d.pos.z + canopy.max[2]!).toBeLessThan(terrace.z1);
+  });
+
+  it("the planter: fits the layout's planter rectangle and stays under TERRACE.planterTop; a white wooden box (outlined, casting) on four feet with dark soil; four flower heads; florets, leaves and the leaf mound neither cast nor are outlined", () => {
+    const [pl, o] = [A("planter_hydrangea"), ob("planter")];
+    expect(pl.max[0]! - pl.min[0]!).toBeLessThanOrEqual(o.rect.x1 - o.rect.x0 + 1e-6);
+    expect(pl.max[2]! - pl.min[2]!).toBeLessThanOrEqual(o.rect.z1 - o.rect.z0 + 1e-6);
+    expect(pl.max[1]!).toBeLessThanOrEqual(TERRACE.planterTop);
+    expect(o.height).toBe(TERRACE.planterTop);
+    for (const n of ["box", "rim", "foot0", "foot1", "foot2", "foot3"]) {
+      const q = pl.parts.find((x) => x.name === `planter_hydrangea_${n}`)!;
+      expect(slotOf(q.name), n).toEqual(["woodWhite"]);
+      expect(has(q, "_nocast") || has(q, "_noline"), n).toBe(false);
+    }
+    expect(slotOf("planter_hydrangea_soil")).toEqual(["woodDark"]);
+    const heads = pl.parts.filter((q) => /_head\d_noline$/.test(q.name));
+    expect(heads).toHaveLength(4);
+    const soft = pl.parts.filter((q) => /_florets_|_leaves_|_mound/.test(q.name));
+    expect(soft.length).toBeGreaterThanOrEqual(5);
+    for (const q of soft) expect(has(q, "_nocast") && has(q, "_noline"), q.name).toBe(true);
+    expect(pl.parts.filter((q) => /_florets_/.test(q.name)).map((q) => slotOf(q.name)[0]).sort()).toEqual(["petalBlue", "petalLilac", "petalWhite"]);
+    // 花头都在箱口以上
+    const rim = pl.parts.find((q) => q.name === "planter_hydrangea_rim")!;
+    for (const q of heads) expect(q.min[1]!, q.name).toBeGreaterThan(rim.max[1]!);
+  });
+
+  it("the palm: its origin is the foot (the base part); every part is _nocast and _noline; trunk and base stay inside the PALM box (leaning to +X by PALM.lean); fronds, crown and coconuts all hang above PALM.frondMin; three leaf slots; placed, both feet are sunk 5 cm into the sand east of the terrace rail", () => {
+    const palm = A("palm_tree");
+    for (const q of palm.parts) expect(has(q, "_nocast") && has(q, "_noline"), q.name).toBe(true);
+    const low = palm.parts.filter((q) => /_trunk|_base/.test(q.name));
+    expect(low).toHaveLength(2);
+    for (const q of low) {
+      expect(slotOf(q.name), q.name).toEqual(["palmTrunk"]);
+      expect(q.min[0]!, q.name).toBeGreaterThanOrEqual(-PALM.trunkRadius);
+      expect(q.max[0]!, q.name).toBeLessThanOrEqual(PALM.lean + PALM.trunkRadius);
+      expect(q.min[2]!, q.name).toBeGreaterThanOrEqual(-PALM.trunkRadius);
+      expect(q.max[2]!, q.name).toBeLessThanOrEqual(PALM.trunkRadius);
+    }
+    const trunk = low.find((q) => /_trunk/.test(q.name))!;
+    expect(trunk.max[0]!).toBeGreaterThan(PALM.lean); // 确实是斜的
+    expect(trunk.max[1]!).toBeGreaterThan(4);
+    const high = palm.parts.filter((q) => !low.includes(q));
+    for (const q of high) expect(q.min[1]!, q.name).toBeGreaterThanOrEqual(PALM.frondMin);
+    const fronds = high.filter((q) => /_fronds_/.test(q.name));
+    expect(fronds.map((q) => slotOf(q.name)[0]).sort()).toEqual(["leaf", "leafLight", "leafOlive"]);
+    expect(Math.max(...fronds.map((q) => q.max[0]! - q.min[0]!))).toBeGreaterThan(3); // 树冠有 3 m 多宽
+    // 摆放：两棵都在露台东栏杆以东至少 1 m 的沙地上，树脚比沙面低 5 cm（沙面 = SHORE 的剖面）
+    const rail = LAYOUT.walls.find((w) => w.id === "rail-e")!.at;
+    const trees = LAYOUT.decor.filter((d) => d.asset === "palm_tree");
+    expect(trees.map((d) => d.id)).toEqual(["palm-a", "palm-b"]);
+    for (const d of trees) {
+      expect(d.pos.x - rail, d.id).toBeGreaterThanOrEqual(1);
+      expect(d.y, d.id).toBeCloseTo(beachHeight(d.pos.z) - 0.05, 3);
+    }
+    expect(trees[0]!.yaw).not.toBe(trees[1]!.yaw);
+  });
+
+  it("the sailboat: bow on +Z (the jib ahead of the mast, the mainsail and the cabin behind it), a white hull under a wooden deck, linen sails; it is in no placement (env/boat.ts draws it as its own mesh)", () => {
+    const b = A("sailboat");
+    const part = (n: string) => b.parts.find((q) => q.name === `sailboat_${n}`)!;
+    const mid = (q: Part, k: number) => (q.min[k]! + q.max[k]!) / 2;
+    expect(mid(part("sailJib"), 2)).toBeGreaterThan(mid(part("mast"), 2));
+    expect(mid(part("sailMain"), 2)).toBeLessThan(mid(part("mast"), 2));
+    expect(mid(part("cabin"), 2)).toBeLessThan(mid(part("mast"), 2));
+    expect(part("hull").max[2]!).toBeCloseTo(2.5, 2);
+    expect(slotOf("sailboat_hull")).toEqual(["woodWhite"]);
+    expect(slotOf("sailboat_deck")).toEqual(["woodHoney"]);
+    for (const n of ["sailMain", "sailJib"]) expect(slotOf(`sailboat_${n}`), n).toEqual(["linen"]);
+    expect(part("mast").max[1]!).toBe(b.max[1]!);
+    expect(part("deck").max[0]!).toBeGreaterThan(part("hull").max[0]!); // 甲板比船身宽：侧面看是一道木色的舷边
+    expect(furniturePlacements(LAYOUT).filter((p) => p.asset === "sailboat")).toEqual([]);
+  });
+});
+
 describe("asset gate mutations: each check bites", () => {
   const base = () => ({ j: clone(json), m: clone(manifest) });
   const fails = (j: Gltf, m: Manifest, re: RegExp, sz = size) => gateViolations(j, m, sz).some((s) => re.test(s));
@@ -1120,7 +1297,15 @@ describe("runtime loader (libraryFromScene on the real GLB, parsed by GLTFLoader
     const whole = footprints(lib);
     const cf = contactFootprints(lib);
     expect([...cf.keys()].sort()).toEqual([...lib.keys()].sort());
-    for (const id of ["chair_spindle_low", "counter_window", "chair_windsor", "armchair_reading", "bookshelf_bay"] as const) expect(cf.get(id), id).toEqual([whole.get(id)]);
+    for (const id of ["chair_spindle_low", "counter_window", "chair_windsor", "armchair_reading", "bookshelf_bay", "lounger_deck", "planter_hydrangea"] as const) expect(cf.get(id), id).toEqual([whole.get(id)]);
+    // M2c 批次 B：阳伞只有杆脚（5 cm），不是 2.6 m 的伞面；露台小桌是三只脚；椰子树是树脚（树干的底圈和那一圈根），不是树冠
+    const pole = cf.get("parasol")!;
+    expect(pole).toHaveLength(1);
+    expect(pole[0]!.maxX - pole[0]!.minX).toBeLessThanOrEqual(TERRACE.parasol.pole + 1e-6);
+    expect(cf.get("table_patio")).toHaveLength(3);
+    const palm = cf.get("palm_tree")!;
+    expect(palm.length).toBeGreaterThanOrEqual(1);
+    for (const f of palm) expect(Math.max(-f.minX, f.maxX, -f.minZ, f.maxZ)).toBeLessThanOrEqual(PALM.trunkRadius);
     const area = (f: { minX: number; maxX: number; minZ: number; maxZ: number }) => (f.maxX - f.minX) * (f.maxZ - f.minZ);
     // 长桌：四块，各在一个角上，每块不到 0.2 m 见方
     const table = cf.get("table_long")!;

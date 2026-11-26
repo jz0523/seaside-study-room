@@ -124,6 +124,18 @@ describe("buildPickIndex", () => {
     expect(pickFurniture(index, { x: 5, y: 2, z: 5 }, { x: 0, y: -1, z: 0 })!.placementIndex).toBe(1); // 站在地毯上的椅子照常点得中
   });
 
+  it("an overhead asset (the parasol; M2c batch B) gets no entry either: a ray from above through its canopy lands on the lounger under it", () => {
+    const withUmbrella: AssetLibrary = new Map([...lib(), ["parasol", [part(box(2.6, 0.3, 2.6, 0, 2.2, 0), "linen"), part(box(0.05, 2.3, 0.05))]], ["lounger_deck", [part(box(0.7, 0.3, 1.9))]]]);
+    const placements = [pl("parasol", 5, 0, 5, 0), pl("lounger_deck", 5.8, 0, 5.4, 0)];
+    const index = buildPickIndex(withUmbrella, placements);
+    expect(index.count).toBe(1);
+    expect([...index.placement]).toEqual([1]);
+    const hit = pickFurniture(index, { x: 5.8, y: 4, z: 5.4 }, { x: 0, y: -1, z: 0 })!; // 正上方往下：先穿过伞面
+    expect(hit.placementIndex).toBe(1);
+    expect(hit.point.y).toBeCloseTo(0.3, 6);
+    expect(pickFurniture(index, { x: 4.2, y: 4, z: 4.6 }, { x: 0, y: -1, z: 0 })).toBeNull(); // 伞面下没有东西的地方：落到地板
+  });
+
   it("one entry per placement whose asset is in the library; placement keeps the index into the array that was passed in", () => {
     const placements = [pl("book_stack", 0, 0, 0, 0), pl("chair_spindle_low", 1, 0, 1, 0), pl("book_stack", 2, 0, 2, 0), pl("lamp_brass", 3, 0, 3, 0)];
     const index = buildPickIndex(lib(), placements);

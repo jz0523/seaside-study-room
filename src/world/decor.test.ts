@@ -2,7 +2,7 @@
 // 尺寸读磁盘上的 manifest（资产的真实包围盒），位置读 LAYOUT；不写死任何 x 坐标。
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { BAR_DECOR_MAX, CHAIR_WINDSOR_TOP, DIMS, LAYOUT, LIB_DECOR_M2B, LOUNGE_DECOR, SHELF, TRIM, VASE_SEAT_MIN, WALL_SHELF, forward, type Decor, type Opening, type Rect, type Seat } from "../layout";
+import { BAR_DECOR_MAX, CHAIR_WINDSOR_TOP, DIMS, LAYOUT, LIB_DECOR_M2B, LOUNGE_DECOR, OUTDOOR_DECOR, PALM, SHELF, TERRACE, TERRACE_DECOR, TRIM, VASE_SEAT_MIN, WALL_SHELF, forward, type Decor, type Opening, type Rect, type Seat } from "../layout";
 import { projectToFrame, rayThroughFrame, sceneProbes } from "../app/probes";
 import { shotPose } from "../app/shots";
 import { buildNav } from "../nav/nav";
@@ -36,10 +36,37 @@ function footprint(d: Decor): Rect {
 }
 const overlap = (a: Rect, b: Rect) => a.x0 < b.x1 && b.x0 < a.x1 && a.z0 < b.z1 && b.z0 < a.z1;
 
+/**
+ * M2c 批次 B：两件"下面是一根杆、上面是一大片"的东西，在平面规则里只算它们落地的那一部分——
+ *   阳伞：只算杆（直径 TERRACE.parasol.pole）；伞面在 TERRACE.parasol.clear 以上，是头顶的东西（资产门核对伞面的下沿）；
+ *   椰子树：只算树干（PALM：原点周围 trunkRadius、沿本地 +X 到 lean + trunkRadius，按 yaw 转过）；叶子在 PALM.frondMin 以上（资产门核对）。
+ * 别的资产返回 null（用整件的包围盒）。
+ */
+function standingPart(d: { asset: string; pos: { x: number; z: number }; yaw: number }): Rect | null {
+  if (d.asset === "parasol") {
+    const r = TERRACE.parasol.pole / 2;
+    return { x0: d.pos.x - r, x1: d.pos.x + r, z0: d.pos.z - r, z1: d.pos.z + r };
+  }
+  if (d.asset === "palm_tree") {
+    const R = PALM.trunkRadius;
+    const c = Math.cos(d.yaw);
+    const s = Math.sin(d.yaw);
+    const xs: number[] = [];
+    const zs: number[] = [];
+    for (const x of [-R, PALM.lean + R])
+      for (const z of [-R, R]) {
+        xs.push(d.pos.x + x * c + z * s);
+        zs.push(d.pos.z - x * s + z * c);
+      }
+    return { x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs) };
+  }
+  return null;
+}
+
 describe("decor (window wall)", () => {
-  // LAYOUT.decor = 窗边摆件 + M2b 的图书馆摆件（长桌、边桌、壁灯）+ M2c 的休息室摆件（后两个列表各有单独的一组测）。这一组的数量、"站在台面上"、
-  // 规则 2 / 3、"每道窗间墙一瓶"只对窗边摆件说话；"高的东西离座位 ≥ 1 m"和"占地互不重叠"仍然遍历全部。
-  const m2b = new Set([...LIB_DECOR_M2B, ...LOUNGE_DECOR].map((d) => d.id));
+  // LAYOUT.decor = 窗边摆件 + M2b 的图书馆摆件（长桌、边桌、壁灯）+ M2c 的休息室摆件 + 露台的阳伞和茶杯 + 室外的两棵椰子树（后面几个列表各有单独的一组测）。
+  // 这一组的数量、"站在台面上"、规则 2 / 3、"每道窗间墙一瓶"只对窗边摆件说话；"高的东西离座位 ≥ 1 m"和"占地互不重叠"仍然遍历全部。
+  const m2b = new Set([...LIB_DECOR_M2B, ...LOUNGE_DECOR, ...TERRACE_DECOR, ...OUTDOOR_DECOR].map((d) => d.id));
   const WIN_DECOR = LAYOUT.decor.filter((d) => !m2b.has(d.id));
   const lamps = WIN_DECOR.filter((d) => d.asset === "lamp_brass");
   const vases = WIN_DECOR.filter((d) => d.asset === "vase_hydrangea");
@@ -53,7 +80,7 @@ describe("decor (window wall)", () => {
     expect(curtains.filter((d) => d.asset === "curtain_l")).toHaveLength(4);
     expect(curtains.filter((d) => d.asset === "curtain_r")).toHaveLength(4);
     expect(WIN_DECOR).toHaveLength(18);
-    expect(LAYOUT.decor).toHaveLength(18 + LIB_DECOR_M2B.length + LOUNGE_DECOR.length);
+    expect(LAYOUT.decor).toHaveLength(18 + LIB_DECOR_M2B.length + LOUNGE_DECOR.length + TERRACE_DECOR.length + OUTDOOR_DECOR.length);
     expect(new Set(LAYOUT.decor.map((d) => d.id)).size).toBe(LAYOUT.decor.length);
   });
 
@@ -85,7 +112,18 @@ describe("decor (window wall)", () => {
     const tooClose = (items: Decor[]) =>
       items.flatMap((d) => (height(d) > 0.25 ? LAYOUT.seats.filter((s) => Math.hypot(d.pos.x - s.pos.x, d.pos.z - s.pos.z) < VASE_SEAT_MIN).map((s) => `${d.id} vs ${s.id}`) : []));
     expect(VASE_SEAT_MIN).toBeGreaterThanOrEqual(1.0);
-    expect(tooClose(LAYOUT.decor)).toEqual([]);
+    // M2c 批次 B：阳伞不归这条管。这条说的是"坐着时视野里不该有离脸一米以内的高东西"；阳伞落地的只有一根 5 cm 的杆，立在 1、2 号躺椅之间
+    //（离两个座位各 0.85 m）、而且在座位的侧后方（杆的 z 小于座位的 z：朝海坐着时它在视野之外），伞面在头顶 2 m 以上。下面单独断言这两点。
+    expect(tooClose(LAYOUT.decor.filter((d) => d.asset !== "parasol"))).toEqual([]);
+    const umbrella = LAYOUT.decor.filter((d) => d.asset === "parasol");
+    expect(umbrella).toHaveLength(1);
+    const near = LAYOUT.seats.filter((s) => Math.hypot(umbrella[0]!.pos.x - s.pos.x, umbrella[0]!.pos.z - s.pos.z) < VASE_SEAT_MIN);
+    expect(near.map((s) => s.id).sort()).toEqual(["lounger-1", "lounger-2"]);
+    for (const s of near) {
+      expect(s.yaw, s.id).toBe(0);
+      expect(umbrella[0]!.pos.z, `the pole is not in front of ${s.id}`).toBeLessThan(s.pos.z);
+      expect(Math.abs(umbrella[0]!.pos.x - s.pos.x), s.id).toBeGreaterThanOrEqual(0.8);
+    }
     // 这条规则会咬人：台面西端那个旧位置（离端头 0.19 m）离最近的座位只有约 0.9 m
     const old: Decor = { id: "old-vase-w", asset: "vase_hydrangea", pos: { x: counter.x0 + 0.19, z: 9.55 }, y: DIMS.tableHeight, yaw: 0 };
     expect(tooClose([old]).length).toBeGreaterThan(0);
@@ -128,7 +166,9 @@ describe("decor (window wall)", () => {
         }
         // 窗间墙中线处两幅窗帘的包围盒允许相互重叠 <= 2 cm：各缩进 1 cm 再判（缩进 1 cm 后仍重叠 = 重叠超过 2 cm）
         const tol = isCurtain(a) && isCurtain(b) ? 0.01 : 0;
-        expect(overlap(shrunk(footprint(a), tol), shrunk(footprint(b), tol)), `${a.id} / ${b.id}`).toBe(false);
+        // 阳伞和椰子树只算落地的那一部分（杆 / 树干）：伞面下的茶杯、两棵树在半空交错的叶子都不算叠在一起
+        const plan = (d: Decor) => standingPart(d) ?? footprint(d);
+        expect(overlap(shrunk(plan(a), tol), shrunk(plan(b), tol)), `${a.id} / ${b.id}`).toBe(false);
       }
     expect(stacked).toBe(6); // 搁板 ↔ 它下面的茶具、点心盘；搁板 ↔ 它上面的绿植、画框、书；搁板上的书 ↔ 正下方台面上的点心盘。别处没有上下叠着的摆件
   });
@@ -385,17 +425,20 @@ describe("M2c lounge decor and the sea-view rule for the rest seats", () => {
   //   1. 这个座位自己的家具。吧台凳面前的吧台按数字本来就过（眼高 1.24 − 0.15 = 1.09 ≥ 0.95），不用豁免；
   //      沙发 A 用得上：它在吧台正西，M1 第 2 轮评审定的是"沙发 A 从吧台西边的门洞看海"（layout.test.ts 的 both sofa A seats look past the bar counter），
   //      吧台的西端（x 19.9）进了 sofaA-2（x 19.6）走廊的东沿，顶面 0.95 比它的限高 0.85 高 10 cm——这是已定的布局，不是新挡上去的东西。
-  //   2. 截面 ≤ 6 cm 的杆（和窗梃同理，挡不住景）以及整体在眼高 + 1.0 以上的东西（头顶的伞面）。批次 B 的阳伞要用这一条：把它的资产 id 加进 POLES，
-  //      并在资产门里核对杆的截面和伞面下沿；批次 A 没有这样的东西，POLES 是空的。
+  //   2. 截面 ≤ 6 cm 的杆（和窗梃同理，挡不住景）以及整体在眼高 + 1.0 以上的东西（头顶的伞面）。批次 B 的阳伞用这一条：它的资产 id 在 POLES 里，
+  //      下面另有一条断言核对 TERRACE.parasol 的杆径和伞面下沿，资产门（assets.test.ts）核对模型确实是这两个数。
+  //   3. 椰子树（批次 B）：只看树干在不在走廊里（standingPart：PALM 的那只盒子）；树冠伸进走廊上空不算——叶子的最低点在 PALM.frondMin 以上，
+  //      下面的断言核对它高过每个朝海休息位的眼高 + 1.0，资产门核对模型。
   const OWN: Record<string, string[]> = { sofaA: ["bar-counter"] };
-  const POLES = new Set<string>();
+  const POLES = new Set<string>(["parasol"]);
   const CORRIDOR = 1.2;
   const blocked = (placements: Placement[]): string[] => {
     const out: string[] = [];
     for (const s of LAYOUT.seats.filter((q) => q.kind === "rest" && q.yaw === 0)) {
       const eye = s.seatHeight + DIMS.eyeSeatOffset;
       for (const q of placements) {
-        const f = footprint({ id: "", asset: q.asset, pos: { x: q.x, z: q.z }, y: q.y, yaw: q.yaw });
+        const d = { id: "", asset: q.asset, pos: { x: q.x, z: q.z }, y: q.y, yaw: q.yaw };
+        const f = (q.asset === "palm_tree" ? standingPart(d) : null) ?? footprint(d);
         if (f.z1 <= s.pos.z + 0.3 || f.x1 < s.pos.x - CORRIDOR || f.x0 > s.pos.x + CORRIDOR) continue;
         if (q.replaces && OWN[s.group]?.includes(q.replaces)) continue;
         if (POLES.has(q.asset) || q.y + MANIFEST[q.asset]!.min[1] >= eye + 1.0) continue;
@@ -413,6 +456,24 @@ describe("M2c lounge decor and the sea-view rule for the rest seats", () => {
     expect(blocked(furniturePlacements(LAYOUT))).toEqual([]);
   });
 
+  it("sea view, the two exemptions of batch B rest on numbers: the parasol's pole is at most 6 cm thick and its canopy hangs 1.0 m above every sea-facing rest eye; the palm fronds too, and both trunks stand at x >= 24, outside every corridor", () => {
+    const eyes = LAYOUT.seats.filter((q) => q.kind === "rest" && q.yaw === 0).map((q) => q.seatHeight + DIMS.eyeSeatOffset);
+    const highest = Math.max(...eyes);
+    expect(TERRACE.parasol.pole).toBeLessThanOrEqual(0.06);
+    const umbrella = LAYOUT.decor.find((d) => d.asset === "parasol")!;
+    const under = LAYOUT.seats.filter((q) => q.kind === "rest" && q.yaw === 0 && Math.abs(q.pos.x - umbrella.pos.x) <= CORRIDOR + TERRACE.parasol.radius && umbrella.pos.z + TERRACE.parasol.radius > q.pos.z + 0.3);
+    expect(under.map((q) => q.id).sort()).toEqual(["bean-1", "bean-2", "lounger-1", "lounger-2"]); // 伞面进了这几个座位的走廊；吧台凳（眼高 1.24）和沙发不在内
+    for (const q of under) expect(TERRACE.parasol.clear, q.id).toBeGreaterThanOrEqual(q.seatHeight + DIMS.eyeSeatOffset + 1.0);
+    const palms = LAYOUT.decor.filter((d) => d.asset === "palm_tree");
+    expect(palms).toHaveLength(2);
+    const east = Math.max(...LAYOUT.seats.filter((q) => q.kind === "rest" && q.yaw === 0).map((q) => q.pos.x)) + CORRIDOR;
+    for (const d of palms) {
+      expect(d.pos.x, d.id).toBeGreaterThanOrEqual(24);
+      expect(standingPart(d)!.x0, `${d.id}: the whole trunk is east of the last corridor`).toBeGreaterThan(east);
+      expect(d.y + PALM.frondMin, d.id).toBeGreaterThanOrEqual(highest + 1.0);
+    }
+  });
+
   it("the rule bites: a vase on the bar in front of a stool, a floor lamp between the beanbag and the door, and the bar itself for sofa A once the exemption is not applied", () => {
     const bar = ob("bar-counter");
     const vase: Placement = { asset: "vase_hydrangea", x: seatX("stool-2"), y: bar.height, z: (bar.rect.z0 + bar.rect.z1) / 2, yaw: 0, replaces: null };
@@ -421,6 +482,9 @@ describe("M2c lounge decor and the sea-view rule for the rest seats", () => {
     expect(blocked([lamp]).some((m) => m.startsWith("bean-1"))).toBe(true);
     const barAsDecor: Placement = { asset: "bar_counter", x: (bar.rect.x0 + bar.rect.x1) / 2, y: 0, z: (bar.rect.z0 + bar.rect.z1) / 2, yaw: 0, replaces: null };
     expect(blocked([barAsDecor]).map((m) => m.split(" ")[0])).toEqual(["sofaA-2"]);
+    // 批次 B：椰子树的树干挪到 3 号躺椅正前方的沙地上就会被报出来（树冠的豁免不盖树干）
+    const palm: Placement = { asset: "palm_tree", x: seatX("lounger-3"), y: -0.1, z: 11.5, yaw: 0, replaces: null };
+    expect(blocked([palm]).some((m) => m.startsWith("lounger-3"))).toBe(true);
   });
 
   function seatX(id: string): number {

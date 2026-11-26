@@ -10,7 +10,7 @@ npm run assets -- -- --preview  # Workbench 预览图 → blender/out/preview/<i
 node blender/inspect_glb.mjs public/assets/models/furniture.glb --nodes [--part <名字片段>]   # 检查 GLB 的 JSON/节点/包围盒
 ```
 
-文件：`lib/kit.py`（建模工具；读 `layout.json` 的 `dims` / `obstacles` / `seats`（座高）/ `shelf` / `chairWindsorTop` / `wallShelf`）、`build_furniture.py`（全部资产 + 构建/预览入口）、`palette.json` / `layout.json`（生成物，`src/exports.test.ts` 校验它们与源码一致）。
+文件：`lib/kit.py`（建模工具；读 `layout.json` 的 `dims` / `obstacles` / `seats`（座高）/ `shelf` / `chairWindsorTop` / `wallShelf` / `terrace` / `palm`）、`build_furniture.py`（全部资产 + 构建/预览入口）、`palette.json` / `layout.json`（生成物，`src/exports.test.ts` 校验它们与源码一致）。
 
 ## 资产清单
 
@@ -44,6 +44,12 @@ node blender/inspect_glb.mjs public/assets/models/furniture.glb --nodes [--part 
 | `coffee_table` | 沙发 A 前的茶几 | 宽 / 深 / 高读布局的 `coffee-table`；台面 + 四条外撇的腿 + 牙板 + 腿之间的矮层板 |
 | `rug_lounge` | 休息室的地毯 | 一个 2 cm 厚的薄板 `_body_noline_nocast`，一个网格两种材质（`seaCloth` 的底、`fabricCream` 的边和两道细条：导出后是两个图元，运行时算两个零件）；规格里 `underfoot`：不进拾取索引、不垫接触贴片 |
 | `lamp_floor` | 沙发旁的落地灯 | 高读布局的 `floor-lamp`（1.6）；`_shade` 是唯一的 `pal.glow` 零件（台灯的灯罩放大 1.15 倍）；运行时脚下有一个半径 0.5 m 的光圈（`contact.ts` 的 `LAMP_POOL_RADIUS`） |
+| `lounger_deck` | 露台躺椅（三张，yaw 0 = 脚朝海） | 占地读布局的 `lounger-1`（0.7 × 1.9），最高点 ≤ `terrace.loungerTop`（0.70：休息室懒人沙发的看海规则）；蜜色木框 + 三段 `linen` 垫子：`_cushionFoot`（脚段，glTF +Z）、`_cushion`（坐段，顶面 = 躺椅座高 0.30，布局里座位在矩形中心以北 0.15 m 的那一点落在它上面）、`_cushionBack`（靠背段，斜起 33°，在 −Z）；`_towel_nocast`（`seaCloth`）+ 两条 `_towelStripe<i>`（`fabricCream`，`_noline` + `_nocast`）搭在本地 +X 一侧 |
+| `table_patio` | 露台小圆桌 | 直径和高读布局的 `patio-table`；桌面 + 三条外撇的腿 + 一圈横档，没有中柱（阳伞的杆从桌心穿过） |
+| `parasol` | 露台的阳伞（摆件，摆在小圆桌的桌心、y = 0） | 半径 / 伞面下沿 / 杆径读 `terrace.parasol`（1.3 / 2.05 / 0.05）；`_pole` 之外的零件全部在 2.05 以上；`_canopy_noline` 是一个网格两种材质（`linen` / `seaCloth` 相间的八片，厚 3 cm，会投影）；`_ribs`（八根伞骨）`_noline` + `_nocast`；规格里 `overhead`：不进拾取索引 |
+| `planter_hydrangea` | 露台东北角的绣球花箱 | 占地读布局的 `planter`，最高点 ≤ `terrace.planterTop`（0.90）；`woodWhite` 的箱身 `_box`、压顶 `_rim`、四只脚（照常描边、投影）+ `_soil` + 四个花头（核心球 `_head<i>_noline` + 按槽位合并的小花 `_florets_<槽位>`，做法同 `vase_hydrangea`，每头 14 朵放大的小花只铺上半球）+ `_mound`（叶团）+ `_leaves_<槽位>`；花、叶、叶团都 `_noline` + `_nocast` |
+| `palm_tree` | 椰子树（露台东边沙地上两棵） | 原点例外（见"坐标"）；全部零件 `_noline` + `_nocast`；`_trunk`（13 节，顶端向本地 +X 偏 `palm.lean`）+ `_base`（树脚的一圈根，`palmTrunk`）+ `_crown` + `_coconuts`（`woodDark`）+ 三层羽状叶 `_fronds_<槽位>`（`leafLight` / `leaf` / `leafOlive`，共 11 片；每片 = 三棱的中脉 + 两侧各 9 片带脊的菱形小叶）；树干和树脚在 `palm.trunkRadius` 的范围里，叶子最低点 ≥ `palm.frondMin`（构建时自查，资产门再查）；规格里 `overhead`：不进拾取索引 |
+| `sailboat` | 远处的小帆船 | **不摆进静态批次**：运行时 `src/env/boat.ts` 把它的零件并成一个顶点色网格、按环境时间移动。船头朝 glTF +Z；原点在船底中心，水线约在 y = 0.35（`BOAT.draft`）；`_hull`（`woodWhite`）+ `_deck`（`woodHoney`，比船身宽 3 cm：侧面看是一道木色的舷边）+ `_cabin` + `_mast` / `_boom` + `_sailMain` / `_sailJib`（`linen`，4 cm 厚的三角片） |
 
 有座位的资产（`seatY`）：零件 `<id>_cushion` 的顶面 = 座高，最高的零件在 glTF −Z 一侧（资产门的通用检查）。
 
@@ -88,6 +94,8 @@ Blender Z 向上、资产正面朝 −Y；导出器（`export_yup=True`）做 `(
 - `shelf_wall`：原点在**墙面上、背板中心**（规格里 `origin: "wall"`，和壁灯一样）。摆放的 y = 背板中心的高度（板顶再高 `wallShelf.rise`），z = 它贴的那面墙的室内面；墙在 glTF −Z，板伸向 +Z。零件 `_plate` 是埋在墙里的一条挂板（墙面后 2 mm – 2.7 cm，看不见，只给资产门定原点）；板和托架的后端各插进墙 2 cm。
 - `plant_trailing`：原点在**盆底中心**；藤从盆沿伸向 glTF +Z（朝房间），垂到盆底以下 0.3–0.6 m。低于盆底的东西全部在 z ≥ +0.115（`TRAILING_DROP` − 1 cm），所以盆的原点放在离层板前沿 ≤ 10 cm 处，藤就从层板外面垂下去、不蹭层板。规格里 `origin: "pot"`。
 - `plant_monstera`：原点在**盆底中心**（规格里 `origin: "pot"`），叶子的包围盒不以它居中：x −0.29 … +0.42、z −0.38 … +0.42（glTF）。摆在布局的 `plant-monstera` 矩形中心、yaw 0 时，−x 一侧离西墙室内面还有约 11 cm。
+- `palm_tree`：原点在**树脚（零件 `_base`）底面的中心**（规格里 `origin: "base"`，检查同 `"pot"`；锚零件的名字可以带 `_noline` / `_nocast` 标记）。树干顶向本地 +X 偏 0.8 m，树冠的包围盒不以原点居中：x −0.75 … +2.44、z −1.85 … +1.72（glTF）。摆放的 y = 沙面高度 − 5 cm（树脚埋进沙里）。
+- `sailboat`：原点在船底中心（水线在它上面约 0.35 m），船头朝 glTF +Z；不由摆放清单摆放（见资产清单）。
 - `counter_window`、`curtain_l` / `curtain_r`：见下。
 
 `counter_window` 是贴墙家具，墙在海那一侧（+z），所以它的背板（靠墙）在 Blender −Y = glTF +Z，人坐的一侧是 glTF −Z；yaw 0 摆放即可。`curtain_l`：从房间里朝窗（朝 +z）看是左手边那幅，贴窗间墙的外缘在本地 +X，系带把中段束向 +X；`curtain_r` 是它在 Blender 里的镜像（外缘 −X）。窗帘（第 2 轮评审后）：包围盒宽 0.656、布只有 `fabricSheer` 一个材质槽、全部平滑着色（第 3 轮评审：褶的明暗不再逐面换色，而由运行时纱着色器按世界空间法线算，见 `src/env/cel.ts` 的 `SHEER_FOLD`），系带 `_noline` + `fabricSheerFold`、下垂 6 cm，带一个黄铜挂钩；注意 `kit.mesh_object` 里 `materials.clear()` 会复位所有面的材质序号，多材质网格要在加完槽之后再设 `material_index`。

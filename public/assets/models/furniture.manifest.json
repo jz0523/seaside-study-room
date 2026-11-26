@@ -661,5 +661,120 @@
       "brass",
       "glow"
     ]
+  },
+  "lounger_deck": {
+    "min": [
+      -0.343999981880188,
+      0.0,
+      -0.9399999976158142
+    ],
+    "max": [
+      0.343999981880188,
+      0.6246394515037537,
+      0.9399999976158142
+    ],
+    "triangles": 1064,
+    "slots": [
+      "fabricCream",
+      "linen",
+      "seaCloth",
+      "woodHoney"
+    ],
+    "seatY": 0.3
+  },
+  "table_patio": {
+    "min": [
+      -0.25,
+      0.0,
+      -0.25
+    ],
+    "max": [
+      0.25,
+      0.44999998807907104,
+      0.25
+    ],
+    "triangles": 364,
+    "slots": [
+      "woodHoney"
+    ]
+  },
+  "parasol": {
+    "min": [
+      -1.2999999523162842,
+      0.0,
+      -1.2999999523162842
+    ],
+    "max": [
+      1.2999999523162842,
+      2.450000047683716,
+      1.2999999523162842
+    ],
+    "triangles": 444,
+    "slots": [
+      "linen",
+      "seaCloth",
+      "woodHoney"
+    ]
+  },
+  "planter_hydrangea": {
+    "min": [
+      -0.25,
+      0.0,
+      -0.25
+    ],
+    "max": [
+      0.25,
+      0.8003953099250793,
+      0.25
+    ],
+    "triangles": 1284,
+    "slots": [
+      "leaf",
+      "leafLight",
+      "leafOlive",
+      "petalBlue",
+      "petalLilac",
+      "petalWhite",
+      "woodDark",
+      "woodWhite"
+    ]
+  },
+  "palm_tree": {
+    "min": [
+      -0.7490547299385071,
+      -0.001799577265046537,
+      -1.851760745048523
+    ],
+    "max": [
+      2.43929386138916,
+      5.097893714904785,
+      1.7182384729385376
+    ],
+    "triangles": 2440,
+    "slots": [
+      "leaf",
+      "leafLight",
+      "leafOlive",
+      "palmTrunk",
+      "woodDark"
+    ]
+  },
+  "sailboat": {
+    "min": [
+      -0.800000011920929,
+      0.0,
+      -2.5
+    ],
+    "max": [
+      0.800000011920929,
+      6.5,
+      2.5
+    ],
+    "triangles": 214,
+    "slots": [
+      "linen",
+      "woodHoney",
+      "woodWhite"
+    ]
   }
 }

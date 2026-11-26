@@ -4,12 +4,14 @@ import { CAMERA_FAR, CAMERA_NEAR } from "../camera/math";
 import { FLAT } from "../env/palette";
 import { type Animated } from "../env/clock";
 import { NO_OUTDOOR, createOutdoor } from "../env/outdoor";
+import { createBoat } from "../env/boat";
+import { createGulls } from "../env/gulls";
 import { buildingBounds, createLights, unionBounds, type Lights } from "../env/lights";
 import { createRenderer } from "../env/renderer";
 import { buildGraybox } from "../world/graybox";
 import { contactFootprints, loadFurniture, type AssetLibrary } from "../world/assets";
 import { buildStaticBatch, type StaticBatch } from "../world/batch";
-import { contactPatches, lampPools } from "../world/contact";
+import { contactPatches, lampPools, sandPatches } from "../world/contact";
 import { furniturePlacements } from "../world/placements";
 import { createHoverRing } from "../world/hover";
 import { buildRefScene } from "../world/refscene";
@@ -32,7 +34,7 @@ export type SceneHandles = {
   avatar: PlaceholderAvatar;
   ring: THREE.Mesh;
   ref: RefPlacement;
-  /** 天空、云、沙滩和海；参考模式下是空环境。 */
+  /** 天空、云、沙滩和海，加上会动的小帆船和海鸥（update(t) 一起走）；参考模式下是空环境。 */
   outdoor: Animated;
   /** 家具 GLB 按槽位合并后的批次；没加载（参考模式、加载失败）时为 null。拾取器的家具目标 = batch.pick（拾取索引，不是 batch.meshes）+ graybox。 */
   batch: StaticBatch | null;
@@ -60,7 +62,7 @@ export async function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boo
   // 清屏色：天空球盖住了它；灯光门的"离背景色距离"检查读的是它
   scene.background = new THREE.Color(FLAT.skyHorizon);
   // 参考场景只量灯光：不要天空球和云（背景保持纯色，颜色门的统计不受影响）
-  const outdoor = opts.refMode ? NO_OUTDOOR : createOutdoor(scene);
+  const sky = opts.refMode ? NO_OUTDOOR : createOutdoor(scene);
   // 阴影贴图长边 4096，但不超过这块 GPU 的纹理上限（超了 three 会悄悄裁掉一边，像素不再是正方形）。
   // 非参考模式：窗外的藤架在南墙以南、朝太阳一侧，在建筑包围盒之外，要并进阴影相机的覆盖范围，叶影才会落到地板上。
   // 参考模式不建藤架，也不并包围盒：参考场景的阴影拟合和灯光门的读数保持原样。
@@ -102,9 +104,38 @@ export async function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boo
       true, // 壁灯在书架正面上的暖光也并进这个网格（落地灯脚下的光圈也在里面）
     );
     if (pools) scene.add(pools);
+    // 沙地上的东西（椰子树）脚下的接触影：贴在沙面上的另一个小网格
+    const sand = sandPatches(
+      placements.filter((p) => lib.has(p.asset)),
+      contactFootprints(lib),
+    );
+    if (sand) scene.add(sand);
   }
-  // 灰盒只画批次没有真正覆盖到的座位 / 障碍物（逐件降级）
-  const built = opts.refMode ? null : buildGraybox(LAYOUT, { skip: batch?.covered });
+  // 会动的东西（M2c 批次 B）：海鸥是代码生成的，参考模式之外总有；小帆船取自家具库，库没加载出来（降级路径）就没有船。
+  // 它们不投影、不参与拾取；位置是环境时间的纯函数，和天空、海一起由 outdoor.update(t) 推进（截图时冻结在 STILL_T）。
+  const movers: Animated[] = [];
+  if (!opts.refMode) {
+    const gulls = createGulls();
+    scene.add(gulls.mesh);
+    movers.push(gulls);
+    const boatParts = lib?.get("sailboat");
+    if (boatParts) {
+      const boat = createBoat(boatParts);
+      scene.add(boat.mesh);
+      movers.push(boat);
+    }
+  }
+  const outdoor: Animated = movers.length
+    ? {
+        update(t) {
+          sky.update(t);
+          for (const m of movers) m.update(t);
+        },
+      }
+    : sky;
+  // 灰盒只画批次没有真正覆盖到的座位 / 障碍物（逐件降级）。M2c 批次 B 起全部家具都有真模型：正常页面上没有盒子可画（ids 为空），就不加任何东西
+  const all = opts.refMode ? null : buildGraybox(LAYOUT, { skip: batch?.covered });
+  const built = all && all.ids.length > 0 ? all : null;
   const graybox = built?.mesh ?? null;
   if (built) scene.add(built.mesh, built.outline);
   const avatar = createPlaceholderAvatar();

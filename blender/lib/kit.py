@@ -30,6 +30,8 @@ SHELF = LAYOUT["shelf"]                        # 书架模数（layout.ts 的 SH
 CHAIR_WINDSOR_TOP = LAYOUT["chairWindsorTop"]  # 长桌椅椅背顶的上限（看海规则）
 TRIM_EMBED = 0.02  # 与 layout.ts 的 TRIM.embed 相同（贴墙的东西插进墙里的深度）；资产门 src/world/assets.test.ts 断言台面后沿插进墙正好这么深，改一边忘了另一边会失败
 WALL_SHELF = LAYOUT["wallShelf"]               # 休息室茶水台上方的搁板（layout.ts 的 WALL_SHELF）：y / rise / depth
+TERRACE = LAYOUT["terrace"]                    # 露台（layout.ts 的 TERRACE）：loungerTop / planterTop / parasol { radius, clear, pole }
+PALM = LAYOUT["palm"]                          # 椰子树的形（layout.ts 的 PALM）：lean / trunkRadius / frondMin
 
 _scope = ""  # 当前资产 id：零件名都以它开头，避免多件资产同名零件被 Blender 加上 ".001"（点号会被运行时吃掉）
 

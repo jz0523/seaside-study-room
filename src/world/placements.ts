@@ -13,8 +13,8 @@ export type Placement = {
 };
 
 /**
- * 哪种座位家具已经有模型了。没列出的继续用灰盒占位（躺椅在 M2c 批次 B 补）。
- * 沙发不在这里：它的两个座位在 sofa_two 本体上，本体取代的是障碍物 sofa-a / sofa-b（OBSTACLE_ASSET）。
+ * 哪种座位家具有自己的一件模型（一个座位一件）。
+ * 沙发和躺椅不在这里：它们的座位在家具本体上，本体取代的是障碍物 sofa-a / sofa-b / lounger-1…3（OBSTACLE_ASSET）。
  */
 export const FIXTURE_ASSET: Partial<Record<Fixture, AssetId>> = {
   chairLow: "chair_spindle_low",
@@ -44,6 +44,12 @@ export const OBSTACLE_ASSET: Record<string, AssetId | { asset: AssetId; yaw: num
   "coffee-table": "coffee_table",
   "floor-lamp": "lamp_floor",
   "plant-lounge": { asset: "plant_monstera", yaw: Math.PI },
+  // M2c 批次 B：露台。躺椅 yaw 0 = 脚朝海（靠背在 −Z）；阳伞是摆件（layout 的 TERRACE_DECOR），杆穿过小桌的桌心
+  "lounger-1": "lounger_deck",
+  "lounger-2": "lounger_deck",
+  "lounger-3": "lounger_deck",
+  planter: "planter_hydrangea",
+  "patio-table": "table_patio",
 };
 /** 障碍物 id → 它的资产和 yaw；没有模型的返回 null。 */
 export function obstacleAsset(id: string): { asset: AssetId; yaw: number } | null {

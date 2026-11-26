@@ -16,10 +16,14 @@ describe("buildGraybox skip", () => {
     const skip = new Set(furniturePlacements(LAYOUT).map((p) => p.replaces!));
     const g = buildGraybox(LAYOUT, { skip });
     // 8 window chairs + 12 long-table chairs + 4 armchairs + 3 bar stools: slab + back + base = 3 boxes each; 2 beanbags are 1 box each;
-    // 15 obstacles (library: the counter, two tables, the side table, two bookshelves, the ladder, the monstera; lounge: tea counter, bar counter,
-    // coffee table, floor lamp, two sofas, the second monstera) are 1 box each; a box is 12 triangles
-    expect(tris(full.mesh.geometry) - tris(g.mesh.geometry)).toBe((27 * 3 + 2 + 15) * 12);
+    // 20 obstacles (library: the counter, two tables, the side table, two bookshelves, the ladder, the monstera; lounge: tea counter, bar counter,
+    // coffee table, floor lamp, two sofas, the second monstera; terrace: three loungers, the planter, the patio table) are 1 box each; a box is 12 triangles
+    expect(tris(full.mesh.geometry) - tris(g.mesh.geometry)).toBe((27 * 3 + 2 + 20) * 12);
     expect(tris(g.outline.geometry)).toBeLessThan(tris(full.outline.geometry));
+    // M2c 批次 B：那就是全部——跳过之后一个三角面都不剩
+    expect(tris(full.mesh.geometry)).toBe((27 * 3 + 2 + 20) * 12);
+    expect(tris(g.mesh.geometry)).toBe(0);
+    expect(tris(g.outline.geometry)).toBe(0);
   });
 
   it("reports the ids it drew a box for: everything with its own box when nothing is skipped, and never a skipped id", () => {
@@ -28,20 +32,32 @@ describe("buildGraybox skip", () => {
     expect([...full.ids].sort()).toEqual([...own].sort());
     expect(new Set(full.ids).size).toBe(full.ids.length);
     const skip = new Set(furniturePlacements(LAYOUT).map((p) => p.replaces!).filter(Boolean));
-    expect(skip.size).toBe(44); // 图书馆：24 个座位 + 8 个障碍物（窗边台面、两张长桌、边桌、两处书架、梯子、龟背竹）；休息室：3 只吧台凳、2 只懒人沙发 + 7 个障碍物
+    expect(skip.size).toBe(49); // 图书馆：24 个座位 + 8 个障碍物（窗边台面、两张长桌、边桌、两处书架、梯子、龟背竹）；休息室：3 只吧台凳、2 只懒人沙发 + 7 个障碍物；露台：三张躺椅、花箱、小圆桌
     const g = buildGraybox(LAYOUT, { skip });
     expect(g.ids.filter((id) => skip.has(id))).toEqual([]);
     expect([...g.ids].sort()).toEqual(own.filter((id) => !skip.has(id)).sort());
-    // 图书馆和休息室里不再有占位盒（M2c 批次 A）：剩下的只有露台的三张躺椅和花箱
-    const terrace = LAYOUT.rooms.find((r) => r.id === "terrace")!.rect;
-    const onTerrace = (p: { x: number; z: number }) => p.x > terrace.x0 && p.x < terrace.x1 && p.z > terrace.z0 && p.z < terrace.z1;
-    expect([...g.ids].sort()).toEqual(["lounger-1", "lounger-2", "lounger-3", "planter"]);
-    for (const id of g.ids) {
-      const o = LAYOUT.obstacles.find((q) => q.id === id);
-      const s = LAYOUT.seats.find((q) => q.id === id);
-      const at = o ? { x: (o.rect.x0 + o.rect.x1) / 2, z: (o.rect.z0 + o.rect.z1) / 2 } : s!.pos;
-      expect(onTerrace(at), `${id} still drawn as a graybox indoors`).toBe(true);
-    }
+    // 三个房间里都不再有占位盒（M2c 批次 B）：灰盒不画任何家具
+    expect(g.ids).toEqual([]);
+  });
+
+  it("M2c batch B: every obstacle and every seat with a chair of its own is replaced by an asset, so with the furniture loaded the graybox draws nothing; an empty graybox is two vertex-less meshes the scene does not add", () => {
+    const ps = furniturePlacements(LAYOUT);
+    const replaced = new Set(ps.map((p) => p.replaces).filter((r): r is string => r !== null));
+    for (const o of LAYOUT.obstacles) expect(replaced.has(o.id), `obstacle ${o.id} has no asset`).toBe(true);
+    // 有自己的盒子的座位 = 完整灰盒的 ids 里不是障碍物的那些（椅子、凳子、懒人沙发）
+    const obstacleIds = new Set(LAYOUT.obstacles.map((o) => o.id));
+    const boxedSeats = full.ids.filter((id) => !obstacleIds.has(id));
+    expect(boxedSeats).toHaveLength(8 + 12 + 4 + 3 + 2);
+    for (const id of boxedSeats) expect(replaced.has(id), `seat ${id} has no asset`).toBe(true);
+    const g = buildGraybox(LAYOUT, { skip: replaced });
+    expect(g.ids).toEqual([]);
+    expect(g.mesh.geometry.getAttribute("position").count).toBe(0);
+    expect(g.outline.geometry.getAttribute("position").count).toBe(0);
+    expect(g.mesh.name).toBe("graybox");
+    // 一件没加载出来（库里缺）就只画那一件：逐件降级还在
+    const one = buildGraybox(LAYOUT, { skip: new Set([...replaced].filter((id) => id !== "planter")) });
+    expect(one.ids).toEqual(["planter"]);
+    expect(tris(one.mesh.geometry)).toBe(12);
   });
 
   it("skipping one seat only removes that seat", () => {

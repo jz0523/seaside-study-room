@@ -1408,6 +1408,373 @@ def lamp_floor():
     return [base, pole, rim, shade, finial]
 
 
+# ── M2c 批次 B：露台与室外 ──
+
+@builder("lounger_deck", seat_y=kit.seat_height("lounger"))
+def lounger_deck():
+    """露台躺椅（占地读布局的 lounger-1：0.7 × 1.9；最高点 ≤ terrace.loungerTop）：蜜色木框（两根侧梁、一块床板、四条短腿、斜起约 33° 的靠背板和两根撑杆）+
+    三段亚麻色的垫子（脚段 cushionFoot、坐段 cushion——顶面 = 躺椅座位的座高 0.30、靠背段 cushionBack；段与段之间的沟就是压线）+ 一条搭在 +X 一侧的海青色毛巾（两道奶油色条纹）。
+    脚朝 -Y（glTF +Z，朝海），靠背在 +Y。布局里座位在矩形中心以北 0.15 m：坐段盖住那一点。"""
+    w, d, _ = kit.obstacle("lounger-1")
+    seat = kit.seat_height("lounger")
+    top_max = kit.TERRACE["loungerTop"]
+    xr = 0.3125                                        # 侧梁中心：x 0.29–0.335
+    parts = []
+    for i, sx in enumerate((-1, 1)):
+        parts.append(kit.rbox(f"rail{i}", (0.045, d - 0.02, 0.07), (sx * xr, 0, 0.165), "woodHoney", bevel=0.008, segments=1))     # z 0.13–0.20
+    for i, (sx, y) in enumerate([(-1, -0.80), (1, -0.80), (-1, 0.78), (1, 0.78)]):
+        parts.append(kit.rbox(f"leg{i}", (0.05, 0.06, 0.16), (sx * xr, y, 0.08), "woodHoney", bevel=0.008, segments=1))             # 0–0.16：插进侧梁 3 cm
+    parts.append(kit.rbox("deck", (2 * xr - 0.005, d - 0.08, 0.03), (0, 0, 0.185), "woodHoney", bevel=0.004, segments=1))           # z 0.17–0.20：两边各插进侧梁 2 cm
+    # 垫子：厚 12 cm（下面 2 cm 埋在床板里），顶面 = 座高
+    cz, ct = seat - 0.06, 0.12
+    parts.append(kit.rbox("cushionFoot", (0.60, 0.64, ct), (0, -0.61, cz), "linen", bevel=0.04, segments=3))                         # y -0.93 … -0.29
+    parts.append(kit.rbox("cushion", (0.60, 0.66, ct), (0, 0.02, cz), "linen", bevel=0.04, segments=3))                              # y -0.31 … 0.35：与脚段重叠 2 cm
+    # 靠背：绕 y = yh 的铰线斜起 A 度
+    A, yh, zh, bl = 33.0, 0.33, 0.19, 0.72
+    ca, sa = math.cos(math.radians(A)), math.sin(math.radians(A))
+    fc = Vector((0, yh + bl / 2 * ca, zh + bl / 2 * sa))                                                                              # 靠背板的中心
+    parts.append(kit.rbox("backFrame", (2 * xr - 0.005, bl, 0.03), tuple(fc), "woodHoney", bevel=0.004, segments=1, rot=(A, 0, 0)))
+    nrm = Vector((0, -sa, ca))
+    bc = fc + nrm * (0.015 + 0.05 - 0.02) - Vector((0, ca, sa)) * 0.02                                                                # 靠背垫：埋进靠背板 2 cm，下端压进坐段
+    parts.append(kit.rbox("cushionBack", (0.60, bl - 0.04, 0.10), tuple(bc), "linen", bevel=0.04, segments=3, rot=(A, 0, 0)))
+    yp = 0.80
+    zp = zh + (yp - yh) * sa / ca                                                                                                     # 靠背板中面在 yp 处的高度
+    for i, sx in enumerate((-1, 1)):
+        parts.append(kit.rbox(f"prop{i}", (0.035, 0.035, zp - 0.18 + 0.005), (sx * 0.24, yp, (zp + 0.005 + 0.18) / 2), "woodHoney", bevel=0.004, segments=1))
+    # 毛巾：搭在脚段上、从 +X 一侧垂下去。截面是一个倒 L（x–z 平面），沿 Y 挤出；顶上那一段埋进垫子 1.5 cm，垂下的一段在侧梁外 2 mm
+    y0, y1 = -0.78, -0.42
+    zt = seat + 0.012
+    towel = [(-0.02, zt), (0.349, zt), (0.349, 0.07), (0.337, 0.07), (0.337, seat - 0.015), (-0.02, seat - 0.015)]
+    parts.append(kit.prism_y(kit.nocast("towel"), towel, y0, y1, "seaCloth", smooth=0))
+    stripe = [(-0.0215, zt + 0.0015), (0.3505, zt + 0.0015), (0.3505, 0.0685), (0.343, 0.0685), (0.343, seat), (-0.0215, seat)]
+    for i, ys in enumerate((y0 + 0.05, y1 - 0.09)):
+        parts.append(kit.prism_y(kit.nocast(kit.noline(f"towelStripe{i}")), stripe, ys, ys + 0.04, "fabricCream", smooth=0))
+    kit.centre(parts, y=False)
+    lo, hi = kit.bounds(parts)
+    assert hi.x - lo.x <= w + 1e-6 and hi.y - lo.y <= d and hi.z <= top_max - 0.003, f"lounger_deck: bounds {lo} {hi} exceed 0.7 x 1.9 x {top_max}"
+    return parts
+
+
+@builder("table_patio")
+def table_patio():
+    """露台小圆桌（直径和高读布局的 patio-table）：圆桌面 + 三条外撇的腿 + 腿之间的一圈横档。没有中柱：阳伞的杆从桌心穿过去。"""
+    w, _, h = kit.obstacle("patio-table")
+    R = w / 2
+    parts = [kit.lathe("top", [(0, h - 0.035), (R - 0.010, h - 0.035), (R, h - 0.022), (R, h - 0.010), (R - 0.006, h), (0, h)], "woodHoney", steps=20)]
+    r_top, r_bot, zt = 0.13, 0.212, h - 0.012                 # 腿顶插进桌面 2.3 cm
+    for i, deg in enumerate((90, 210, 330)):
+        c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+        leg = kit.rod(f"leg{i}", (r_bot * c, r_bot * s, 0), (r_top * c, r_top * s, zt), 0.014, "woodHoney", verts=8, radius_top=0.02)
+        kit.centre([leg], x=False, y=False, floor=True)
+        parts.append(leg)
+    zr, r = 0.16, 0.011
+    Rr = r_bot + (r_top - r_bot) * zr / zt
+    parts.append(kit.lathe("ring", [(Rr + r * math.cos(a), zr + r * math.sin(a)) for a in (2 * math.pi * k / 5 for k in range(5))], "woodHoney", steps=12, smooth=80.0, loop=True))
+    return parts
+
+
+@builder("parasol")
+def parasol():
+    """露台的阳伞：一根 5 cm 的木杆（穿过小圆桌的桌心立在露台板上）+ 八片伞面（亚麻 / 海青相间，一个网格两种材质，不描边）+ 伞面下的八根伞骨 + 伞毂和伞顶的小帽。
+    伞面半径、下沿高度、杆径读布局的 terrace.parasol：伞面连伞骨都在 clear（2.05）以上；总高 2.45。伞面厚 3 cm，会投影。"""
+    P = kit.TERRACE["parasol"]
+    R, clear, pr = P["radius"], P["clear"], P["pole"] / 2
+    H = 2.45
+    z_apex, z_rim, th = H - 0.05, clear + 0.05, 0.03          # 伞面顶面：伞心 2.40、伞沿 2.10；底面再低 3 cm
+    steps = 16                                                 # 每片两格：偶数号顶点是伞骨尖，奇数号是两根伞骨之间（略收、略抬：扇贝形的伞沿）
+
+    def ring(f, dz):
+        out = []
+        for i in range(steps):
+            a = 2 * math.pi * i / steps
+            mid = i % 2 == 1 and f == 1.0
+            r = R * f * (0.95 if mid else 1.0)
+            z = z_apex - (z_apex - z_rim) * f ** 1.5 + (0.035 if mid else 0.0) + dz
+            out.append((r * math.cos(a), r * math.sin(a), z))
+        return out
+
+    bm = bmesh.new()
+    fs = (0.34, 0.68, 1.0)
+    top = [[bm.verts.new(p) for p in ring(f, 0.0)] for f in fs]
+    bot = [[bm.verts.new(p) for p in ring(f, -th)] for f in fs]
+    at, ab = bm.verts.new((0, 0, z_apex)), bm.verts.new((0, 0, z_apex - th))
+    sea = []
+
+    def add(vs, i):
+        f = bm.faces.new(vs)
+        if ((i + 1) // 2) % 2 == 1:
+            sea.append(f)
+
+    for i in range(steps):
+        j = (i + 1) % steps
+        add((at, top[0][i], top[0][j]), i)
+        add((ab, bot[0][j], bot[0][i]), i)
+        for k in range(len(fs) - 1):
+            add((top[k][i], top[k + 1][i], top[k + 1][j], top[k][j]), i)
+            add((bot[k][j], bot[k + 1][j], bot[k + 1][i], bot[k][i]), i)
+        add((top[-1][i], bot[-1][i], bot[-1][j], top[-1][j]), i)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.faces.index_update()
+    sea_idx = {f.index for f in sea}
+    canopy = kit.mesh_object(kit.noline("canopy"), bm, "linen", 40.0)
+    canopy.data.materials.append(kit.pal("seaCloth"))          # mesh_object 里 materials.clear() 之后再设面的材质序号
+    for p in canopy.data.polygons:
+        p.material_index = 1 if p.index in sea_idx else 0
+    parts = [canopy]
+    parts.append(kit.cyl("pole", pr, z_apex - 0.06, (0, 0, (z_apex - 0.06) / 2), "woodHoney", verts=8, bevel=0))
+    zh = z_apex - 0.14
+    parts.append(kit.lathe("hub", [(0, zh), (0.05, zh), (0.065, zh + 0.03), (0.06, zh + 0.09), (0.035, zh + 0.125), (0, zh + 0.125)], "woodHoney", steps=8, smooth=60.0))
+    parts.append(kit.lathe("finial", [(0, z_apex - 0.03), (0.03, z_apex - 0.03), (0.03, z_apex + 0.012), (0.042, z_apex + 0.026), (0.03, z_apex + 0.042), (0, H)], "woodHoney", steps=8, smooth=60.0))
+    # 伞骨：从伞毂到每个伞骨尖的下面（细杆，不投影、不描边）
+    ribs = bmesh.new()
+    for i in range(0, steps, 2):
+        a = 2 * math.pi * i / steps
+        c, s = math.cos(a), math.sin(a)
+        p0, p1 = Vector((0.04 * c, 0.04 * s, zh + 0.05)), Vector(((R - 0.02) * c, (R - 0.02) * s, z_rim - th + 0.004))
+        m = Matrix.Translation((p0 + p1) / 2) @ Vector((0, 0, 1)).rotation_difference((p1 - p0).normalized()).to_matrix().to_4x4()
+        bmesh.ops.create_cone(ribs, cap_ends=True, cap_tris=False, segments=4, radius1=0.009, radius2=0.007, depth=(p1 - p0).length, matrix=m)
+    bmesh.ops.recalc_face_normals(ribs, faces=ribs.faces)
+    parts.append(kit.mesh_object(kit.nocast(kit.noline("ribs")), ribs, "woodHoney", 0))
+    low = min(v.co.z for o in parts if "pole" not in o.name for v in o.data.vertices)
+    assert low >= clear, f"parasol: something other than the pole hangs below {clear} ({low:.3f})"
+    return parts
+
+
+def _floret_dirs(total, z_min, seed):
+    """斐波那契球面上 z > z_min 的点（上半球为主）：花箱里的花头下半埋在叶子里，只铺看得见的那一半。返回 [(单位方向, 转角, 大小倍数)]。"""
+    rnd = random.Random(seed)
+    pts = []
+    for i in range(total):
+        zz = 1 - 2 * (i + 0.5) / total
+        if zz <= z_min:
+            break
+        rr = math.sqrt(1 - zz * zz)
+        ph = i * math.pi * (3 - math.sqrt(5)) + seed
+        d = (Vector((rr * math.cos(ph), rr * math.sin(ph), zz)) + Vector((rnd.uniform(-1, 1), rnd.uniform(-1, 1), rnd.uniform(-1, 1))) * 0.07).normalized()
+        pts.append((d, rnd.uniform(0, math.pi / 2), rnd.uniform(1.4, 1.6)))
+    return pts
+
+
+@builder("planter_hydrangea")
+def planter_hydrangea():
+    """露台东北角的花箱：白漆木的方箱（箱身、压顶、四只脚，照常描边）+ 土 + 一团叶子 + 四个绣球花头（和花瓶里的花同一种做法：核心球 + 四瓣小花，
+    每个花头 14 朵放大的小花，只铺上半球）+ 一圈大叶。花和叶都不描边、不投影（核心球投影）。占地读布局的 planter，最高点 ≤ terrace.planterTop。"""
+    w, d, _ = kit.obstacle("planter")
+    top_max = kit.TERRACE["planterTop"]
+    bh = 0.40
+    parts = [kit.rbox("box", (w - 0.04, d - 0.04, bh - 0.05), (0, 0, 0.04 + (bh - 0.05) / 2), "woodWhite", bevel=0.01, segments=1)]   # z 0.04–0.39
+    parts.append(kit.rbox("rim", (w, d, 0.06), (0, 0, bh - 0.03), "woodWhite", bevel=0.01, segments=1))                              # z 0.34–0.40
+    for i, (sx, sy) in enumerate([(-1, -1), (1, -1), (-1, 1), (1, 1)]):
+        parts.append(kit.rbox(f"foot{i}", (0.07, 0.07, 0.07), (sx * (w / 2 - 0.06), sy * (d / 2 - 0.06), 0.035), "woodWhite", bevel=0))  # 0–0.07：插进箱身 3 cm
+    parts.append(kit.rbox("soil", (w - 0.09, d - 0.09, 0.05), (0, 0, bh - 0.005), "woodDark", bevel=0))                              # 顶 0.42：比压顶高 2 cm
+    parts.append(kit.blob(kit.nocast(kit.noline("mound")), 1.0, (0, 0, bh + 0.06), "leafOlive", scale=(0.215, 0.215, 0.14), subdiv=2, bump=0.035, seed=3))
+    rnd = random.Random(11)
+    leaves = {"leaf": bmesh.new(), "leafLight": bmesh.new()}
+    for i in range(10):
+        a = 2 * math.pi * (i + 0.3 * rnd.random()) / 10
+        c, s = math.cos(a), math.sin(a)
+        base = Vector((0.10 * c, 0.10 * s, bh + 0.07 + 0.07 * rnd.random()))
+        tip = Vector((c, s, rnd.uniform(-0.25, 0.35)))
+        _small_leaf_bm(leaves["leaf" if i % 2 else "leafLight"], base, tip, (0, 0, 1), rnd.uniform(0.13, 0.148), rnd.uniform(0.10, 0.12), thick=0.016)
+    for slot, bm in leaves.items():
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        parts.append(kit.mesh_object(kit.nocast(kit.noline(f"leaves_{slot}")), bm, slot, 0))
+    heads = [
+        ((-0.10, -0.085, 0.625), "petalBlue", {"petalBlue": 0.55, "petalLilac": 0.30, "petalWhite": 0.15}),
+        ((0.11, -0.06, 0.60), "petalLilac", {"petalLilac": 0.50, "petalBlue": 0.30, "petalWhite": 0.20}),
+        ((0.015, 0.09, 0.70), "petalBlue", {"petalBlue": 0.50, "petalLilac": 0.28, "petalWhite": 0.22}),
+        ((-0.12, 0.10, 0.575), "petalWhite", {"petalWhite": 0.55, "petalLilac": 0.30, "petalBlue": 0.15}),
+    ]
+    rc, rf = 0.07, 0.084
+    florets = {}
+    for hi, (c, main, weights) in enumerate(heads):
+        parts.append(kit.blob(kit.noline(f"head{hi}"), rc, c, main, subdiv=1))
+        pts = _floret_dirs(22, -0.3, hi + 5)
+        for (dv, roll, sc), slot in zip(pts, _pick_slots(pts, weights, hi + 5)):
+            florets.setdefault(slot, []).append((c, (dv, roll, rf, sc)))
+    for slot, ents in florets.items():
+        bm = bmesh.new()
+        for c, ent in ents:
+            one = _floret_mesh([ent])
+            bmesh.ops.translate(one, verts=one.verts, vec=c)
+            tmp = bpy.data.meshes.new("tmp")
+            one.to_mesh(tmp)
+            one.free()
+            bm.from_mesh(tmp)
+            bpy.data.meshes.remove(tmp)
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        parts.append(kit.mesh_object(kit.nocast(kit.noline(f"florets_{slot}")), bm, slot, 85.0))
+    lo, hi = kit.bounds(parts)
+    assert hi.x - lo.x <= w + 1e-6 and hi.y - lo.y <= d + 1e-6 and hi.z <= top_max - 0.003, f"planter_hydrangea: bounds {lo} {hi} exceed the layout's planter box / {top_max}"
+    return parts
+
+
+PALM_LEAN = kit.PALM["lean"]   # 树干顶端相对树脚向 +X 偏多少（layout.ts 的 PALM.lean）
+PALM_TRUNK = 4.45    # 树干顶的高度
+
+
+def _palm_frond(bm, origin, az, elev, length, bend, rnd, pairs=9, leaf_len=0.5, leaf_w=0.12):
+    """一片羽状的椰子叶（加进 bm）：中脉是一条从 origin 出发、朝方位角 az（度）以仰角 elev 伸出、越往外越下垂（到叶尖共弯 bend 度）的三棱细管；
+    中脉两侧各 pairs 片小叶 + 叶尖一片：每片是一个带脊的菱形片（6 个三角面），朝叶尖斜、向下垂，中段最长。"""
+    a = math.radians(az)
+    h = Vector((math.cos(a), math.sin(a), 0.0))
+    up = Vector((0.0, 0.0, 1.0))
+    side = h.cross(up)
+    n = 8
+    pts, tans = [Vector(origin)], []
+    for i in range(n):
+        e = math.radians(elev - bend * ((i + 0.5) / n) ** 1.25)
+        t = h * math.cos(e) + up * math.sin(e)
+        tans.append(t)
+        pts.append(pts[-1] + t * (length / n))
+    kit.tube_bm(bm, pts, 0.016, 0.016, seg=3, ref=side)
+
+    def leaflet(base, D, wdir, L, wd):
+        D = D.normalized()
+        W = (wdir - D * wdir.dot(D)).normalized()
+        Rn = D.cross(W)
+        if Rn.z < 0:
+            Rn = -Rn
+        mid = base + D * (L * 0.4)
+        v = [bm.verts.new(p) for p in (base, mid + W * (wd / 2), base + D * L, mid - W * (wd / 2), mid + Rn * 0.022)]
+        for k in range(4):
+            bm.faces.new((v[k], v[(k + 1) % 4], v[4]))
+        bm.faces.new((v[3], v[2], v[1], v[0]))
+
+    for j in range(pairs):
+        s = 0.14 + 0.82 * (j + 0.5) / pairs
+        k = min(n - 1, int(s * n))
+        P = pts[k] + (pts[k + 1] - pts[k]) * (s * n - k)
+        t = tans[k]
+        nrm = side.cross(t)
+        L = leaf_len * (0.45 + 0.55 * math.sin(math.pi * s ** 0.85))
+        for sg in (1, -1):
+            D = side * (sg * 0.75) + t * 0.5 - nrm * (0.3 + 0.45 * s + rnd.uniform(-0.08, 0.08))
+            leaflet(P, D, t, L * rnd.uniform(0.9, 1.08), leaf_w * (0.75 + 0.25 * math.sin(math.pi * s)))
+    leaflet(pts[-1] - tans[-1] * 0.02, tans[-1], side, leaf_len * 0.5, leaf_w * 0.8)
+
+
+@builder("palm_tree")
+def palm_tree():
+    """椰子树（露台东边沙地上摆两棵）：弯的树干（13 节，每节上窄下宽成一圈圈的节，根部粗；顶端向 +X 偏 PALM_LEAN）+ 树脚的一圈根（base：原点在它的底面中心，
+    规格里 origin "base"）+ 11 片羽状叶（上、中、下三层，三种绿）+ 树冠下的三只椰子。整棵不投影、不描边。总高约 5.2。"""
+    segs, sides = 13, 8
+
+    def centre(u):
+        return Vector((PALM_LEAN * u ** 1.7, 0.0, PALM_TRUNK * u))
+
+    def radius(u):
+        return 0.165 - 0.065 * u + 0.07 * math.exp(-9 * u)
+
+    rings = []
+    for k in range(segs):
+        rings += [(k / segs, 1.07), ((k + 0.75) / segs, 0.93)]
+    rings.append((1.0, 1.0))
+    bm = bmesh.new()
+    loops = []
+    for u, f in rings:
+        c = centre(u)
+        t = (centre(min(1.0, u + 0.01)) - centre(max(0.0, u - 0.01))).normalized()
+        n1 = Vector((0, 1, 0))
+        n2 = n1.cross(t)
+        r = radius(u) * f
+        loops.append([bm.verts.new(c + n2 * (r * math.cos(2 * math.pi * i / sides)) + n1 * (r * math.sin(2 * math.pi * i / sides))) for i in range(sides)])
+    for a, b in zip(loops, loops[1:]):
+        for i in range(sides):
+            j = (i + 1) % sides
+            bm.faces.new((a[i], a[j], b[j], b[i]))
+    bm.faces.new(loops[0][::-1])
+    bm.faces.new(loops[-1])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+
+    def mark(name):
+        return kit.nocast(kit.noline(name))
+
+    parts = [kit.mesh_object(mark("trunk"), bm, "palmTrunk", 40.0)]
+    parts.append(kit.lathe(mark("base"), [(0, 0), (0.27, 0), (0.29, 0.06), (0.25, 0.16), (0.19, 0.24), (0, 0.24)], "palmTrunk", steps=8, smooth=50.0))
+    top = centre(1.0)
+    parts.append(kit.lathe(mark("crown"), [(0, -0.10), (0.11, -0.06), (0.15, 0.04), (0.10, 0.14), (0, 0.18)], "leafOlive", steps=6, smooth=60.0, offset=tuple(top)))
+    nuts = bmesh.new()
+    for i, deg in enumerate((200, 300, 80)):
+        c = top + Vector((0.15 * math.cos(math.radians(deg)), 0.15 * math.sin(math.radians(deg)), -0.17 - 0.03 * i))
+        bmesh.ops.create_uvsphere(nuts, u_segments=6, v_segments=4, radius=0.105, matrix=Matrix.Translation(c))
+    bmesh.ops.recalc_face_normals(nuts, faces=nuts.faces)
+    parts.append(kit.mesh_object(mark("coconuts"), nuts, "woodDark", 60.0))
+    rnd = random.Random(7)
+    tiers = [  # (槽位, 仰角范围, 叶长范围, 下弯范围, 方位角列表)
+        ("leafLight", (50, 66), (1.45, 1.65), (70, 88), (20, 110, 200, 290)),
+        ("leaf", (20, 32), (1.85, 2.0), (78, 95), (65, 155, 245, 335)),
+        ("leafOlive", (-6, 6), (1.7, 1.85), (55, 68), (35, 150, 270)),
+    ]
+    for slot, el, ln, bd, azs in tiers:
+        fb = bmesh.new()
+        for az in azs:
+            az += rnd.uniform(-14, 14)
+            a = math.radians(az)
+            origin = top + Vector((0.07 * math.cos(a), 0.07 * math.sin(a), 0.06))
+            _palm_frond(fb, origin, az, rnd.uniform(*el), rnd.uniform(*ln), rnd.uniform(*bd), rnd)
+        bmesh.ops.recalc_face_normals(fb, faces=fb.faces)
+        parts.append(kit.mesh_object(mark(f"fronds_{slot}"), fb, slot, 0))
+    # 自查（layout.ts 的 PALM；资产门再查一遍）：树干和树脚在原点周围 trunkRadius、沿 +X 到 lean + trunkRadius 的范围里；叶子、树冠和椰子都在 frondMin 以上
+    R, low = kit.PALM["trunkRadius"], kit.PALM["frondMin"]
+    lo, hi = kit.bounds(parts[:2])
+    assert lo.x >= -R and hi.x <= PALM_LEAN + R and lo.y >= -R and hi.y <= R, f"palm_tree: trunk bounds {lo} {hi} leave the PALM box"
+    assert kit.bounds(parts[2:])[0].z >= low, f"palm_tree: something of the crown hangs below {low} ({kit.bounds(parts[2:])[0].z:.3f})"
+    return parts
+
+
+@builder("sailboat")
+def sailboat():
+    """远处的小帆船（运行时不进静态批次：src/env/boat.ts 把它取出来单独成一个网格）：白船身（7 个站位放样的 U 形截面）+ 盖在船身上的一块木甲板（比船身宽出 3 cm：
+    从侧面看是一道木色的舷边）+ 白色的小舱 + 桅杆、帆桁 + 一主一前两面亚麻色的帆（4 cm 厚的三角片）。船头朝 -Y（glTF +Z）；原点在船底中心，水线约在 0.35。总高 6.5。"""
+    st = [(2.5, 0.38, 0.78, 0.32), (1.6, 0.64, 0.72, 0.10), (0.5, 0.77, 0.68, 0.0), (-0.6, 0.73, 0.70, 0.0), (-1.6, 0.50, 0.78, 0.10), (-2.2, 0.23, 0.86, 0.26), (-2.5, 0.03, 0.92, 0.52)]
+    bm = bmesh.new()
+    secs = []
+    for y, hb, zs, zk in st:
+        zb = zk + (zs - zk) * 0.32
+        secs.append([bm.verts.new(p) for p in ((-hb, y, zs), (-hb * 0.8, y, zb), (0, y, zk), (hb * 0.8, y, zb), (hb, y, zs))])
+    for a, b in zip(secs, secs[1:]):
+        for i in range(4):
+            bm.faces.new((a[i], a[i + 1], b[i + 1], b[i]))
+        bm.faces.new((a[4], a[0], b[0], b[4]))
+    bm.faces.new(secs[0])
+    bm.faces.new(secs[-1][::-1])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    parts = [kit.mesh_object("hull", bm, "woodWhite", 50.0)]
+    bm = bmesh.new()
+    rows = []
+    for y, hb, zs, _ in st:
+        e = hb + 0.03
+        rows.append([bm.verts.new(p) for p in ((-e, y, zs + 0.05), (e, y, zs + 0.05), (e, y, zs - 0.03), (-e, y, zs - 0.03))])
+    for a, b in zip(rows, rows[1:]):
+        for i in range(4):
+            bm.faces.new((a[i], a[(i + 1) % 4], b[(i + 1) % 4], b[i]))
+    bm.faces.new(rows[0])
+    bm.faces.new(rows[-1][::-1])
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    parts.append(kit.mesh_object("deck", bm, "woodHoney", 40.0))
+    parts.append(kit.rbox("cabin", (0.72, 1.3, 0.42), (0, 0.75, 0.93), "woodWhite", bevel=0.05, segments=1))
+    ym = -0.4
+    parts.append(kit.rod("mast", (0, ym, 0.6), (0, ym, 6.5), 0.05, "woodHoney", verts=6, radius_top=0.03))
+    parts.append(kit.rod("boom", (0, ym + 0.02, 1.36), (0, 2.25, 1.30), 0.04, "woodHoney", verts=5))
+
+    def sail(name, tri):
+        sb = bmesh.new()
+        a = [sb.verts.new((-0.02, y, z)) for y, z in tri]
+        b = [sb.verts.new((0.02, y, z)) for y, z in tri]
+        sb.faces.new(a)
+        sb.faces.new(b[::-1])
+        for i in range(3):
+            j = (i + 1) % 3
+            sb.faces.new((a[j], a[i], b[i], b[j]))
+        bmesh.ops.recalc_face_normals(sb, faces=sb.faces)
+        return kit.mesh_object(name, sb, "linen", 0)
+
+    parts.append(sail("sailMain", [(ym + 0.06, 1.46), (2.15, 1.42), (ym + 0.03, 6.3)]))
+    parts.append(sail("sailJib", [(-2.42, 1.0), (ym - 0.12, 1.25), (ym - 0.05, 5.3)]))
+    return parts
+
+
 # ── 构建与预览 ──
 
 def build(only=None):

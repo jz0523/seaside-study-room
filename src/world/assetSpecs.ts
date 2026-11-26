@@ -1,4 +1,4 @@
-import { BAR_DECOR_MAX, CHAIR_WINDSOR_TOP, DIMS, SHELF, WALL_SHELF } from "../layout";
+import { BAR_DECOR_MAX, CHAIR_WINDSOR_TOP, DIMS, SHELF, TERRACE, WALL_SHELF } from "../layout";
 
 export type AssetId =
   | "chair_spindle_low"
@@ -39,7 +39,14 @@ export type AssetId =
   | "shelf_wall"
   | "coffee_table"
   | "rug_lounge"
-  | "lamp_floor";
+  | "lamp_floor"
+  // M2c 批次 B：露台与室外
+  | "lounger_deck"
+  | "table_patio"
+  | "parasol"
+  | "planter_hydrangea"
+  | "palm_tree"
+  | "sailboat";
 export type AssetSpec = {
   /** 预期外形尺寸（米，glTF 坐标：x 宽、y 高、z 深），每项允许 ±tol。null = 不检查该项。 */
   size: [number | null, number | null, number | null];
@@ -52,13 +59,19 @@ export type AssetSpec = {
   /**
    * 原点在哪。缺省 "floor"：占地中心的地面上（包围盒最低点 = 0，x / z 居中）。
    * "pot"：花盆（零件 <id>_pot）底面的中心——叶和藤可以伸到别处、垂到盆底以下；
-   * "wall"：背板（零件 <id>_plate）中心的安装平面上（壁灯：摆放的 y 是背板中心的高度，z 是它贴的那个面）。
+   * "wall"：背板（零件 <id>_plate）中心的安装平面上（壁灯：摆放的 y 是背板中心的高度，z 是它贴的那个面）；
+   * "base"：树脚（零件 <id>_base）底面的中心——椰子树的树干是斜的、树冠偏在一边，包围盒不以树脚居中（检查同 "pot"）。
    */
-  origin?: "floor" | "pot" | "wall";
+  origin?: "floor" | "pot" | "wall" | "base";
   /**
    * 踩在脚下的东西（地毯）：不进拾取索引（world/pick.ts）——点它等于点它下面的地板，可以走上去；也不垫接触贴片。
    */
   underfoot?: boolean;
+  /**
+   * 头顶的东西（阳伞的伞面、椰子树的树冠；落地的只有一根杆 / 树干）：不进拾取索引——点它等于点它后面的东西（伞下的躺椅、露台的地板）。
+   * 不这样的话，从高处看露台时伞面挡在躺椅和地板前面：点伞面要么坐到伞下的躺椅上，要么什么都不发生。接触贴片照常（按着地的零件）。
+   */
+  overhead?: boolean;
 };
 
 /** 一排书：宽 ≤ SHELF.row.width、深 ≤ SHELF.row.depth（资产门核对）、最高的书 ≤ 0.34（层间净高 0.445）。a–d 整排，e–f 半排（另一半留给摆件）。 */
@@ -124,4 +137,18 @@ export const ASSET_SPECS: Record<AssetId, AssetSpec> = {
   coffee_table: { size: [1.0, 0.4, 0.55], tol: 0.005, maxTriangles: 500 },
   rug_lounge: { size: [3.4, 0.02, 2.0], tol: 0.002, maxTriangles: 300, underfoot: true },
   lamp_floor: { size: [0.4, 1.6, 0.4], tol: 0.02, maxTriangles: 600 },
+  // ── M2c 批次 B：露台与室外。三角面上限 = 计划的表 ──
+  // 占地 = 布局的 lounger-1（0.7 × 1.9，三张同尺寸）以内；坐段垫子（cushion）的顶面 = 躺椅座位的座高 0.30；靠背在 −Z（头朝北、脚朝海）；
+  // 最高点 ≤ TERRACE.loungerTop：休息室的 bean-2 正前方就是 2 号躺椅（看海规则）
+  lounger_deck: { size: [0.7, null, 1.9], tol: 0.03, maxTriangles: 1300, seatY: 0.3, maxHeight: TERRACE.loungerTop },
+  // 直径和高在资产门里用布局的 patio-table 核对；没有中柱（阳伞的杆从桌心穿过）
+  table_patio: { size: [0.5, 0.45, 0.5], tol: 0.005, maxTriangles: 400 },
+  // 伞面直径 = 2 × TERRACE.parasol.radius；杆的直径和伞面下沿在资产门里核对（看海规则的"细杆 / 头顶的东西"例外靠它们）
+  parasol: { size: [2 * TERRACE.parasol.radius, 2.45, 2 * TERRACE.parasol.radius], tol: 0.02, maxTriangles: 900, overhead: true },
+  // 占地 = 布局的 planter 矩形（0.5 × 0.5）；最高点 ≤ TERRACE.planterTop（3 号吧台凳的正前方）
+  planter_hydrangea: { size: [0.5, null, 0.5], tol: 0.01, maxTriangles: 1600, maxHeight: TERRACE.planterTop },
+  // 原点在树脚（base）底面的中心；树干顶向 +X 偏约 0.8 m，树冠的包围盒不以原点居中（宽和深不查，资产门另查树干和叶子各在哪）
+  palm_tree: { size: [null, 5.1, null], tol: 0.2, maxTriangles: 2600, origin: "base", overhead: true },
+  // 小帆船：不摆进静态批次（src/env/boat.ts 单独成一个网格）；船头朝 +Z，原点在船底中心
+  sailboat: { size: [1.6, 6.5, 5.0], tol: 0.05, maxTriangles: 500 },
 };

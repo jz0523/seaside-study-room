@@ -41,6 +41,12 @@ const fp = new Map<AssetId, Footprint>([
   ["coffee_table", box(1.0, 0.55)],
   ["rug_lounge", box(3.4, 2.0)],
   ["lamp_floor", box(0.396, 0.396)],
+  ["lounger_deck", box(0.688, 1.88)],
+  ["table_patio", box(0.5, 0.5)],
+  ["parasol", box(2.6, 2.6)],
+  ["planter_hydrangea", box(0.5, 0.5)],
+  ["palm_tree", { minX: -0.749, maxX: 2.439, minZ: -1.852, maxZ: 1.718 }],
+  ["sailboat", box(1.6, 5.0)],
 ]);
 
 /** Axis-aligned world rectangle of a placement (square of the larger side so any yaw fits). */
@@ -98,12 +104,31 @@ describe("lineupPlacements", () => {
   });
 
   it("the lounge bands (M2c) stand to the right of everything else, their front row on the same line as the small assets, the long pieces behind the seating", () => {
-    const others = placements.filter((p) => !([...LINEUP_GROUPS.lounge, ...LINEUP_GROUPS.loungeLong] as AssetId[]).includes(p.asset));
+    const later = [...LINEUP_GROUPS.lounge, ...LINEUP_GROUPS.loungeLong, ...LINEUP_GROUPS.terrace, ...LINEUP_GROUPS.outdoor] as AssetId[];
+    const others = placements.filter((p) => !later.includes(p.asset));
     const right = Math.max(...others.map((p) => rect(p).x1));
     expect(groups.lounge.minX).toBeGreaterThan(right + 0.5);
     expect(groups.loungeLong.minX).toBe(groups.lounge.minX);
     for (const p of placements.filter((q) => q.yaw === 0 && (LINEUP_GROUPS.lounge as readonly AssetId[]).includes(q.asset))) expect(p.z, p.asset).toBe(0);
     expect(groups.loungeLong.maxZ).toBeLessThan(groups.lounge.minZ);
+  });
+
+  it("the terrace and outdoor bands (M2c batch B) stand to the right of the lounge bands, the terrace front row on the same line, the palm and the boat behind the terrace pieces", () => {
+    const lounge = placements.filter((p) => ([...LINEUP_GROUPS.lounge, ...LINEUP_GROUPS.loungeLong] as AssetId[]).includes(p.asset));
+    const right = Math.max(...lounge.map((p) => rect(p).x1));
+    expect(groups.terrace.minX).toBeGreaterThan(right + 0.5);
+    expect(groups.outdoor.minX).toBe(groups.terrace.minX);
+    for (const p of placements.filter((q) => q.yaw === 0 && (LINEUP_GROUPS.terrace as readonly AssetId[]).includes(q.asset))) expect(p.z, p.asset).toBe(0);
+    expect(groups.outdoor.maxZ).toBeLessThan(groups.terrace.minZ);
+    // 椰子树的原点在树脚，树冠偏向一侧：真实的占地（按 yaw 转过的包围盒）也不碰别的摆放
+    const f = fp.get("palm_tree")!;
+    for (const p of placements.filter((q) => q.asset === "palm_tree")) {
+      const [c, s] = [Math.cos(p.yaw), Math.sin(p.yaw)];
+      const xs = [f.minX, f.maxX].flatMap((x) => [f.minZ, f.maxZ].map((z) => p.x + x * c + z * s));
+      const zs = [f.minX, f.maxX].flatMap((x) => [f.minZ, f.maxZ].map((z) => p.z - x * s + z * c));
+      const real = { x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs) };
+      for (const q of placements.filter((o) => o.asset !== "palm_tree")) expect(overlap(real, rect(q)), `palm at yaw ${p.yaw.toFixed(2)} vs ${q.asset}`).toBe(false);
+    }
   });
 
   it("adjacent columns keep at least the gap between their footprints", () => {

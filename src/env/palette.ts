@@ -127,6 +127,9 @@ export const FLAT = {
   lampPool: 0xfae6b4,
   outline: 0x5c300c,
   hoverRing: 0xfafafa,
+  /** 海鸥（env/gulls.ts，M2c 批次 B）：身和翼的暖白、翼尖的蓝灰（比云影 cloudShape 深，落在白云前面时靠它读出来）。不受光。 */
+  gull: 0xf8f6ee,
+  gullTip: 0x8c98ac,
 } as const;
 
 /**

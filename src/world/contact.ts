@@ -2,6 +2,8 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { PAINT_GLSL, PAINT_UNIFORMS, celDecalMaterial } from "../env/cel";
 import { FLAT } from "../env/palette";
+import { beachHeight } from "../env/shore";
+import { sunDir } from "../env/sun";
 import { type Layout } from "../layout";
 import { type Footprint } from "./assets";
 import { ASSET_SPECS, type AssetId } from "./assetSpecs";
@@ -57,6 +59,61 @@ export function contactPatches(placements: Placement[], footprints: ReadonlyMap<
   mesh.name = "contact-patches";
   mesh.castShadow = false;
   mesh.receiveShadow = true;
+  return mesh;
+}
+
+/**
+ * 沙地上的接触影（椰子树脚下；M2c 批次 B）。室内的贴片（上面）是地板色的，贴在 y = 0 的平地上；树站在室外的沙坡上，所以另成一个网格：
+ * 湿沙色（FLAT.sandWet，不受光：沙本身也不受光）的椭圆，贴着沙面（每个顶点的 y = beachHeight(z) + lift），朝背着太阳的方向略拉长、略偏。
+ * grow：垂直影子方向的半径 = 树脚占地的半宽 + 这么多；stretch：顺着影子方向再长多少；shift：圆心朝影子方向偏多少。
+ */
+export const SAND_CONTACT = { assets: ["palm_tree"] as readonly AssetId[], grow: 0.1, stretch: 0.14, shift: 0.1, sides: 12, lift: 0.006 } as const;
+let sandContactMat: THREE.MeshBasicMaterial | null = null;
+
+/** 站在沙地上的摆放（SAND_CONTACT.assets）脚下各一块接触影，合并成一个网格；没有这样的摆放 → null。占地 = 该资产全部着地零件的并集（world/assets.ts 的 contactFootprints）。 */
+export function sandPatches(placements: Placement[], footprints: ReadonlyMap<AssetId, Footprint | readonly Footprint[]>): THREE.Mesh | null {
+  const sun = sunDir();
+  const h = Math.hypot(sun.x, sun.z);
+  const away = { x: -sun.x / h, z: -sun.z / h }; // 影子的方向
+  const geos: THREE.BufferGeometry[] = [];
+  for (const p of placements) {
+    const f = footprints.get(p.asset);
+    if (!f || !SAND_CONTACT.assets.includes(p.asset)) continue;
+    const list = Array.isArray(f) ? (f as readonly Footprint[]) : [f as Footprint];
+    const half = Math.max(...list.flatMap((r) => [-r.minX, r.maxX, -r.minZ, r.maxZ]));
+    const rx = half + SAND_CONTACT.grow;
+    const rz = rx + SAND_CONTACT.stretch;
+    const cx = p.x + away.x * SAND_CONTACT.shift;
+    const cz = p.z + away.z * SAND_CONTACT.shift;
+    const at = (a: number): [number, number, number] => {
+      // 椭圆的长轴沿影子方向 away，短轴沿它的垂线 (away.z, −away.x)
+      const u = rz * Math.cos(a);
+      const v = rx * Math.sin(a);
+      const x = cx + away.x * u + away.z * v;
+      const z = cz + away.z * u - away.x * v;
+      return [x, beachHeight(z) + SAND_CONTACT.lift, z];
+    };
+    const centre: [number, number, number] = [cx, beachHeight(cz) + SAND_CONTACT.lift, cz];
+    const pos: number[] = [];
+    for (let i = 0; i < SAND_CONTACT.sides; i++) {
+      const a0 = (2 * Math.PI * i) / SAND_CONTACT.sides;
+      const a1 = (2 * Math.PI * (i + 1)) / SAND_CONTACT.sides;
+      const [p0, p1] = [at(a0), at(a1)];
+      // 绕向让法线朝上：用叉积的 y 分量判
+      const up = (p0[2] - centre[2]) * (p1[0] - centre[0]) - (p0[0] - centre[0]) * (p1[2] - centre[2]);
+      pos.push(...centre, ...(up > 0 ? [...p0, ...p1] : [...p1, ...p0]));
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    geos.push(g);
+  }
+  if (!geos.length) return null;
+  const merged = mergeGeometries(geos);
+  if (!merged) throw new Error("contact: mergeGeometries failed (sand patches)");
+  sandContactMat ??= new THREE.MeshBasicMaterial({ name: "flat.sandContact", color: FLAT.sandWet, fog: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  const mesh = new THREE.Mesh(merged, sandContactMat);
+  mesh.name = "sand-contact";
+  mesh.raycast = () => {}; // 永不被拾取
   return mesh;
 }
 

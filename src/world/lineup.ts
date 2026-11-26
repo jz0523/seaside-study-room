@@ -10,8 +10,8 @@ export type Lineup = {
   placements: Placement[];
   /** M2a 的六件小资产占的 x–z 范围：参考立方和尺子靠它摆，lineup-detail 机位只看它。 */
   small: LineupRect;
-  /** M2b / M2c 各组占的 x–z 范围（取景用）：furniture = 接在小件右边的那一排，long = 长桌，shelf = 书架和书排，lounge / loungeLong = 休息室的两带。 */
-  groups: { furniture: LineupRect; long: LineupRect; shelf: LineupRect; lounge: LineupRect; loungeLong: LineupRect };
+  /** M2b / M2c 各组占的 x–z 范围（取景用）：furniture = 接在小件右边的那一排，long = 长桌，shelf = 书架和书排，lounge / loungeLong = 休息室的两带，terrace / outdoor = 露台和室外的两带。 */
+  groups: { furniture: LineupRect; long: LineupRect; shelf: LineupRect; lounge: LineupRect; loungeLong: LineupRect; terrace: LineupRect; outdoor: LineupRect };
 };
 
 /**
@@ -23,6 +23,8 @@ export type Lineup = {
  *   shelf     书架和书排（占地约 1.3 m，书架 3.4 m 高）：排在最后面，不挡别的。
  *   lounge    M2c 休息室的座位家具和小件：单独一带，在所有东西的右边（两根竖着的窗边台面再往右），最前一行和小件同一条线；
  *   loungeLong 休息室的长件（吧台、茶水台、地毯，2.7–3.4 m）：lounge 那一带的后面。
+ *   terrace   M2c 露台的家具（躺椅、小圆桌、阳伞、花箱）：休息室两带再往右，最前一行同一条线；
+ *   outdoor   室外的展示件（椰子树、小帆船，3.6–5 m）：terrace 那一带的后面。椰子树的原点在树脚，树冠偏向一侧，会伸出自己那一列约 0.7 m（旁边是空的）。
  */
 export const LINEUP_GROUPS = {
   small: ["chair_spindle_low", "lamp_brass", "vase_hydrangea", "book_stack", "curtain_l", "curtain_r"],
@@ -32,6 +34,8 @@ export const LINEUP_GROUPS = {
   shelf: ["bookshelf_bay", "book_row_a", "book_row_b", "book_row_c", "book_row_d", "book_row_e", "book_row_f"],
   lounge: ["sofa_two", "beanbag", "stool_bar", "coffee_table", "lamp_floor", "shelf_wall", "tea_set", "snack_plate", "tea_cup"],
   loungeLong: ["bar_counter", "tea_counter", "rug_lounge"],
+  terrace: ["lounger_deck", "table_patio", "parasol", "planter_hydrangea"],
+  outdoor: ["palm_tree", "sailboat"],
 } as const satisfies Record<string, readonly AssetId[]>;
 
 /** 原点不在地面上的资产（壁灯、搁板：原点在背板中心；垂叶绿植：藤垂到盆底以下）在排排站里抬高多少（m）。 */
@@ -107,7 +111,11 @@ export function lineupPlacements(fp: ReadonlyMap<AssetId, Footprint>): Lineup {
   const xl = xe + depth + LINEUP.gap + 0.6 + depth / 2 + 1.5;
   const lounge = band(LINEUP_GROUPS.lounge, xl, 0, LINEUP.rowPitch);
   const loungeLong = band(LINEUP_GROUPS.loungeLong, xl, lounge.minZ - LINEUP.bandGap - Math.max(0, ...LINEUP_GROUPS.loungeLong.map(pitchOf)) / 2, 0);
-  return { placements, small, groups: { furniture, long, shelf, lounge, loungeLong } };
+  // 露台与室外（M2c 批次 B）：休息室两带再往右
+  const xt = Math.max(lounge.maxX, loungeLong.maxX) + 1.5;
+  const terrace = band(LINEUP_GROUPS.terrace, xt, 0, LINEUP.rowPitch);
+  const outdoor = band(LINEUP_GROUPS.outdoor, xt, terrace.minZ - LINEUP.bandGap - Math.max(0, ...LINEUP_GROUPS.outdoor.map(pitchOf)) / 2, 0);
+  return { placements, small, groups: { furniture, long, shelf, lounge, loungeLong, terrace, outdoor } };
 }
 
 export const LINEUP_ASSETS = Object.keys(ASSET_SPECS) as AssetId[];

@@ -298,7 +298,8 @@ const restSeats = [
   seat("stool-1", "rest", "stool", "stool", 20.4, 5.55, SEA, 0.6, 0.62),
   seat("stool-2", "rest", "stool", "stool", 21.25, 5.55, SEA, 0.6, 0.62),
   seat("stool-3", "rest", "stool", "stool", 22.1, 5.55, SEA, 0.6, 0.62),
-  seat("lounger-1", "rest", "lounger", "lounger", 15.2, 8.3, SEA, { x: 15.95, z: 8.3 }, 0.3),
+  // lounger-1 的入座点在它西侧（躺椅西沿 14.85 与墙面 14.1 之间）：东侧的过道被露台小桌 patio-table 占了（M2c 批次 B）
+  seat("lounger-1", "rest", "lounger", "lounger", 15.2, 8.3, SEA, { x: 14.48, z: 8.3 }, 0.3),
   seat("lounger-2", "rest", "lounger", "lounger", 16.9, 8.3, SEA, { x: 17.65, z: 8.3 }, 0.3),
   seat("lounger-3", "rest", "lounger", "lounger", 21.4, 8.3, SEA, { x: 20.65, z: 8.3 }, 0.3),
 ];
@@ -479,6 +480,40 @@ export const LOUNGE_DECOR: Decor[] = loungeDecor();
 
 const lounger = (id: string, x: number): Obstacle => ({ id, kind: "lounger", rect: rect(x - 0.35, 7.5, x + 0.35, 9.4), height: 0.35 });
 
+/**
+ * 露台（M2c 批次 B）。三张躺椅 lounger_deck（脚朝海）、1 / 2 号之间的小圆桌 patio-table 和穿过桌心的阳伞、东北角的绣球花箱 planter。
+ *   loungerTop：躺椅整件的最高点上限。休息室里 bean-2（入座眼高 0.87）正前方就是 2 号躺椅，看海规则要它 ≤ 0.87 − 0.15（world/decor.test.ts）；
+ *     障碍物 lounger-* 的 height（0.35）是降级成灰盒时那只盒子的高度，不是模型的高度。
+ *   planterTop：花箱连花的最高点上限（它在 3 号吧台凳的正前方，眼高 1.24）。
+ *   parasol：伞面半径 radius（北沿 = 8.0 − 1.3 = 6.7，不碰落地玻璃的墙面 6.6）、伞面下沿不低于 clear（走在下面不碰头，也在所有入座眼高 + 1.0 之上）、杆的直径 pole（≤ 6 cm：看海规则里的"细杆"）。
+ * blender/build_furniture.py 读这些数；资产门（world/assets.test.ts）核对。
+ */
+export const TERRACE = { loungerTop: 0.7, planterTop: 0.9, parasol: { radius: 1.3, clear: 2.05, pole: 0.05 } } as const;
+const PATIO_TABLE = rect(15.8, 7.75, 16.3, 8.25);
+const PATIO_HEIGHT = 0.45;
+const PATIO_CENTRE = { x: r2((PATIO_TABLE.x0 + PATIO_TABLE.x1) / 2), z: r2((PATIO_TABLE.z0 + PATIO_TABLE.z1) / 2) };
+/** 露台的摆件：阳伞（杆穿过小桌的桌心，立在露台板上：y = 0；它不是障碍物——桌子已经是了）和桌上的一只茶杯（偏离桌心 0.14 m，不碰杆）。 */
+export const TERRACE_DECOR: Decor[] = [
+  { id: "parasol", asset: "parasol", pos: PATIO_CENTRE, y: 0, yaw: 0 },
+  { id: "patio-cup", asset: "tea_cup", pos: { x: r2(PATIO_CENTRE.x + 0.1), z: r2(PATIO_CENTRE.z + 0.1) }, y: PATIO_HEIGHT, yaw: -Math.PI / 2 }, // 转整 90°：包围盒不变大，离杆的间隙按包围盒算也够（world/decor.test.ts 的规则 4）
+];
+
+/** 室外沙地在 z 处的高度（与 env/shore.ts 的 beachHeight 在海床最深处以上逐字相同；布局不依赖环境层，所以在这里自己算）。 */
+const sandY = (z: number) => SHORE.apronY - Math.max(0, z - SHORE.apronZ) * SHORE.slope;
+/**
+ * 椰子树（M2c 批次 B）：一件资产摆两棵，都在露台东栏杆（x = 23）以东的沙地上，树脚埋进沙里 PALM_SINK（5 cm）。
+ * 树干的 x ≥ 24：朝海的休息位最东是 3 号吧台凳（x 22.1），它正前方 ± 1.2 m 的走廊到 23.3 为止，树干不进任何一条走廊（world/decor.test.ts）。
+ */
+const PALM_SINK = 0.05;
+/**
+ * 椰子树的形（blender/build_furniture.py 读它并自查；资产门核对；看海规则用它判断树干在不在座位正前方的走廊里）：
+ *   树干连树脚整个落在"原点周围 trunkRadius、沿本地 +X 最多到 lean + trunkRadius"的范围里（lean = 树干顶相对树脚向 +X 偏多少）；
+ *   叶子（连椰子）的最低点不低于 frondMin（资产坐标；摆放时树脚还要埋进沙里 5 cm 左右）——高过所有入座眼高 + 1.0，是头顶的东西。
+ */
+export const PALM = { lean: 0.8, trunkRadius: 0.3, frondMin: 2.6 } as const;
+const palm = (id: string, x: number, z: number, yaw: number): Decor => ({ id, asset: "palm_tree", pos: { x, z }, y: r3(sandY(z) - PALM_SINK), yaw });
+export const OUTDOOR_DECOR: Decor[] = [palm("palm-a", 24.9, 11.6, 0.4), palm("palm-b", 26.4, 9.3, 2.3)];
+
 export const LAYOUT: Layout = {
   rooms: [
     { id: "library", rect: rect(0, 0, 14, 10), ceiling: 3.6 },
@@ -518,14 +553,16 @@ export const LAYOUT: Layout = {
     lounger("lounger-1", 15.2),
     lounger("lounger-2", 16.9),
     lounger("lounger-3", 21.4),
-    { id: "planter", kind: "planter", rect: rect(22.2, 6.8, 22.7, 7.3), height: 0.9 },
+    { id: "planter", kind: "planter", rect: rect(22.2, 6.8, 22.7, 7.3), height: TERRACE.planterTop },
+    // M2c 批次 B：1、2 号躺椅之间的小圆桌（阳伞的杆穿过桌心）
+    { id: "patio-table", kind: "table", rect: PATIO_TABLE, height: PATIO_HEIGHT },
   ],
   seats: [...windowSeats, ...tableSeats("tblA", 4.6), ...tableSeats("tblB", 9.4), ...readingSeats, ...restSeats],
   spots: [
     { id: "tea", stand: { x: 16.5, z: 1.25 }, yaw: LAND },
     { id: "wall", stand: { x: 22.3, z: 3.25 }, yaw: EAST },
   ],
-  decor: [...libDecor(), ...LIB_DECOR_M2B, ...LOUNGE_DECOR],
+  decor: [...libDecor(), ...LIB_DECOR_M2B, ...LOUNGE_DECOR, ...TERRACE_DECOR, ...OUTDOOR_DECOR],
   spawn: { pos: { x: 4.0, z: 7.4 }, yaw: 0.95 },
 };
 

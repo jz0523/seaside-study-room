@@ -33,9 +33,20 @@ describe("furniturePlacements", () => {
     expect(ps.filter((p) => p.asset === "beanbag")).toHaveLength(2);
     // 吧台凳和懒人沙发：位置 / yaw = 座位的，站在地上
     for (const s of LAYOUT.seats.filter((q) => q.fixture === "stool" || q.fixture === "bean")) expect(ps.find((q) => q.replaces === s.id), s.id).toMatchObject({ x: s.pos.x, y: 0, z: s.pos.z, yaw: s.yaw });
-    // 沙发的座位在沙发本体上：不另摆东西
+    // 沙发和躺椅的座位在家具本体上：不另摆东西。沙发座位的 id 没有任何摆放；躺椅的座位和它的障碍物同名（lounger-1…3），
+    // 那个 id 的摆放是障碍物的那一件 lounger_deck（在矩形中心，不在座位上），恰好一件
     expect(FIXTURE_ASSET.sofa).toBeUndefined();
-    for (const s of LAYOUT.seats.filter((q) => !withModel.has(q.fixture))) expect(ps.find((p) => p.replaces === s.id), s.id).toBeUndefined();
+    expect(FIXTURE_ASSET.lounger).toBeUndefined();
+    const obstacleIds = new Set(LAYOUT.obstacles.map((o) => o.id));
+    for (const s of LAYOUT.seats.filter((q) => !withModel.has(q.fixture))) {
+      const mine = ps.filter((p) => p.replaces === s.id);
+      if (!obstacleIds.has(s.id)) expect(mine, s.id).toEqual([]);
+      else {
+        const o = LAYOUT.obstacles.find((q) => q.id === s.id)!;
+        expect(mine, s.id).toEqual([{ asset: "lounger_deck", x: (o.rect.x0 + o.rect.x1) / 2, y: 0, z: (o.rect.z0 + o.rect.z1) / 2, yaw: 0, replaces: s.id }]);
+        expect(s.fixture, s.id).toBe("lounger");
+      }
+    }
   });
 
   it("长桌椅和扶手椅：位置 / yaw = 座位的；长桌南侧 6 把朝陆地坐（椅背在 +z 一侧）", () => {
@@ -102,7 +113,7 @@ describe("furniturePlacements", () => {
     }
   });
 
-  it("replaces 的 id 都真实存在；除了一跨一件的书架（bookshelf 10 件、bookshelf-west 1 件）之外不重复；图书馆和休息室的座位家具和障碍物全部被取代，露台的还没有", () => {
+  it("replaces 的 id 都真实存在；除了一跨一件的书架（bookshelf 10 件、bookshelf-west 1 件）之外不重复；图书馆、休息室和露台的座位家具和障碍物全部被取代（M2c 批次 B）", () => {
     const ids = new Set([...LAYOUT.seats.map((s) => s.id), ...LAYOUT.obstacles.map((o) => o.id)]);
     const rep = ps.map((p) => p.replaces).filter((r): r is string => r !== null);
     for (const r of rep) expect(ids.has(r), r).toBe(true);
@@ -111,20 +122,22 @@ describe("furniturePlacements", () => {
     expect(count("bookshelf-west")).toBe(1);
     const rest = rep.filter((r) => r !== "bookshelf");
     expect(new Set(rest).size).toBe(rest.length);
-    // 图书馆：24 个座位 + 窗边台面、两张长桌、边桌、梯子、龟背竹 + 两处书架；休息室（M2c 批次 A）：3 只吧台凳、2 只懒人沙发 + 7 个障碍物
-    expect(new Set(rep).size).toBe(24 + 6 + 2 + 5 + 7);
-    const rect = (id: "library" | "lounge") => LAYOUT.rooms.find((r) => r.id === id)!.rect;
-    const inRoom = (id: "library" | "lounge", x: number, z: number) => x > rect(id).x0 && x < rect(id).x1 && z > rect(id).z0 && z < rect(id).z1;
-    const indoors = (x: number, z: number) => inRoom("library", x, z) || inRoom("lounge", x, z);
+    // 图书馆：24 个座位 + 窗边台面、两张长桌、边桌、梯子、龟背竹 + 两处书架；休息室（M2c 批次 A）：3 只吧台凳、2 只懒人沙发 + 7 个障碍物；
+    // 露台（批次 B）：三张躺椅、花箱、小圆桌
+    expect(new Set(rep).size).toBe(24 + 6 + 2 + 5 + 7 + 5);
     const want = [
-      // 沙发的四个座位没有自己的家具（它们在沙发本体上），其余室内座位每个一件
-      ...LAYOUT.seats.filter((s) => indoors(s.pos.x, s.pos.z) && s.fixture !== "sofa").map((s) => s.id),
-      ...LAYOUT.obstacles.filter((o) => indoors((o.rect.x0 + o.rect.x1) / 2, (o.rect.z0 + o.rect.z1) / 2)).map((o) => o.id),
+      // 沙发和躺椅的座位没有自己的家具（它们在家具本体上），其余座位每个一件；障碍物全部
+      ...LAYOUT.seats.filter((s) => s.fixture !== "sofa" && s.fixture !== "lounger").map((s) => s.id),
+      ...LAYOUT.obstacles.map((o) => o.id),
     ];
     expect([...new Set(rep)].sort()).toEqual(want.sort());
-    // 露台（三张躺椅、花箱）留给批次 B
-    const left = [...LAYOUT.obstacles.map((o) => o.id)].filter((id) => !rep.includes(id));
-    expect(left.sort()).toEqual(["lounger-1", "lounger-2", "lounger-3", "planter"]);
+    // 没有剩下的障碍物：灰盒不再画任何家具
+    expect(LAYOUT.obstacles.map((o) => o.id).filter((id) => !rep.includes(id))).toEqual([]);
+    for (const id of ["lounger-1", "lounger-2", "lounger-3"]) expect(ps.find((p) => p.replaces === id), id).toMatchObject({ asset: "lounger_deck", yaw: 0, y: 0 });
+    expect(ps.find((p) => p.replaces === "planter")!.asset).toBe("planter_hydrangea");
+    expect(ps.find((p) => p.replaces === "patio-table")!.asset).toBe("table_patio");
+    // 小帆船不在摆放清单里：它不进静态批次（env/boat.ts 单独画）
+    expect(ps.filter((p) => p.asset === "sailboat")).toEqual([]);
   });
 
   it("decor 原样进入清单，未知资产名抛错", () => {
@@ -136,12 +149,12 @@ describe("furniturePlacements", () => {
     expect(() => furniturePlacements({ ...LAYOUT, decor: [{ ...decor[0]!, asset: "sofa_giant" }] })).toThrow(/sofa_giant/);
   });
 
-  it("清单 = 29 个座位 + 13 个障碍物 + layout.decor 的每一项（原样、无 replaces）+ 书架和层板上的东西（排在最后）", () => {
-    expect(LAYOUT.decor).toHaveLength(29 + 11); // 窗边 18 + 图书馆 M2b 11 + 休息室 11
+  it("清单 = 29 个座位 + 18 个障碍物 + layout.decor 的每一项（原样、无 replaces）+ 书架和层板上的东西（排在最后）", () => {
+    expect(LAYOUT.decor).toHaveLength(29 + 11 + 4); // 窗边 18 + 图书馆 M2b 11 + 休息室 11 + 露台 2（阳伞、茶杯）+ 室外 2（椰子树）
     const shelves = shelfPlacements(LAYOUT);
-    expect(ps).toHaveLength(29 + 13 + LAYOUT.decor.length + shelves.length);
+    expect(ps).toHaveLength(29 + 18 + LAYOUT.decor.length + shelves.length);
     expect(ps.slice(-shelves.length)).toEqual(shelves);
-    const decorPs = ps.slice(29 + 13, 29 + 13 + LAYOUT.decor.length);
+    const decorPs = ps.slice(29 + 18, 29 + 18 + LAYOUT.decor.length);
     LAYOUT.decor.forEach((d, i) => expect(decorPs[i], d.id).toEqual({ asset: d.asset, x: d.pos.x, y: d.y, z: d.pos.z, yaw: d.yaw, replaces: null }));
   });
 

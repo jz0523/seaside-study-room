@@ -75,11 +75,12 @@ function boundsOf(tris: Float32Array): Float64Array {
  * 建拾取索引。摆放的变换与 buildStaticBatch 相同：先绕 Y 转 yaw，再平移到 (x, y, z)。
  * 库里没有的资产跳过（不警告：批次那边已经警告过一次）。
  * 地毯（ASSET_SPECS[...].underfoot）也跳过：射线穿过它打到下面的地板，点地毯 = 走到那里；否则它是"一件点不出座位的家具"，整块地毯都点不动。
+ * 头顶的东西（ASSET_SPECS[...].overhead：阳伞、椰子树）同样跳过：点伞面 = 点伞下的躺椅或地板。
  */
 export function buildPickIndex(lib: AssetLibrary, placements: readonly Placement[]): PickIndex {
   const perAsset = new Map<AssetId, { tris: Float32Array; box: Float64Array }>();
   const which: number[] = [];
-  for (let i = 0; i < placements.length; i++) if (lib.has(placements[i]!.asset) && !ASSET_SPECS[placements[i]!.asset]?.underfoot) which.push(i);
+  for (let i = 0; i < placements.length; i++) if (lib.has(placements[i]!.asset) && !ASSET_SPECS[placements[i]!.asset]?.underfoot && !ASSET_SPECS[placements[i]!.asset]?.overhead) which.push(i);
   const count = which.length;
   const index: PickIndex = {
     count,

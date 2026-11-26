@@ -50,7 +50,7 @@ describe("fixtures", () => {
           worst = Math.max(worst, d / FIXTURES[near.fixture].pickRadius);
         }
     }
-    expect(models).toBe(8 + 12 + 4 + 3 + 2 + 2); // 窗边椅、长桌椅、扶手椅、吧台凳、懒人沙发、沙发
+    expect(models).toBe(8 + 12 + 4 + 3 + 2 + 2 + 3); // 窗边椅、长桌椅、扶手椅、吧台凳、懒人沙发、沙发、躺椅（躺椅的障碍物和它的座位同名：own = 那一个座位）
     expect(worst).toBeGreaterThan(0.9); // 半径没有放得过大：最紧的一件用掉了九成以上
   });
 

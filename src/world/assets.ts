@@ -93,8 +93,11 @@ export function footprints(lib: AssetLibrary): Map<AssetId, Footprint> {
   return out;
 }
 
-/** 这几件资产的接触贴片不按整件占地画，而是每个着地的零件一块（长桌：四条腿；龟背竹：盆，不是叶子的占地；梯子：两只梯脚；边桌：三只脚）。 */
-export const CONTACT_BY_PART: ReadonlySet<AssetId> = new Set<AssetId>(["table_long", "plant_monstera", "ladder_library", "side_table_round"]);
+/**
+ * 这几件资产的接触贴片不按整件占地画，而是每个着地的零件一块（长桌：四条腿；龟背竹：盆，不是叶子的占地；梯子：两只梯脚；边桌：三只脚；
+ * 阳伞：只有杆脚，不是 2.6 m 的伞面；露台小桌：三只脚；椰子树：树脚，不是树冠）。
+ */
+export const CONTACT_BY_PART: ReadonlySet<AssetId> = new Set<AssetId>(["table_long", "plant_monstera", "ladder_library", "side_table_round", "parasol", "table_patio", "palm_tree"]);
 /** "着地"：零件有顶点在地面以上这么高（m）以内；贴片取这些顶点的 x–z 包围矩形（梯子的侧梁是斜的，只要它的脚）。 */
 export const CONTACT_FLOOR_BAND = 0.05;
 

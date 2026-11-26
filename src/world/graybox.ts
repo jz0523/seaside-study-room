@@ -25,6 +25,8 @@ export function chairGeometries(seat: Seat): THREE.BufferGeometry[] {
  * skip 里的座位 / 障碍物 id 已经有真模型，不再画占位盒（家具没加载出来时 skip 为空 = 完整灰盒）。
  * 拾取只用 mesh：外壳比实体大一圈，不能当拾取目标。
  * ids：实际画了占位盒的障碍物 / 座位 id（沙发、躺椅上的座位没有自己的盒子，不在内）。只读信息，给 __assets() 和端到端测试核对"灰盒与真模型不重叠"。
+ * M2c 批次 B 起全部家具都有真模型：skip 盖住了所有东西时没有盒子可画，ids 为空，mesh / outline 是两个空几何体的网格（没有顶点）——
+ * 调用方见 ids 为空就不要把它们加进场景（空网格照样占一次绘制调用）。
  */
 export function buildGraybox(layout: Layout, opts: { skip?: ReadonlySet<string> } = {}): { mesh: THREE.Mesh; outline: THREE.Mesh; ids: string[] } {
   const skip = opts.skip ?? new Set<string>();
@@ -41,6 +43,19 @@ export function buildGraybox(layout: Layout, opts: { skip?: ReadonlySet<string> 
     else if (s.fixture === "bean") geos.push(new THREE.BoxGeometry(0.7, s.seatHeight, 0.7).translate(s.pos.x, s.seatHeight / 2, s.pos.z));
     else continue;
     ids.push(s.id);
+  }
+  if (!geos.length) {
+    // 没有东西可画（mergeGeometries 对空数组会抛错）：两个空网格，调用方不加进场景
+    const empty = () => {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute([], 3));
+      return g;
+    };
+    const mesh = new THREE.Mesh(empty(), celMaterial("placeholder"));
+    mesh.name = "graybox";
+    const outline = new THREE.Mesh(empty(), mesh.material);
+    outline.name = "outline";
+    return { mesh, outline, ids };
   }
   const merged = mergeGeometries(geos);
   if (!merged) throw new Error("graybox: mergeGeometries failed (incompatible attributes)");

@@ -12,7 +12,7 @@ import { contactPatches, lampPools } from "../world/contact";
 import { lineupPlacements } from "../world/lineup";
 import { FURNITURE_URL } from "./scene";
 
-const SHOTS = ["lineup", "lineup-detail", "lineup-furniture", "lineup-decor", "lineup-table", "lineup-shelf", "lineup-books", "lineup-lounge", "lineup-lounge-small", "lineup-lounge-long"] as const;
+const SHOTS = ["lineup", "lineup-detail", "lineup-furniture", "lineup-decor", "lineup-table", "lineup-shelf", "lineup-books", "lineup-lounge", "lineup-lounge-small", "lineup-lounge-long", "lineup-terrace", "lineup-outdoor"] as const;
 
 /**
  * ?lineup=1：只有一块地面、一个 1 m 参考立方、一把 10 cm 刻度的尺，和全部资产（各转 4 个朝向）按真实尺寸排开（分组见 world/lineup.ts）。
@@ -102,6 +102,9 @@ export async function bootLineup(canvas: HTMLCanvasElement): Promise<void> {
     "lineup-lounge": [span(["sofa_two", "beanbag", "stool_bar", "coffee_table", "lamp_floor", "shelf_wall"], 1.6), 0.6],
     "lineup-lounge-small": [span(["tea_set", "snack_plate", "tea_cup"], 0.25, 1), 0.6],
     "lineup-lounge-long": [span(["bar_counter", "tea_counter", "rug_lounge"], 1.0), 0.6],
+    // M2c 批次 B：terrace = 躺椅、小圆桌、阳伞、花箱；outdoor = 椰子树和小帆船
+    "lineup-terrace": [span(["lounger_deck", "table_patio", "parasol", "planter_hydrangea"], 2.45), 0.62],
+    "lineup-outdoor": [span(["palm_tree", "sailboat"], 6.5), 0.7],
   };
 
   const render = () => {
