@@ -1249,7 +1249,7 @@
       "id": "table-a-lamp",
       "asset": "lamp_brass",
       "pos": {
-        "x": 4,
+        "x": 3.05,
         "z": 5
       },
       "y": 0.66,
@@ -1269,7 +1269,7 @@
       "id": "table-a-open",
       "asset": "book_open",
       "pos": {
-        "x": 6.1,
+        "x": 4.3,
         "z": 4.75
       },
       "y": 0.66,
@@ -1279,7 +1279,7 @@
       "id": "table-b-lamp",
       "asset": "lamp_brass",
       "pos": {
-        "x": 8.8,
+        "x": 7.85,
         "z": 5
       },
       "y": 0.66,
@@ -1289,7 +1289,7 @@
       "id": "table-b-vase",
       "asset": "vase_hydrangea",
       "pos": {
-        "x": 10,
+        "x": 10.95,
         "z": 5
       },
       "y": 0.66,
@@ -1299,7 +1299,7 @@
       "id": "table-b-open",
       "asset": "book_open",
       "pos": {
-        "x": 10.9,
+        "x": 9.1,
         "z": 4.75
       },
       "y": 0.66,

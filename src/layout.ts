@@ -402,14 +402,16 @@ const libDecor = (): Decor[] => {
 
 /**
  * M2b 的图书馆摆件（长桌上、边桌上、书架立板上的壁灯）：并在 LAYOUT.decor 里窗边摆件的后面；world/decor.test.ts 另外单独测这个列表。
- *   桌上（y = 桌面高度）：每张桌子在中心 x − 0.6 放一盏灯、+ 0.6 放一摞书（table-a）或一瓶花（table-b），都在桌子中线上：
- *     离最近的座位 hypot(0.6, 0.95) = 1.12 m ≥ VASE_SEAT_MIN；再在 + 1.5、偏北（z 4.75）放一本摊开的书。
+ *   桌上（y = 桌面高度），都在桌子中线上：高的东西（灯、花瓶）放在桌子两端（中心 x ∓ 1.55）——放在中段时，朝海坐的人
+ *     正前方 32° 处就是一盏灯，挡掉约五分之一宽的海平线；放在两端，中间四个座位的画面里就没有它了。离最近的座位 hypot(0.35, 0.95) = 1.01 m ≥ VASE_SEAT_MIN。
+ *     矮的东西放中段：table-a 在 + 0.6 放一摞书；每张桌子在 − 0.3、偏北（z 4.75）放一本摊开的书。
  *   边桌上：一摞书，在边桌中心。
  *   壁灯：北墙书架第 2 / 4 / 6 / 8 条跨缝的立板正面（x = 书架 x0 + SHELF.bay × k，z = 书架正面），y = 2.0，朝南（yaw 0）。
  * 梯子不是摆件：它取代障碍物 ladder（摆在矩形中心、yaw 0）。书架层板上的东西（书排、画框、垂叶绿植）不在布局里，由运行时从 SHELF 和书架矩形生成。
  */
-const TABLE_DECOR_DX = 0.6;
-const TABLE_OPEN_BOOK = { dx: 1.5, z: 4.75, yaws: [0.2, -0.15] };
+const TABLE_END_DX = 1.55;
+const TABLE_LOW_DX = 0.6;
+const TABLE_OPEN_BOOK = { dx: -0.3, z: 4.75, yaws: [0.2, -0.15] };
 const SCONCE = { y: 2.0, seams: [2, 4, 6, 8] };
 const libDecorM2b = (): Decor[] => {
   const out: Decor[] = [];
@@ -417,8 +419,8 @@ const libDecorM2b = (): Decor[] => {
   ([["table-a", LIB_TABLE_A, "book_stack", "books"], ["table-b", LIB_TABLE_B, "vase_hydrangea", "vase"]] as const).forEach(([id, t, asset, tag], i) => {
     const cx = (t.x0 + t.x1) / 2;
     const cz = r2((t.z0 + t.z1) / 2);
-    out.push({ id: `${id}-lamp`, asset: "lamp_brass", pos: { x: r2(cx - TABLE_DECOR_DX), z: cz }, y, yaw: 0 });
-    out.push({ id: `${id}-${tag}`, asset, pos: { x: r2(cx + TABLE_DECOR_DX), z: cz }, y, yaw: 0 });
+    out.push({ id: `${id}-lamp`, asset: "lamp_brass", pos: { x: r2(cx - TABLE_END_DX), z: cz }, y, yaw: 0 });
+    out.push({ id: `${id}-${tag}`, asset, pos: { x: r2(cx + (asset === "vase_hydrangea" ? TABLE_END_DX : TABLE_LOW_DX)), z: cz }, y, yaw: 0 });
     out.push({ id: `${id}-open`, asset: "book_open", pos: { x: r2(cx + TABLE_OPEN_BOOK.dx), z: TABLE_OPEN_BOOK.z }, y, yaw: TABLE_OPEN_BOOK.yaws[i]! });
   });
   const st = LIB_SIDE_TABLE;
