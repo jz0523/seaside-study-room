@@ -6,6 +6,7 @@ import { BOARDS, DIMS, LAYOUT, TRIM } from "../layout";
 import { SHEER_FOLD } from "../env/cel";
 import { isSlotName } from "../env/palette";
 import { sunDir } from "../env/sun";
+import { architectureBoxes } from "./architecture";
 import { ASSET_SPECS, type AssetId } from "./assetSpecs";
 import { footprints, libraryFromScene, loadFurniture } from "./assets";
 import { furniturePlacements } from "./placements";
@@ -243,6 +244,36 @@ describe("asset gate: public/assets/models/furniture.glb", () => {
     expect(cx + bat.min[0]! + 0.006).toBeCloseTo(BOARDS.counterPanel.x0 + BOARDS.counterPanel.pitch, 4);
     expect(BOARDS.counterTop.z0).toBe(o.z0);
     expect(BOARDS.counterTop.depth).toBeCloseTo(o.z1 - o.z0, 9);
+  });
+
+  it("no coplanar tops at the window counter: parts that overlap in plan (panel, strip, corbels, and the wainscot battens buried in the panel) end at heights at least 2 mm apart", () => {
+    // 共面的两个面谁盖住谁只看绘制先后，而批次内部的先后会随新增的槽位和资产变（env/renderOrder.ts）。这些顶面都埋在台面里，互相错开 1 cm。
+    const cm = assetsOf(json).find((a) => a.id === "counter_window")!;
+    const pl = furniturePlacements(LAYOUT).find((q) => q.asset === "counter_window")!;
+    expect(pl.yaw).toBe(0); // 下面直接平移零件的包围盒
+    type B = { name: string; min: number[]; max: number[] };
+    const world = (q: Part): B => ({ name: q.name, min: [q.min[0]! + pl.x, q.min[1]! + pl.y, q.min[2]! + pl.z], max: [q.max[0]! + pl.x, q.max[1]! + pl.y, q.max[2]! + pl.z] });
+    const part = (re: RegExp) => cm.parts.filter((q) => re.test(q.name)).map(world);
+    const apron = part(/_apron$/);
+    const solids: B[] = [...apron, ...part(/_apronStrip$/), ...part(/_bracket\d+$/)];
+    expect(solids).toHaveLength(2 + 8);
+    const overlap = (a: B, b: B, k: number) => Math.min(a.max[k]!, b.max[k]!) - Math.max(a.min[k]!, b.min[k]!);
+    const inPlan = (a: B, b: B) => overlap(a, b, 0) > 1e-3 && overlap(a, b, 2) > 1e-3;
+    const battens: B[] = architectureBoxes(LAYOUT)
+      .filter((b) => b.part === "wainscot-batten")
+      .map((b) => ({ name: b.part, min: [...b.min], max: [...b.max] }))
+      .filter((b) => inPlan(b, apron[0]!));
+    expect(battens.length).toBeGreaterThan(10); // 台面后面的那些板条
+    const all = [...solids, ...battens];
+    let pairs = 0;
+    for (let i = 0; i < all.length; i++)
+      for (let j = i + 1; j < all.length; j++) {
+        const [a, b] = [all[i]!, all[j]!];
+        if (!inPlan(a, b)) continue;
+        pairs++;
+        expect(Math.abs(a.max[1]! - b.max[1]!), `tops of ${a.name} (${a.max[1]!.toFixed(3)}) and ${b.name} (${b.max[1]!.toFixed(3)})`).toBeGreaterThanOrEqual(0.002 - 1e-9);
+      }
+    expect(pairs).toBeGreaterThanOrEqual(1 + 8 + 8 + battens.length); // 背板↔压条、背板↔托架、压条↔托架、背板↔每根板条
   });
 
   it("the counter back panel: woodPanel boards, a 13 cm woodDark strip under the top (1.5 cm proud, embedded 5 cm), and a dark 1.2 cm batten every 0.30 m (non-casting, no outline, 5 mm proud, embedded 2 cm)", () => {

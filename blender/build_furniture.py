@@ -99,8 +99,9 @@ def counter_window(width=None):
     y_pf = -d / 2 + 0.08                   # 背板前面
     pw = w - 0.12
     parts.append(kit.rbox("apron", (pw, y_pf - back, 0.62), (0, (y_pf + back) / 2, 0.31), "woodPanel", bevel=0.01, segments=2))
-    # 台面正下方的一条深色压条（woodDark）：可见高 13 cm（z 0.47–0.60，顶端插进台面 2 cm），前面比背板前面凸出 1.5 cm、向里埋进背板 5 cm；两端各缩进 1 cm（不与背板端面共面）
-    strip_h, strip_top = 0.15, h - th + E  # 0.15：0.47–0.62
+    # 台面正下方的一条深色压条（woodDark）：可见高 13 cm（z 0.47–0.60），前面比背板前面凸出 1.5 cm、向里埋进背板 5 cm；两端各缩进 1 cm（不与背板端面共面）。
+    # 顶端插进台面 3 cm（到 0.63）：比背板顶（0.62）高 1 cm——两者在埋进去的那 5 cm 里上下重叠，顶面同高就是共面的两个面，谁盖住谁只看绘制先后
+    strip_h, strip_top = 0.16, h - th + E + 0.01  # 0.16：0.47–0.63
     parts.append(kit.rbox("apronStrip", (pw - 0.02, 0.065, strip_h), (0, y_pf - 0.05 + 0.065 / 2, strip_top - strip_h / 2), "woodDark", bevel=0.006, segments=2))
     # 竖向板缝：每 0.30 m 一根 1.2 cm 宽的深色细压条（凸出背板面 5 mm、埋进背板 2 cm），从地面到压条里面（顶端埋进压条）。
     # 全部压条是同一个对象里互不相连的封闭盒；宽 1.2 cm < 2 cm → 不投影，也不描边（描边会把细条勾成两条线）。
@@ -120,11 +121,12 @@ def counter_window(width=None):
     xs += [-w / 2 + 0.35, w / 2 - 0.35] if not width else []
     xs = [x for x in xs if abs(x) < w / 2 - 0.1]
     # 托架（corbel）：8 cm 宽，侧面是 S 形（上端一小段垂直，随后 ogee 曲线收回到背板），实心腹板。
-    # 一头插进背板 2 cm，上沿插进台面底 2 cm（台面底 z = h - th = 0.60，托架顶 0.62）
-    reach, z_top, z_bot = 0.20, h - th + E, 0.36
+    # 一头插进背板 2 cm，上沿插进台面底 4 cm（台面底 z = h - th = 0.60，托架顶 0.64）：背板顶 0.62、压条顶 0.63、托架顶 0.64，
+    # 三者在互相插进去的那几厘米里上下重叠，顶面各差 1 cm，没有共面的面（都埋在台面里；离台面顶 0.66 还有 2 cm）
+    reach, z_top, z_bot = 0.20, h - th + 2 * E, 0.36
     y_b = y_pf - E                          # 插进背板
     y_tip = y_pf + reach
-    z_drop = z_top - 0.05                   # 前端垂直小段的下沿
+    z_drop = h - th - 0.03                  # 前端垂直小段的下沿（台面底以下 3 cm）
     poly = [(y_b, z_top), (y_tip, z_top), (y_tip, z_drop)]
     n = 10
     for i in range(1, n + 1):

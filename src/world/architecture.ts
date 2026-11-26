@@ -132,7 +132,7 @@ export function architectureBoxes(layout: Layout): ArchBox[] {
                   ((c > o.rect.x1 && c < o.rect.x1 + W.counterEndClear) || (c < o.rect.x0 && c > o.rect.x0 - W.counterEndClear)),
               );
             if (nearCounterEnd) continue;
-            // 贴着窗边台面背缘的板条：台面比压条低，板条顶若高过台面，就会从台面与窗台板之间露出 5 cm 的深色方块，所以止于台面顶以下 4 cm
+            // 贴着窗边台面背缘的板条：台面比压条低，板条顶若高过台面，就会从台面与窗台板之间露出 5 cm 的深色方块，所以止于台面顶以下 behindCounterDrop（不与长台背板的顶共面，见 layout.ts）
             const behindCounter =
               wall.axis === "x" &&
               layout.obstacles.some(
@@ -142,7 +142,7 @@ export function architectureBoxes(layout: Layout): ArchBox[] {
                   o.rect.x1 >= c + W.battenWidth / 2 &&
                   Math.abs((s < 0 ? o.rect.z1 : o.rect.z0) - (wall.at + s * HALF)) < 0.15,
               );
-            wbox(wall, "woodDark", "wainscot-batten", c - W.battenWidth / 2, c + W.battenWidth / 2, 0, behindCounter ? DIMS.tableHeight - 0.04 : plateTop, b0, b1);
+            wbox(wall, "woodDark", "wainscot-batten", c - W.battenWidth / 2, c + W.battenWidth / 2, 0, behindCounter ? DIMS.tableHeight - W.behindCounterDrop : plateTop, b0, b1);
           }
         }
         // 压条：窗台不高于压条顶的窗洞处断开（那里是窗台板，与压条同高同出挑，读成一条线）
