@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FLAT, NO_CAST_SLOTS, NO_OUTLINE_SLOTS, SHEER_SLOTS, SLOTS, WOOD_SLOTS, type Cel, type SlotName } from "./palette";
+import { FLAT, NO_CAST_SLOTS, NO_OUTLINE_SLOTS, PENUMBRA, PENUMBRA_SLOTS, SHEER_SLOTS, SLOTS, WOOD_SLOTS, type Cel, type SlotName } from "./palette";
 
 const rgb = (hex: number) => ({ r: (hex >> 16) & 255, g: (hex >> 8) & 255, b: hex & 255 });
 const luma = (hex: number) => {
@@ -8,7 +8,7 @@ const luma = (hex: number) => {
 };
 const entries = Object.entries(SLOTS) as Array<[SlotName, Cel]>;
 /** 冷色或中性槽位：不要求 R ≥ B。 */
-const COOL: ReadonlySet<SlotName> = new Set(["fabricSage", "leaf", "petalBlue", "petalLilac", "bookBlue", "refGrey", "placeholder", "placeholderAvatar"]);
+const COOL: ReadonlySet<SlotName> = new Set(["fabricSage", "leaf", "petalBlue", "petalLilac", "bookBlue", "bookTeal", "refGrey", "placeholder", "placeholderAvatar"]);
 
 describe("sheer slots", () => {
   it("fabricSheer is the brightest cloth: its shade band is lighter than the cream curtain and its deep band is at least luma 205", () => {
@@ -58,6 +58,30 @@ describe("acceptance round 6: whites stay white in back-light, the rail is white
     expect(SLOTS.woodWhite.deep).toBe(0xd3ccc9);
     const d = rgb(SLOTS.woodWhite.deep);
     expect(d.b - d.g).toBeGreaterThan(-6); // 阴影偏冷：蓝与绿几乎一样高，不再是偏黄的米色
+  });
+});
+
+describe("M2b: table top and book spines", () => {
+  it("woodTable is a wood slot with the counter's warm penumbra (the table top catches leaf shadows like the counter does)", () => {
+    expect(SLOTS.woodTable).toEqual(SLOTS.woodHoney);
+    expect(WOOD_SLOTS.has("woodTable")).toBe(true);
+    expect([...PENUMBRA_SLOTS]).toContain("woodTable");
+    expect(PENUMBRA.woodTable).toBe(PENUMBRA.woodCounter);
+  });
+  it("the six spine colours read apart in the shade band (books on the north wall are never sunlit): pairwise max channel difference >= 28, shade luma within 150-215 (not black, not brighter than the wall), deep still a colour (luma >= 120)", () => {
+    const SPINES = ["bookBlue", "bookRose", "bookOchre", "bookTeal", "bookWine", "fabricCream"] as const;
+    for (let i = 0; i < SPINES.length; i++)
+      for (let j = i + 1; j < SPINES.length; j++) {
+        const a = rgb(SLOTS[SPINES[i]!].shade);
+        const b = rgb(SLOTS[SPINES[j]!].shade);
+        expect(Math.max(Math.abs(a.r - b.r), Math.abs(a.g - b.g), Math.abs(a.b - b.b)), `${SPINES[i]} vs ${SPINES[j]}`).toBeGreaterThanOrEqual(28);
+      }
+    for (const s of SPINES) {
+      expect(luma(SLOTS[s].shade), s).toBeGreaterThanOrEqual(150);
+      expect(luma(SLOTS[s].shade), s).toBeLessThanOrEqual(215);
+      expect(luma(SLOTS[s].deep), s).toBeGreaterThanOrEqual(120);
+      expect(luma(SLOTS[s].shade), s).toBeLessThan(luma(SLOTS.wall.shade));
+    }
   });
 });
 
@@ -139,8 +163,8 @@ describe("palette contract", () => {
   });
   it("the outline is dark and no two slots are the same triple, except the board-variant aliases of woodHoney", () => {
     expect(luma(FLAT.outline)).toBeLessThanOrEqual(80);
-    // woodCounter（台面）、woodWainscot（墙裙底板）与 woodHoney 同色：单独的槽位只为了有自己的板变体（env/cel.ts）。别名必须与 woodHoney 逐值相等，其余槽位互不相同。
-    const ALIASES: SlotName[] = ["woodCounter", "woodWainscot"];
+    // woodCounter（台面）、woodWainscot（墙裙底板）、woodTable（长桌桌面）与 woodHoney 同色：单独的槽位只为了有自己的板变体（env/cel.ts）。别名必须与 woodHoney 逐值相等，其余槽位互不相同。
+    const ALIASES: SlotName[] = ["woodCounter", "woodWainscot", "woodTable"];
     for (const a of ALIASES) expect(SLOTS[a], a).toEqual(SLOTS.woodHoney);
     const rest = entries.filter(([n]) => !ALIASES.includes(n));
     const seen = new Set(rest.map(([, c]) => `${c.lit}/${c.shade}/${c.deep}`));

@@ -23,6 +23,8 @@ export const SLOTS = {
   woodCounter: cel(0xf7c683, 0xcf8e52, 0xb97434),
   /** 墙裙底板（板条之间的竖向板）：颜色同 woodHoney，单独的槽位只为了有自己的竖向板变体（"wainscot"）。 */
   woodWainscot: cel(0xf7c683, 0xcf8e52, 0xb97434),
+  /** 长桌桌面（5 条通长的板）：颜色同 woodHoney，单独的槽位只为了有自己的板变体（env/cel.ts "tabletop"）。 */
+  woodTable: cel(0xf7c683, 0xcf8e52, 0xb97434),
   woodDark: cel(0xc98a4e, 0x9c5a24, 0x7a4216),
   /** 窗边长台的背板：朝北，露出来的是 deep 带（参考图 2 在那里读到约 #b06521）。 */
   woodPanel: cel(0xd9a063, 0xbd7a3c, 0xa35e26),
@@ -51,6 +53,14 @@ export const SLOTS = {
   paper: cel(0xf9f3e6, 0xebe2d0, 0xdbd0ba),
   bookBlue: cel(0xbcd4ea, 0x98b6d6, 0x7c9abc),
   bookRose: cel(0xf4c4c0, 0xdca29e, 0xc08682),
+  /**
+   * 书脊的另外三种颜色（已有 bookBlue、bookRose；奶油色用 fabricCream，鼠尾草绿用 fabricSage）。
+   * 书在书架里永远背光（北墙晒不到），露出来的是 shade / deep 两带，所以这两带要够亮、彼此分得开（palette.test.ts：六种书脊色的 shade 两两至少差 28 级、亮度 150–215）。
+   * bookWine 的计划起点值是 #d9a09a / #bd7f7c / #a26866：shade 亮度只有 140（< 150），提亮后又和 bookRose 只差 22 级，所以提亮的同时把蓝通道压低（偏砖红）。
+   */
+  bookOchre: cel(0xeec98a, 0xd8ac66, 0xbe9150),
+  bookTeal: cel(0xa9d3c8, 0x86b8ae, 0x6c9c94),
+  bookWine: cel(0xe4a698, 0xce8c80, 0xb2746a),
   cork: cel(0xdcb88a, 0xc4a074, 0xae8a62),
   /** 灯光参考球；参考方块的棋盘格贴图乘在它上面。 */
   refGrey: cel(0xb4b4b4, 0x8c8c8c, 0x767676),
@@ -61,7 +71,7 @@ export const SLOTS = {
 export type SlotName = keyof typeof SLOTS;
 export const isSlotName = (s: string): s is SlotName => Object.prototype.hasOwnProperty.call(SLOTS, s);
 /** 用木纹变体的槽位（见 env/cel.ts 的 celFor）。 */
-export const WOOD_SLOTS: ReadonlySet<SlotName> = new Set(["floor", "deck", "woodHoney", "woodCounter", "woodWainscot", "woodDark", "woodPanel"]);
+export const WOOD_SLOTS: ReadonlySet<SlotName> = new Set(["floor", "deck", "woodHoney", "woodCounter", "woodWainscot", "woodTable", "woodDark", "woodPanel"]);
 
 /**
  * 半透明槽位（窗帘纱）：celFor 给它们 "sheer" 着色变体。
@@ -107,9 +117,9 @@ export const FLAT = {
 /**
  * 暖色半影（第 6 轮验收）：地板 / 露台板 / 台面上，阴影边缘从受光色到背光色的过渡不走两色的算术中点，而是经过一个更饱和、偏橙的暖色（参考图里光斑的边是暖橙的）。
  * 由槽位的 lit / shade 推出（槽位自己的颜色一改它就跟着走）：取两色的中点，饱和度 ×1.1、明度 ×1.035，色相向橙色（30°）靠 20 %；地板读到约 #eeb070。所有通道 ≤ 250。
- * 只有 env/cel.ts 的 planks / counter 变体读它（着色见那里的 CEL_FSOFT）。
+ * 只有 env/cel.ts 的 planks / counter / tabletop 变体读它（着色见那里的 CEL_FSOFT）。
  */
-export const PENUMBRA_SLOTS = ["floor", "deck", "woodCounter"] as const satisfies readonly SlotName[];
+export const PENUMBRA_SLOTS = ["floor", "deck", "woodCounter", "woodTable"] as const satisfies readonly SlotName[];
 export type PenumbraSlot = (typeof PENUMBRA_SLOTS)[number];
 function penumbraOf(c: Cel): number {
   const ch = (h: number, s: number) => (h >> s) & 255;
@@ -132,4 +142,5 @@ export const PENUMBRA: Readonly<Record<PenumbraSlot, number>> = {
   floor: penumbraOf(SLOTS.floor),
   deck: penumbraOf(SLOTS.deck),
   woodCounter: penumbraOf(SLOTS.woodCounter),
+  woodTable: penumbraOf(SLOTS.woodCounter), // 桌面与台面同色，暖半影也用同一个值
 };

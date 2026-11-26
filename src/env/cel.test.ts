@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { SNAP_NEAR, FLOOR_SOFT, VINE_MASK, SHEER_PANEL, WALL_LIGHT, WINDOW_GLOW, glowTable, CEL_AMBIENT, COUNTER_BOARD, SEAM_AA, PAINT_GLSL, PLANK_BOARD, SHEER_FOLD, SHEER_SOFT, VBOARD, VBOARD_BACK, PAINT_UNIFORMS, PLASTER_SLOTS, PLASTER_WASH_CUT, WOOD_GRAIN, celFor, celMaterial, injectFragment, injectVertex, setPaint } from "./cel";
+import { BOARD_TOPS, SNAP_NEAR, FLOOR_SOFT, VINE_MASK, SHEER_PANEL, WALL_LIGHT, WINDOW_GLOW, glowTable, CEL_AMBIENT, COUNTER_BOARD, SEAM_AA, PAINT_GLSL, PLANK_BOARD, SHEER_FOLD, SHEER_SOFT, VBOARD, VBOARD_BACK, PAINT_UNIFORMS, PLASTER_SLOTS, PLASTER_WASH_CUT, WOOD_GRAIN, celFor, celMaterial, injectFragment, injectVertex, setPaint } from "./cel";
 import { BOARDS, LAYOUT } from "../layout";
 import { PENUMBRA, SLOTS } from "./palette";
 import { sunDir } from "./sun";
@@ -142,8 +142,46 @@ describe("cel material", () => {
     expect(PLANK_BOARD.tone).toBeGreaterThanOrEqual(0.12);
     expect(PLANK_BOARD.halfMax).toBeLessThan(0.2);
   });
-  it("the program cache key was bumped for the injected source (cel-v21)", () => {
-    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v21");
+  it("the program cache key was bumped for the injected source (cel-v22: the CEL_NO_JOINT branch of the tabletop variant)", () => {
+    expect(celMaterial("wall").customProgramCacheKey()).toBe("cel-v22");
+  });
+  it("tabletop (M2b): woodTable gets the counter's shader with its own board rows from the layout (origin = the tables' z0, row width = depth / 5), compiled in as constants, and no end joints; the counter's own numbers are unchanged", () => {
+    const t = celFor("woodTable");
+    expect(t).toBe(celMaterial("woodTable", "tabletop"));
+    const d = t.defines as Record<string, string>;
+    for (const k of ["CEL_PLANKS", "CEL_FSOFT", "CEL_BOARD_UP", "CEL_NO_JOINT", "CEL_EDGE_C", "CEL_VINE_COUNT"]) expect(d, k).toHaveProperty(k);
+    const row = BOARDS.tableTop.depth / BOARDS.tableTop.rows;
+    expect(row).toBeCloseTo(0.22, 9);
+    expect(BOARD_TOPS.tabletop).toEqual({ z0: BOARDS.tableTop.z0, row, joint: 0 });
+    expect(d.CEL_PLANK_V).toBe(`vec4(${row.toFixed(6)}, ${COUNTER_BOARD.seam.line.toFixed(6)}, 0.000000, ${COUNTER_BOARD.seam.darken.toFixed(6)})`);
+    expect(d.CEL_BOARD_O).toBe(`vec2(${BOARDS.tableTop.z0.toFixed(6)}, 0.000000)`);
+    expect(BOARDS.tableTop.z0).toBe(LAYOUT.obstacles.find((o) => o.id === "table-a")!.rect.z0);
+    // 逐板深浅、木纹强度、纸纹与台面相同
+    const c = celFor("woodCounter").defines as Record<string, string>;
+    expect(d.CEL_BOARD_K).toBe(c.CEL_BOARD_K);
+    expect(c).not.toHaveProperty("CEL_NO_JOINT");
+    expect(c.CEL_PLANK_V).toBe(`vec4(${(BOARDS.counterTop.depth / COUNTER_BOARD.boards).toFixed(6)}, ${COUNTER_BOARD.seam.line.toFixed(6)}, ${COUNTER_BOARD.joint.toFixed(6)}, ${COUNTER_BOARD.seam.darken.toFixed(6)})`);
+    expect(c.CEL_BOARD_O).toBe(`vec2(${BOARDS.counterTop.z0.toFixed(6)}, 0.000000)`);
+    // 没有端缝：一行就是一块板
+    const out = injectFragment(FRAG);
+    expect(out).toContain("#ifdef CEL_NO_JOINT\n\tvec2 celBoard = vec2(celRow, 0.0);\n\t#else");
+    expect(out).toMatch(/#ifdef CEL_NO_JOINT\n[^#]*float celOff = 0\.0;\n\tfloat celJoint = 0\.0;\n\t#else/);
+  });
+  it("tabletop at ?ref=1 (uPaint = 0) falls back to the flat three bands of woodTable: the uniforms are the slot's colours, and every board term (tone, grain band, strokes, seams, paper grain) is gated by uPaint", () => {
+    const u = celFor("woodTable").userData.cel.uniforms;
+    expect(u.uLit.value.getHex(THREE.SRGBColorSpace)).toBe(SLOTS.woodTable.lit);
+    expect(u.uShade.value.getHex(THREE.SRGBColorSpace)).toBe(SLOTS.woodTable.shade);
+    expect(u.uDeep.value.getHex(THREE.SRGBColorSpace)).toBe(SLOTS.woodTable.deep);
+    expect(u.uEdge.value.getHex(THREE.SRGBColorSpace)).toBe(PENUMBRA.woodTable);
+    const out = injectFragment(FRAG);
+    const planks = out.slice(out.indexOf("#ifdef CEL_PLANKS\n\t// celZ"), out.indexOf("#ifdef CEL_VBOARDS\n\t// 竖向板"));
+    expect(planks.length).toBeGreaterThan(2000);
+    const mixes = planks.split("\n").filter((l) => /^\s*celCol = /.test(l));
+    expect(mixes).toHaveLength(3); // 逐板色调、木纹带、笔触
+    for (const l of mixes) expect(l, l).toMatch(/^\s*celCol = mix\(celCol, .* \* uPaint\);$/);
+    // 其余（缝、木纹带的标量部分、纸纹）都只进 celMod，最后一行整体乘 uPaint
+    expect(planks).not.toContain("outgoingLight");
+    expect(out).toContain("outgoingLight = celCol * (1.0 + celMod * uPaint);");
   });
   it("separates the shadow fraction from N·L: shadow edge = smoothstep(0.15, 0.85, key / N·L), terminator = smoothstep(0.02, 0.12, N·L), never a threshold on the product", () => {
     const out = injectFragment(FRAG);
@@ -398,7 +436,7 @@ describe("acceptance round 6: window glow, wall light, floor soft shadow, sheer 
     expect(WALL_LIGHT.cornerHi).toBeGreaterThan(WALL_LIGHT.cornerLo);
   });
   it("floor soft shadow: planks and counter (and only they) define CEL_FSOFT; per-fragment taps stay at or under 16 (three's own getShadow 5 + small + wide); fixed disk (no per-pixel rotation); the hole pattern, fringe spots and warm edge are all gated by uPaint", () => {
-    for (const m of [celMaterial("floor", "planks"), celMaterial("deck", "planks"), celMaterial("woodCounter", "counter")]) expect(m.defines, m.name).toHaveProperty("CEL_FSOFT");
+    for (const m of [celMaterial("floor", "planks"), celMaterial("deck", "planks"), celMaterial("woodCounter", "counter"), celMaterial("woodTable", "tabletop")]) expect(m.defines, m.name).toHaveProperty("CEL_FSOFT");
     for (const m of [celMaterial("floor"), celMaterial("woodHoney", "wood"), celMaterial("woodPanel", "vboards"), celMaterial("fabricSheer", "sheer")]) expect(m.defines ?? {}, m.name).not.toHaveProperty("CEL_FSOFT");
     expect(5 + FLOOR_SOFT.small.taps + FLOOR_SOFT.wide.taps).toBeLessThanOrEqual(16);
     expect(out).toContain("vec2 celFloorShadow(");
@@ -436,7 +474,7 @@ describe("acceptance round 6: window glow, wall light, floor soft shadow, sheer 
     const vols = vineVolumes(LAYOUT, VINE_MASK.margin);
     expect(vols).toHaveLength(4);
     const nums = (str: string) => [...str.matchAll(/-?\d+\.\d+/g)].map((x) => Number(x[0]));
-    for (const m of [celMaterial("floor", "planks"), celMaterial("deck", "planks"), celMaterial("woodCounter", "counter")]) {
+    for (const m of [celMaterial("floor", "planks"), celMaterial("deck", "planks"), celMaterial("woodCounter", "counter"), celMaterial("woodTable", "tabletop")]) {
       const d = m.defines as Record<string, string>;
       expect(d.CEL_VINE_COUNT, m.name).toBe("4");
       const lo = nums(d.CEL_VINE_LOS!);

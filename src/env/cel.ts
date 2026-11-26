@@ -116,7 +116,7 @@ export const SHEER_PANEL = { panelK: 0.5, panelSpan: 0.45, panelSlack: 0.3, shad
  * ramp = 阴影比例到明暗的 smoothstep 区间（普通材质是 0.15–0.85；这里软核的斜坡本身就是想要的半影宽度，不再压窄）；
  * edge = 暖色半影（palette.ts 的 PENUMBRA）混合的最大比例，按 4·s·(1−s) 的钟形落在受光到背光的过渡上（s = 阴影比例过 smoothstep 之后）。
  * 取样总数 ≤ 16：three 自己的 getShadow 5 点（改不了）+ 小核 6 点 + 宽核 5 点。
- * 全部属于水彩层（暖边和透光图案 × uPaint；小核本身只在 planks / counter 变体里，参考场景不用这两个变体）。
+ * 全部属于水彩层（暖边和透光图案 × uPaint；小核本身只在 planks / counter / tabletop 变体里，参考场景不用这些变体）。
  */
 /**
  * 叶影打碎只属于藤（第 6 轮复审）：透光斑点和边外碎斑原先只凭"小特征、四周大多是亮的"判断，窗梃、栏杆这类笔直的细影子也满足，
@@ -174,7 +174,17 @@ export const VBOARD = { tone: 0.3, stroke: 0.5, deepStroke: 0.14, halfMin: 0.012
  */
 export const VBOARD_BACK = { amp: 0.24, golden: 0.618034 } as const;
 
-export type CelVariant = "plain" | "wood" | "planks" | "sheer" | "counter" | "vboards" | "wainscot";
+export type CelVariant = "plain" | "wood" | "planks" | "sheer" | "counter" | "tabletop" | "vboards" | "wainscot";
+/**
+ * 朝上的板面（"counter" 窗边台面、"tabletop" 长桌桌面）各自的板参数，全部来自 layout.ts 的 BOARDS：
+ * z0 = 板行原点（世界 z）、row = 行宽（m）、joint = 端缝间距（m；0 = 通长的板，没有端缝：着色器走 CEL_NO_JOINT，一行就是一块板）。
+ * 其余（缝宽、逐板深浅、木纹、纸纹、软阴影、藤遮罩、吸附开关）两者共用 COUNTER_BOARD 和同一段着色器。
+ */
+export const BOARD_TOPS = {
+  counter: { z0: BOARDS.counterTop.z0, row: BOARDS.counterTop.depth / COUNTER_BOARD.boards, joint: COUNTER_BOARD.joint },
+  tabletop: { z0: BOARDS.tableTop.z0, row: BOARDS.tableTop.depth / BOARDS.tableTop.rows, joint: 0 },
+} as const satisfies Partial<Record<CelVariant, { z0: number; row: number; joint: number }>>;
+const isBoardTop = (v: CelVariant): v is keyof typeof BOARD_TOPS => v === "counter" || v === "tabletop";
 /** 木地板拼缝：板宽、缝宽、端缝间距（m）、缝的加深比例，以及缝从多远开始淡出、到多远消失（m）。 */
 /**
  * 板缝 / 端缝的抗锯齿（第 5 轮）：缝宽 1.2–1.4 cm，掠射角下一个像素已经比缝宽，原来的 step() 只在像素中心落进缝里时才画，读成每隔几像素断一下的虚线，镜头一动还会爬。
@@ -653,11 +663,21 @@ const FRAG_BODY = /* glsl */ `
 	float celPz = abs(celVgx.z) + abs(celVgy.z);
 	float celPx = abs(celVgx.x) + abs(celVgy.x);
 	float celSeam = celLineCov(celZ, uPlank.x, uPlank.y, celPz) * celBU;
+	#ifdef CEL_NO_JOINT
+	// 通长的板（长桌桌面）：没有端缝，一行就是一块板
+	float celOff = 0.0;
+	float celJoint = 0.0;
+	#else
 	float celOff = paintHash(vec2(celRow, 61.7)) * uPlank.z; // 每行的端缝错开多少：只用 fract 和乘加的哈希（原来是 sin 哈希，行号一大各显卡算出的 sin 不一致）
 	float celJoint = celLineCov(vCelWorld.x + celOff, uPlank.z, uPlank.y, celPx) * celBU;
+	#endif
 	float celNear = 1.0 - smoothstep(uPlankFade.x, uPlankFade.y, distance(cameraPosition, vCelWorld));
 	// 每块板（行 × 端缝分段）自己的色调：向本槽位的 lit 或 deep 色混合 0–tone；再画 2–4 条沿板长的细笔触，最后加板缝
+	#ifdef CEL_NO_JOINT
+	vec2 celBoard = vec2(celRow, 0.0);
+	#else
 	vec2 celBoard = vec2(celRow, floor((vCelWorld.x + celOff) / uPlank.z));
+	#endif
 	float celTone = (paintHash(celBoard + 3.7) - 0.5) * 2.0 * uBoardK.x * celBU;
 	celCol = mix(celCol, (celTone > 0.0 ? uLit : uDeep) * diffuseColor.rgb, abs(celTone) * ${PLANK_BOARD.tone.toFixed(2)} * uPaint);
 	float celV = fract(celZ / uPlank.x);
@@ -792,10 +812,11 @@ function build(slot: SlotName, variant: CelVariant, map: THREE.Texture | null): 
     uVB: { value: new THREE.Vector4(1, BOARDS.counterPanel.x0, BOARDS.counterPanel.pitch, 0) },
     uEdge: { value: new THREE.Color((PENUMBRA_SLOTS as readonly SlotName[]).includes(slot) ? PENUMBRA[slot as PenumbraSlot] : c.lit) },
   };
-  if (variant === "counter") {
+  if (isBoardTop(variant)) {
+    const top = BOARD_TOPS[variant];
     uniforms.uWashK.value = COUNTER_BOARD.wash;
-    uniforms.uPlank.value.set(BOARDS.counterTop.depth / COUNTER_BOARD.boards, COUNTER_BOARD.seam.line, COUNTER_BOARD.joint, COUNTER_BOARD.seam.darken);
-    uniforms.uBoardO.value.set(BOARDS.counterTop.z0, 0);
+    uniforms.uPlank.value.set(top.row, COUNTER_BOARD.seam.line, top.joint, COUNTER_BOARD.seam.darken);
+    uniforms.uBoardO.value.set(top.z0, 0);
     uniforms.uBoardK.value.set(COUNTER_BOARD.toneK, COUNTER_BOARD.strokeK, COUNTER_BOARD.grain);
   }
   if (variant === "sheer") {
@@ -818,8 +839,10 @@ function build(slot: SlotName, variant: CelVariant, map: THREE.Texture | null): 
   };
   if (variant === "planks") m.defines = { CEL_PLANKS: "", CEL_FSOFT: "", CEL_EDGE_C: edgeC(uniforms), ...vineDefs() };
   const vec = (v: THREE.Vector2 | THREE.Vector3 | THREE.Vector4) => `vec${v.toArray().length}(${v.toArray().map(g).join(", ")})`;
-  if (variant === "counter")
+  if (isBoardTop(variant)) {
     m.defines = { CEL_PLANKS: "", CEL_FSOFT: "", CEL_EDGE_C: edgeC(uniforms), CEL_BOARD_UP: "", CEL_PLANK_V: vec(uniforms.uPlank.value), CEL_BOARD_O: vec(uniforms.uBoardO.value), CEL_BOARD_K: vec(uniforms.uBoardK.value), ...vineDefs() };
+    if (BOARD_TOPS[variant].joint === 0) m.defines.CEL_NO_JOINT = "";
+  }
   if (variant === "vboards") m.defines = { CEL_WOOD: "", CEL_VBOARDS: "", CEL_VB_V: vec(uniforms.uVB.value) };
   if (variant === "wainscot") m.defines = { CEL_WOOD: "", CEL_VBOARDS: "", CEL_VB_ATTR: "" };
   if (variant === "sheer") m.defines = { CEL_SHEER: "", CEL_GLOW: "" };
@@ -830,7 +853,7 @@ function build(slot: SlotName, variant: CelVariant, map: THREE.Texture | null): 
     shader.fragmentShader = injectFragment(shader.fragmentShader);
   };
   // 注入的源码对所有水彩材质都一样（defines 已经在 three 自己的缓存键里）；改了注入内容要改这个版本号。
-  m.customProgramCacheKey = () => "cel-v21";
+  m.customProgramCacheKey = () => "cel-v22";
   return m;
 }
 
@@ -886,8 +909,8 @@ export function celDeferredMaterial(slot: SlotName, variant: CelVariant = "plain
   return m;
 }
 
-/** 有自己变体的木头槽位（第 4 轮：台面是 3 块长板；背板和墙裙底板是竖向板）。 */
-const SLOT_VARIANT: Partial<Record<SlotName, CelVariant>> = { woodCounter: "counter", woodPanel: "vboards", woodWainscot: "wainscot" };
+/** 有自己变体的木头槽位（第 4 轮：台面是 3 块长板；背板和墙裙底板是竖向板；M2b：长桌桌面是 5 条通长的板）。 */
+const SLOT_VARIANT: Partial<Record<SlotName, CelVariant>> = { woodCounter: "counter", woodTable: "tabletop", woodPanel: "vboards", woodWainscot: "wainscot" };
 
 /** 槽位的默认材质：木头槽位用木纹变体，其余用 plain。家具批次和建筑细部都用它。 */
 const defaultVariant = (slot: SlotName): CelVariant => SLOT_VARIANT[slot] ?? (WOOD_SLOTS.has(slot) ? "wood" : SHEER_SLOTS.has(slot) ? "sheer" : "plain");
