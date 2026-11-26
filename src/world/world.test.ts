@@ -6,7 +6,7 @@ import { buildGraybox, chairGeometries } from "./graybox";
 import { hoverRingAnchor } from "./hover";
 import { type AssetLibrary } from "./assets";
 import { buildPickIndex } from "./pick";
-import { Picker } from "./picking";
+import { Picker, seatFurnitureIds } from "./picking";
 import { type Placement } from "./placements";
 import { buildShell, wallBoxes, wallSurface } from "./shell";
 
@@ -142,6 +142,29 @@ describe("Picker", () => {
       expect(pickWith([at(win1.pos.x, win1.pos.z)], [win1.pos.x, 3, win1.pos.z], [win1.pos.x, 0, win1.pos.z], [0, 0, -1])).toEqual({ kind: "seat", seatId: "win-1" });
       // 同一条视线、没有那把椅子：打到的是地面
       expect(pickWith([], [win1.pos.x, 3, win1.pos.z], [win1.pos.x, 0, win1.pos.z], [0, 0, -1])?.kind).toBe("floor");
+    });
+
+    test("with seatFurniture given, only furniture that replaces a seat (or a sofa / lounger) maps to a seat: a table inside a lounger's 1.15 m pick radius picks nothing", () => {
+      // 小圆桌靠 lounger-2 的那一侧：离它的座位约 0.6 m，在躺椅的拾取半径（1.15）之内。M2c 合并前审查：点小圆桌会坐到躺椅上。
+      const l2 = seatById("lounger-2");
+      const x = l2.pos.x - 0.5;
+      const z = l2.pos.z - 0.3;
+      const ids = seatFurnitureIds(LAYOUT);
+      expect(ids.has("lounger-2") && ids.has("sofa-a") && ids.has("win-1")).toBe(true);
+      expect(ids.has("patio-table") || ids.has("tea-counter") || ids.has("table-a")).toBe(false);
+      const pickAs = (replaces: string | null, seatFurniture?: ReadonlySet<string>) => {
+        const index = buildPickIndex(chair(), [{ asset: "chair_spindle_low", x, y: 0, z, yaw: 0, replaces }]);
+        const p = new Picker(cam, { floors: shell.floors, walls: [...shell.walls, shell.ceilings], furniture: [], batch: index, seatFurniture, seats: LAYOUT.seats });
+        cam.up.set(0, 0, -1);
+        cam.position.set(x, 3, z);
+        cam.lookAt(x, 0, z);
+        cam.updateMatrixWorld(true);
+        return p.pick(0, 0);
+      };
+      expect(pickAs("patio-table", ids)).toBeNull();
+      expect(pickAs(null, ids)).toBeNull(); // 摆件（桌上的茶杯）同理
+      expect(pickAs("lounger-2", ids)).toEqual({ kind: "seat", seatId: "lounger-2" });
+      expect(pickAs("patio-table")).toEqual({ kind: "seat", seatId: "lounger-2" }); // 不给集合 = 不筛（旧行为）
     });
 
     test("batch furniture that is not within a seat's pick radius picks nothing, not the floor under it", () => {

@@ -18,6 +18,8 @@ export type PickIndex = {
   count: number;
   /** 条目 → 在传入的 placements 数组里的下标。 */
   placement: Int32Array;
+  /** 传入的 placements 数组的下标 → 那件摆放的 replaces（它取代的座位或障碍物 id；摆件为 null）。拾取据此判断"点中的这件家具是不是能坐的"（world/picking.ts）。 */
+  replaces: (string | null)[];
   /** 世界 AABB（资产局部包围盒按 yaw 旋转后取包围，再平移），每条 6 个数：minX, minY, minZ, maxX, maxY, maxZ。 */
   boxes: Float64Array;
   /** 逆变换，每条 5 个数：x, y, z, cos yaw, sin yaw。局部 = 绕 Y 转 −yaw（世界 − (x, y, z)）：局部 x = dx cos − dz sin，局部 z = dx sin + dz cos（pickFurniture 里对射线的起点和方向各做一次）。 */
@@ -85,6 +87,7 @@ export function buildPickIndex(lib: AssetLibrary, placements: readonly Placement
   const index: PickIndex = {
     count,
     placement: Int32Array.from(which),
+    replaces: placements.map((p) => p.replaces),
     boxes: new Float64Array(count * 6),
     inverse: new Float64Array(count * 5),
     localBoxes: [],

@@ -120,9 +120,14 @@ export async function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boo
     movers.push(gulls);
     const boatParts = lib?.get("sailboat");
     if (boatParts) {
-      const boat = createBoat(boatParts);
-      scene.add(boat.mesh);
-      movers.push(boat);
+      // 船只是点缀：资产的零件拼不起来时（createBoat 抛错）警告一声、不要船，页面照常起来
+      try {
+        const boat = createBoat(boatParts);
+        scene.add(boat.mesh);
+        movers.push(boat);
+      } catch (err) {
+        console.warn("sailboat: could not build the boat, continuing without it", err);
+      }
     }
   }
   const outdoor: Animated = movers.length

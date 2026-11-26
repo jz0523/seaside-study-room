@@ -422,9 +422,9 @@ async function walkNear(c, target, radius, what) {
   return s;
 }
 
-async function stepSeatClass(c, fixture, what, { walkFirst = false } = {}) {
-  const wins = c.world.seats.filter((x) => x.fixture === fixture);
-  check(wins.length > 0, `the layout has "${fixture}" seats: ${wins.length}`);
+async function stepSeatClass(c, fixture, what, { walkFirst = false, group = null } = {}) {
+  const wins = c.world.seats.filter((x) => x.fixture === fixture && (group === null || x.group === group));
+  check(wins.length > 0, `the layout has "${fixture}" seats${group ? ` in group "${group}"` : ""}: ${wins.length}`);
   if (!wins.length) return;
   let s0 = await standIfSeated(c);
   if (s0.phase !== "free") throw new Abort(`the "${fixture}" seat step needs a free player (phase ${s0.phase}, seat ${s0.seatId})`);
@@ -473,7 +473,8 @@ async function stepLounger(c) {
   if (!seats.length) return;
   let s0 = await standIfSeated(c);
   if (s0.phase !== "free") throw new Abort(`the lounger step needs a free player (phase ${s0.phase}, seat ${s0.seatId})`);
-  const near = seats.reduce((b, x) => (dist(x.approach, s0) < dist(b.approach, s0) ? x : b));
+  // 先去 lounger-1：它的入座点在躺椅和墙之间那条窄缝里（小圆桌堵了另一侧），靠背那一次只认它
+  const near = seats.find((x) => x.id === "lounger-1") ?? seats.reduce((b, x) => (dist(x.approach, s0) < dist(b.approach, s0) ? x : b));
   s0 = await walkNear(c, near.approach, 3, "the loungers");
   console.log(`  info walked to (${f2(s0.x)}, ${f2(s0.z)}), ${f2(dist(s0, near.approach))} m from ${near.id}'s approach point`);
   const expected = await c.uiText("hintSit");
@@ -481,7 +482,7 @@ async function stepLounger(c) {
     const free = await standIfSeated(c);
     if (free.phase !== "free") throw new Abort(`could not stand up before clicking a lounger's ${spot.what} (phase ${free.phase})`);
     const find = async () => {
-      for (const s of seats) {
+      for (const s of i === 0 ? [near] : seats) {
         const f = { x: Math.sin(s.yaw), z: Math.cos(s.yaw) }; // 座位的前方；面朝前方时的右手边是 (−f.z, f.x)，side 沿它量
         const w = [s.pos.x + f.x * spot.along - f.z * spot.side, s.seatHeight + spot.up, s.pos.z + f.z * spot.along + f.x * spot.side];
         const q = await c.project(w);
@@ -719,6 +720,8 @@ try {
       await runStep(c, "Wall click", stepWallClick);
       for (const fixture of LIBRARY_FIXTURES) await runStep(c, `Seat class "${fixture}" (real model)`, (c) => stepSeatClass(c, fixture, "real model"));
       for (const fixture of LOUNGE_FIXTURES) await runStep(c, `Seat class "${fixture}" (real model, lounge)`, (c) => stepSeatClass(c, fixture, "real model", { walkFirst: true }));
+      // 沙发 B 是转了 90° 摆的那一张（M2c 合并前审查：上一步总是挑到沙发 A）
+      await runStep(c, 'Seat class "sofa", group sofaB (the sofa placed at 90 degrees)', (c) => stepSeatClass(c, "sofa", "real model, rotated", { walkFirst: true, group: "sofaB" }));
       await runStep(c, "Lounger (real model, terrace): backrest, then cushion", stepLounger);
       await runStep(c, "Tea spot and the rug", stepTeaSpot);
     });

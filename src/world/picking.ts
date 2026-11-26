@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { type Seat, type Vec2 } from "../layout";
+import { type Layout, type Seat, type Vec2 } from "../layout";
 import { FIXTURES } from "./fixtures";
 import { pickFurniture, type PickIndex } from "./pick";
 
@@ -17,8 +17,18 @@ export type PickTargets = {
    * 没有批次（参考模式、家具加载失败）时不给或给 null。
    */
   batch?: PickIndex | null;
+  /**
+   * 能坐的家具的 id（seatFurnitureIds）：给了它，批次里只有 replaces 在这个集合里的摆放才会映射到座位，
+   * 点别的家具（桌子、台面、灯、摆件）什么都不选——否则拾取半径大的座位（躺椅 1.15 m）旁边的小圆桌整张都算"点躺椅"。不给就不筛。
+   */
+  seatFurniture?: ReadonlySet<string> | null;
   seats: Seat[];
 };
+
+/** 能坐的家具：每个座位自己的椅子（replaces = 座位 id），加上座位就在本体上的沙发和躺椅（replaces = 障碍物 id）。 */
+export function seatFurnitureIds(layout: Layout): Set<string> {
+  return new Set([...layout.seats.map((s) => s.id), ...layout.obstacles.filter((o) => o.kind === "sofa" || o.kind === "lounger").map((o) => o.id)]);
+}
 
 export function seatPickRadius(seat: Seat): number {
   return FIXTURES[seat.fixture].pickRadius;
@@ -60,7 +70,11 @@ export class Picker {
     const first = this.ray.intersectObjects(this.targets, true)[0];
     const hit = this.t.batch ? pickFurniture(this.t.batch, this.ray.ray.origin, this.ray.ray.direction) : null;
     let point: { x: number; z: number };
-    if (hit && (!first || hit.distance < first.distance)) point = hit.point;
+    if (hit && (!first || hit.distance < first.distance)) {
+      const id = this.t.batch!.replaces[hit.placementIndex] ?? null;
+      if (this.t.seatFurniture && (id === null || !this.t.seatFurniture.has(id))) return null;
+      point = hit.point;
+    }
     else {
       if (!first) return null;
       const role = this.roleOf(first.object);

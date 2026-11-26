@@ -5,7 +5,7 @@ import { CameraRig } from "../camera/rig";
 import { type Pose } from "../camera/math";
 import { Input } from "../input/input";
 import { HOVER_RING_Y, hoverRingAnchor } from "../world/hover";
-import { Picker } from "../world/picking";
+import { Picker, seatFurnitureIds } from "../world/picking";
 import { detectLang, t } from "../i18n/strings";
 import { mountUi, unmountUi } from "../ui/mount";
 import { installHooks, type Sim } from "./hooks";
@@ -70,6 +70,7 @@ async function boot(): Promise<App> {
     // 家具目标：剩下的灰盒交给 Raycaster；真模型（批次）走拾取索引，批次网格和描边外壳都不进 Raycaster
     furniture: graybox ? [graybox] : [],
     batch: batch?.pick ?? null,
+    seatFurniture: seatFurnitureIds(LAYOUT),
     seats: refMode ? [] : LAYOUT.seats,
   });
   // 阴影贴图只在 scene.ts 里手动更新过一次（autoUpdate = false）。WebGL 上下文丢失再恢复后贴图是空的，
