@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { LAYOUT } from "../layout";
+import { CAMERA_FAR, CAMERA_NEAR } from "../camera/math";
 import { FLAT } from "../env/palette";
 import { type Animated } from "../env/clock";
 import { NO_OUTDOOR, createOutdoor } from "../env/outdoor";
@@ -55,7 +56,7 @@ export async function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boo
   // ── 环境层 ──
   const renderer = createRenderer(canvas);
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(60, 1, 0.05, 600);
+  const camera = new THREE.PerspectiveCamera(60, 1, CAMERA_NEAR, CAMERA_FAR);
   // 清屏色：天空球盖住了它；灯光门的"离背景色距离"检查读的是它
   scene.background = new THREE.Color(FLAT.skyHorizon);
   // 参考场景只量灯光：不要天空球和云（背景保持纯色，颜色门的统计不受影响）

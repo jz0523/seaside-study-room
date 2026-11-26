@@ -841,7 +841,7 @@ function cloudAtlasTexture(): THREE.DataTexture {
 
 // ───────────────────────── 沙滩与海 ─────────────────────────
 
-/** 沙和海在 x 方向的半宽（m）；都铺到 z = SEA_END（相机 far 是 600；地平线以下的天空球是远海色，接缝看不出）。 */
+/** 沙和海在 x 方向的半宽（m）；都铺到 z = SEA_END（最远的角必须在相机的远平面 CAMERA_FAR 以内并留出余量，renderOrder.test.ts 核对；地平线以下的天空球是远海色，接缝看不出）。 */
 const HALF_WIDTH = 320;
 const SEA_END = 430;
 const SAND_START = -60;

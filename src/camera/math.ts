@@ -30,6 +30,13 @@ export function clearDistance(wallNav: Nav, from: Vec2, dir: Vec2, max: number):
   }
 }
 
+/**
+ * 主相机的近 / 远平面（m）。远平面要罩住海和沙的最远角并留出余量：天空球的深度压在远平面上（env/outdoor.ts 的 SKY_VERT），
+ * 它"只在没画过东西的地方通过"靠的是没有别的不透明物体贴着远平面（env/renderOrder.test.ts 核对）。
+ */
+export const CAMERA_NEAR = 0.05;
+export const CAMERA_FAR = 600;
+
 /** 相机最高只能到这个高度（层高 3.6，留出余量）。 */
 export const CEILING_CLEARANCE = 3.2;
 

@@ -6,10 +6,12 @@
 import fs from "node:fs";
 import { serveDist, withPage } from "./lib/harness.mjs";
 
+// 整个脚本的超时（不是哪条检查的阈值）：空闲的机器上跑一遍 25–27 s，机器被占用时到过 79 s，并有两次撞到原来的 120 s。
+const TOOL_TIMEOUT_S = 300;
 setTimeout(() => {
-  console.error("tool timed out after 120 s");
+  console.error(`tool timed out after ${TOOL_TIMEOUT_S} s`);
   process.exit(2);
-}, 120_000).unref();
+}, TOOL_TIMEOUT_S * 1000).unref();
 
 const allowSoftware = process.argv.includes("--allow-software");
 const gate = JSON.parse(fs.readFileSync(new URL("./gate.json", import.meta.url), "utf8"));
@@ -118,7 +120,8 @@ function validate(g) {
     // reproducible：另开一个全新的页面，等 1.5 s（环境动画照常在跑）再 __shot，帧哈希必须与第一个页面的相同——
     // deterministic 只证明"__shot 之后画面冻住了"，冻在哪个时刻它不管；这一条证明 __shot 把环境定到了固定的 STILL_T，而不是"调用那一刻的时间"。只能写 true。
     if (s.reproducible !== undefined && s.reproducible !== true) errs.push(`${at}.reproducible: must be true (omit the key to skip the check)`);
-    // pickCostMaxMs：__pickCost() 在 16 × 9 屏幕网格上最贵那一格（复测过的读数）的每次拾取毫秒数的上限（均值和 p95 只打印）。
+    // pickCostMaxMs：__pickCost() 在 16 × 9 屏幕网格上最贵那一格的每次拾取毫秒数的上限（均值和 p95 只打印）。
+    // 最贵的几格是复测过的读数：9 批里去掉最慢 1 批的均值，不是中位数（src/app/cost.ts 的 PICK_GRID 说明了它挡得住和挡不住什么）。
     // frameCostMaxMs：__frameCost() 中位数（毫秒）的上限，在机位自己的页面上量（1280×720）；p95 只打印。
     // frameCostHiResMaxMs：同一个读数在 hiRes 页面（顶层的 hiRes：视口、像素比、期望的后备缓冲尺寸）上的上限。
     for (const k of ["pickCostMaxMs", "frameCostMaxMs", "frameCostHiResMaxMs"]) if (s[k] !== undefined && (!isNum(s[k]) || s[k] <= 0)) errs.push(`${at}.${k}: must be a number > 0`);
@@ -328,7 +331,7 @@ async function runShot(page, name, s) {
   // 代价放在最后量：前面的检查（探针、帧哈希）已经读完，这里多画的帧不会影响它们。
   if (s.pickCostMaxMs !== undefined) {
     const c = await page.evaluate(() => window.__pickCost());
-    const how = `__pickCost: ${c.cols}x${c.rows} screen grid, ${c.picksPerCell} picks per cell, the ${c.recheckCells} most expensive cells re-measured with ${c.recheckPicks}`;
+    const how = `__pickCost: ${c.cols}x${c.rows} screen grid, ${c.picksPerCell} picks per cell, the ${c.recheckCells} most expensive cells re-measured with ${c.recheckPicks} (mean of the batches without the slowest one)`;
     check(
       c.meanMs > 0 && c.maxMs > 0,
       `${name}: hover pick cost reading is not zero (mean ${c.meanMs.toFixed(3)} ms, max ${c.maxMs.toFixed(3)} ms; 0 means nothing was timed: every batch of picks finished inside one timer tick)`,

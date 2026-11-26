@@ -15,7 +15,7 @@ import { type PlaceholderAvatar } from "../avatar/placeholder";
 import { sceneProbes, seaProbes, sphereProbes, type RefPlacement } from "./probes";
 import { type Store, type UiState } from "./store";
 import { SHOT_NAMES, isShotName, shotPose } from "./shots";
-import { FRAME_COST, PICK_GRID, frameSync, largestIndices, median, p95, pickGridPoints, spread, type FrameSync } from "./cost";
+import { FRAME_COST, PICK_GRID, frameSync, measurePickCost, median, p95, pickGridPoints, type FrameSync, type PickCost } from "./cost";
 
 type Sample = { r: number; g: number; b: number; luma: number; sd: number; onScreen: boolean };
 type Point = [number, number, number];
@@ -86,11 +86,12 @@ declare global {
     __assets(): { loaded: boolean; ids: string[]; covered: string[]; graybox: string[] };
     /**
      * 悬停拾取（pickAt）一次多少毫秒（悬停每 HOVER_EVERY 帧做一次，这是它的开销），在当前机位的 16 × 9 屏幕网格上量（cost.ts 的 PICK_GRID）：
-     * 每格中心量 3 批、每批 10 次，取三批的中位数作为这一格的读数；读数最高的 8 格各再量 9 批复测（理由见 PICK_GRID）；
+     * 每格中心量 3 批、每批 10 次，取三批的中位数作为这一格的读数；读数最高的 8 格各再量 9 批复测，去掉最慢的 1 批取均值
+     * （为什么不是中位数、这个统计量挡得住和挡不住什么，见 PICK_GRID；算法在 cost.ts 的 measurePickCost）；
      * 返回各格读数的均值、第 95 百分位和最大值，以及最大值在哪一格。
      * 只量画面中心会低估约一半（中心常常落在地板上；打到家具批次包围盒多的地方更贵）。灯光门的 pickCostMaxMs 看 maxMs。
      */
-    __pickCost(): { meanMs: number; p95Ms: number; maxMs: number; maxAt: { col: number; row: number }; cols: number; rows: number; picksPerCell: number; recheckCells: number; recheckPicks: number };
+    __pickCost(): PickCost;
     /**
      * 帧代价：在当前机位连续渲染 n 帧（默认 90，必须 > 10），每帧渲染后强制同步、用 performance.now() 计时，丢掉前 10 帧，返回中位数和 p95（毫秒）。
      * 这是"这一帧的 CPU 提交 + GPU 执行"的近似，不含合成和垂直同步（rAF 的帧间隔量到的是显示器的刷新周期，不是开销）。
@@ -328,25 +329,10 @@ export function installHooks(ctx: HookContext): () => void {
   window.__uiText = (key) => t(store.get().lang, key as StringKey);
   window.__assets = () => ({ loaded: ctx.assets.loaded, ids: [...ctx.assets.ids], covered: [...ctx.assets.covered], graybox: [...ctx.assets.graybox] });
   window.__pickCost = () => {
-    const { cols, rows, batches, picks, recheck, recheckBatches } = PICK_GRID;
-    const cells = pickGridPoints(canvas.getBoundingClientRect(), cols, rows);
+    const cells = pickGridPoints(canvas.getBoundingClientRect(), PICK_GRID.cols, PICK_GRID.rows);
     for (const c of cells) ctx.pickAt(c.x, c.y); // 预热：第一次要算包围球，各条代码路径也先跑热
-    /** 这一格每次拾取的毫秒数：n 批、每批 picks 次，取各批的中位数。 */
-    const cost = (c: { x: number; y: number }, n: number) => {
-      const perPick: number[] = [];
-      for (let b = 0; b < n; b++) {
-        const t0 = performance.now();
-        for (let i = 0; i < picks; i++) ctx.pickAt(c.x, c.y);
-        perPick.push((performance.now() - t0) / picks);
-      }
-      return median(perPick);
-    };
-    const perCell = cells.map((c) => cost(c, batches));
-    const again = largestIndices(perCell, recheck);
-    for (const i of again) perCell[i] = cost(cells[i]!, recheckBatches); // 复测最贵的几格：最大值不该由偶然被打扰的一格决定
-    const s = spread(perCell);
-    const worst = cells[s.maxIndex]!;
-    return { meanMs: s.mean, p95Ms: s.p95, maxMs: s.max, maxAt: { col: worst.col, row: worst.row }, cols, rows, picksPerCell: batches * picks, recheckCells: again.length, recheckPicks: recheckBatches * picks };
+    // 取样、复测、汇总都在 cost.ts 的 measurePickCost（有单测）；这里只提供"做一次拾取"和时钟，结果原样返回
+    return measurePickCost(cells, (c) => void ctx.pickAt(c.x, c.y), () => performance.now());
   };
   window.__frameCost = (n = FRAME_COST.frames, sync = FRAME_COST.sync) => {
     const mode = frameSync(sync); // 不认识的值抛错，不悄悄按 readPixels 量

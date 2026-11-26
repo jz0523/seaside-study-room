@@ -7,7 +7,8 @@ export type CamMode = "third" | "first";
 const DRAG = 0.005; // 弧度 / 像素
 const THIRD_PITCH: [number, number] = [-1.1, -0.05];
 const FIRST_PITCH: [number, number] = [-1.2, 1.2];
-const DIST: [number, number] = [1.6, 5];
+/** 第三人称镜头距离的范围（米，滚轮缩放）。 */
+export const THIRD_DIST: [number, number] = [1.6, 5];
 export const THIRD_DEFAULT_PITCH = -0.25;
 /** 第三人称默认镜头距离（米）。 */
 export const THIRD_DEFAULT_DIST = 3.6;
@@ -91,7 +92,7 @@ export class CameraRig {
 
   /** delta 是滚轮像素量，正数拉远。 */
   zoom(delta: number): void {
-    this.dist = clamp(this.dist * (1 + delta * 0.001), ...DIST);
+    this.dist = clamp(this.dist * (1 + delta * 0.001), ...THIRD_DIST);
   }
 
   enterSeat(seatYaw: number): void {

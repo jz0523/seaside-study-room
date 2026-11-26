@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { CAMERA_FAR, CAMERA_NEAR } from "../camera/math";
 import { createLights } from "../env/lights";
 import { celFor, celMaterial } from "../env/cel";
 import { outlineHull, setOutlineAspect } from "../env/outline";
@@ -21,7 +22,7 @@ export async function bootLineup(canvas: HTMLCanvasElement): Promise<void> {
   const renderer = createRenderer(canvas);
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(FLAT.skyHorizon);
-  const camera = new THREE.PerspectiveCamera(60, 1, 0.05, 600);
+  const camera = new THREE.PerspectiveCamera(60, 1, CAMERA_NEAR, CAMERA_FAR);
 
   const lib = await loadFurniture(FURNITURE_URL); // 失败就让页面报错：这个视图是检查资产用的，不降级
   const fp = footprints(lib);
