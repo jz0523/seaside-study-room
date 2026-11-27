@@ -1246,6 +1246,66 @@ async function stepProfileSettings(c) {
   await c.el("set-fps-30").click();
   await c.frames(2);
   check(await closeByEsc(c, "profile"), "Esc closes the profile");
+  await stepLangName(c);
+}
+
+// 界面 critic 第 1 轮：玩家生成的名字（"形容词 + 名词"）按当前语言显示，切换语言后左上角头像的字和头顶气泡跟着变；自己起的名字原样显示
+async function stepLangName(c) {
+  const avatarLetter = () => c.page.evaluate(() => document.querySelector('[data-testid="avatar-btn"] .avatar-initial')?.textContent ?? null);
+  const playerTitle = () => c.page.evaluate(() => window.__bubble()?.title ?? null);
+  const own = (await c.save()).profile.name;
+  const lang0 = (await c.game()).lang;
+  const other = lang0 === "zh" ? "en" : "zh";
+  const NAMES = { zh: "困困松果", en: "Sleepy Pine" }; // 词表里同一对下标 [0, 0] 的两种拼法
+  const LETTER = { zh: "困", en: "S" };
+  await openProfile(c);
+  // 面板打开时所有头顶气泡都收起（critic 第 1 轮：气泡从面板边缘露出半截）
+  const shownBubbles = await c.page.evaluate(() => [...document.querySelectorAll(".bubble")].filter((el) => getComputedStyle(el).visibility === "visible").length);
+  check(shownBubbles === 0, `with the profile open no head bubble is shown (${shownBubbles} visible)`);
+  const field = c.el("profile-name");
+  await field.fill(NAMES[lang0]);
+  await field.press("Enter");
+  await c.frames(2);
+  check((await c.save()).profile.name === NAMES[lang0], `a generated-looking name is saved (${(await c.save()).profile.name})`);
+  await c.el("profile-tab-settings").click();
+  await c.el(`set-lang-${other}`).click();
+  await c.frames(2);
+  const shownField = await c.page.evaluate(() => document.querySelector('[data-testid="profile-name"]')?.value ?? null);
+  check(shownField === NAMES[other], `after switching to ${other} the name field shows ${NAMES[other]} (${shownField})`);
+  await closeByEsc(c, "profile");
+  await c.frames(3);
+  const l1 = await avatarLetter();
+  const t1 = await playerTitle();
+  check(l1 === LETTER[other] && t1 === NAMES[other], `after switching to ${other} the avatar button reads ${LETTER[other]} and the player's bubble ${NAMES[other]} (avatar ${l1}, bubble ${t1})`);
+  await openProfile(c);
+  await c.el("profile-tab-settings").click();
+  await c.el(`set-lang-${lang0}`).click();
+  await c.frames(2);
+  await closeByEsc(c, "profile");
+  await c.frames(3);
+  const l2 = await avatarLetter();
+  const t2 = await playerTitle();
+  check(l2 === LETTER[lang0] && t2 === NAMES[lang0], `switching back to ${lang0} brings back ${LETTER[lang0]} / ${NAMES[lang0]} (avatar ${l2}, bubble ${t2})`);
+  // 自己起的名字：切换语言不变
+  const mine = "海边的猫";
+  await openProfile(c);
+  await c.el("profile-name").fill(mine);
+  await c.el("profile-name").press("Enter");
+  await c.el("profile-tab-settings").click();
+  await c.el(`set-lang-${other}`).click();
+  await c.frames(2);
+  await closeByEsc(c, "profile");
+  await c.frames(3);
+  const t3 = await playerTitle();
+  check(t3 === mine, `a name the player wrote (${mine}) stays as written in ${other} (bubble ${t3})`);
+  // 还原：语言和原来的名字
+  await openProfile(c);
+  await c.el("profile-name").fill(own);
+  await c.el("profile-name").press("Enter");
+  await c.el("profile-tab-settings").click();
+  await c.el(`set-lang-${lang0}`).click();
+  await c.frames(2);
+  await closeByEsc(c, "profile");
 }
 
 // 分享墙：点软木板 → 走过去 → 便利贴面板；贴一张，3D 墙上多一张、刷新后还在、能删（二次确认）

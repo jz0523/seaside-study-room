@@ -1,5 +1,5 @@
 import { render } from "preact";
-import { clipBubbleText, type BubblePlace } from "./bubble";
+import { BUBBLE, clipBubbleText, type BubblePlace } from "./bubble";
 
 /**
  * 头顶气泡的那一层（M3 批次 C）。DOM，和 HUD 一样盖在画布上（自己的根元素 #bubbles，在 #ui 下面一层：截图冻结时 HUD 隐藏、气泡留着）。
@@ -10,7 +10,8 @@ import { clipBubbleText, type BubblePlace } from "./bubble";
  * 文字由 Preact 渲染；位置直接写元素的 style（每帧都变，不走虚拟 DOM）。新挂上的气泡在第一次 place 之前是隐藏的。
  */
 export type BubbleLayer = {
-  setBubble(avatarId: string, text: string | null, title?: string | null): void;
+  /** max：这一个气泡一行最多多宽（全角字符数；不给 = BUBBLE.maxChars；英文的状态行用 bubbleMax("en")）。 */
+  setBubble(avatarId: string, text: string | null, title?: string | null, max?: number): void;
   place(avatarId: string, where: BubblePlace): void;
   ids(): string[];
   state(avatarId: string): { text: string; title: string | null; visible: boolean; x: number; y: number } | null;
@@ -76,8 +77,8 @@ export function mountBubbles(root: HTMLElement): BubbleLayer {
   const sizes = new Map<string, { w: number; h: number }>();
   draw();
   return {
-    setBubble(id, text, title = null) {
-      const shown = text === null ? "" : clipBubbleText(text);
+    setBubble(id, text, title = null, max = BUBBLE.maxChars) {
+      const shown = text === null ? "" : clipBubbleText(text, max);
       written.delete(id); // 重画之后元素可能是新的
       els.clear();
       if (shown === "") {
@@ -85,7 +86,7 @@ export function mountBubbles(root: HTMLElement): BubbleLayer {
         places.delete(id);
         sizes.delete(id);
       } else {
-        texts.set(id, { text: shown, title: title ? clipBubbleText(title) || null : null });
+        texts.set(id, { text: shown, title: title ? clipBubbleText(title, max) || null : null });
       }
       draw();
       apply(id);

@@ -26,6 +26,30 @@ export function nameOf(parts: NameParts, lang: Lang): string {
   return lang === "zh" ? adj + noun : `${adj} ${noun}`;
 }
 
+/** 全部生成得出来的名字 → 它的那对下标（中英两种拼法都在；第一次用时建一次）。 */
+let generated: Map<string, NameParts> | null = null;
+const generatedNames = (): Map<string, NameParts> => {
+  if (generated) return generated;
+  generated = new Map();
+  for (const lang of ["zh", "en"] as const) {
+    for (let a = 0; a < NAME_ADJECTIVES[lang].length; a++) for (let n = 0; n < NAME_NOUNS[lang].length; n++) generated.set(nameOf([a, n], lang), [a, n]);
+  }
+  return generated;
+};
+
+/** 这个名字是不是词表生成的（任一语言的拼法）：是 → 那对下标，不是（玩家自己起的）→ null。 */
+export const parseGeneratedName = (name: string): NameParts | null => generatedNames().get(name.trim()) ?? null;
+
+/**
+ * 玩家的名字按当前语言怎么显示（界面 critic 第 1 轮）：存档里是首次进入时按当时的语言生成的一串字；
+ * 它若正是词表里的某个"形容词 + 名词"（中文或英文拼法），就按当前语言重新拼（切到英文时"困困松果"显示成"Sleepy Pine"）；
+ * 玩家自己改过的名字原样显示。
+ */
+export function displayName(name: string, lang: Lang): string {
+  const parts = parseGeneratedName(name);
+  return parts ? nameOf(parts, lang) : name;
+}
+
 /** 随机一对下标。 */
 export const randomNameParts = (random: () => number): NameParts => [randomInt(random, NAME_ADJECTIVES.zh.length), randomInt(random, NAME_NOUNS.zh.length)];
 

@@ -920,7 +920,8 @@ body {
 
 .pf-stage {
   position: relative;
-  height: 236px;
+  /* 236 → 268（界面 critic 第 1 轮：预览里的小人偏小）：镜头不变，框高了小人就大了 */
+  height: 268px;
   border-radius: 14px;
   border: 1px solid var(--line);
   /* 奶油色的背景，脚下一个淡阴影圆 */
@@ -953,10 +954,10 @@ body {
 }
 
 .pf-stage-hint {
+  /* 右下角（界面 critic 第 1 轮：放在底部正中时压住了小人的鞋） */
   position: absolute;
-  left: 50%;
+  right: 8px;
   bottom: 8px;
-  transform: translateX(-50%);
   display: flex;
   align-items: center;
   gap: 5px;

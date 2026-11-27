@@ -1,13 +1,19 @@
 /**
- * 头顶气泡的去重叠（M4 批次 D）：纯函数，每帧调，不分配（输入、输出、排序用的数组都是调用方预先开好、每帧复用的）。
+ * 头顶气泡的去重叠（M4 批次 D；界面 critic 第 1 轮之后加了画面边界、HUD 和最近距离）：纯函数，每帧调，不分配
+ * （输入、输出、排序用的数组都是调用方预先开好、每帧复用的）。
  *
  * 规则：
  *   1. 按离镜头从近到远排（depth 升序；一样远的按下标）。近的先放，放下就不再动。
  *   2. 每个气泡的矩形 = 尖角在 (x, y)，气泡在尖角上方 tail 像素处、宽 w 高 h。已经放下的气泡还额外占一块"头"的矩形：
  *      尖角下方、边长 max(h × head, headPx) 的方块（近处那个人的头在这里——远处的气泡不该叠在近处人的头上；headPx 是调用方投影出来的头高）。
- *   3. 后放的气泡和已放的任何一块矩形的重叠面积超过自己面积的 overlap → 往上挪，挪到刚好让开所有超标的那几块（再空 gap 像素）；
- *      要挪的距离超过自己的 1 个气泡高 → 隐藏。挪完再查一遍，还有超标的 → 隐藏（远的让近的）。
- *   4. 不可见的（离得太远、在镜头背后、不在画面里）不参与，输出 dy = 0、hidden = false（它们本来就不显示）。
+ *   3. 占用的区域有三种：
+ *        别的气泡  四周外扩 gap 像素，碰到一点就算叠住（角叠也不行）；
+ *        HUD       调用方给的屏幕矩形（计时条、头像按钮、"回到座位"、提示条、视角按钮），同样外扩 gap、碰到就算；
+ *        头        重叠超过自己面积的 overlap 才算（头是个粗略的方块，擦边不算）。
+ *      叠住了 → 往上挪，挪到刚好让开所有叠住的那几块；要挪的距离超过 1 个气泡高 + gap → 隐藏。挪完再查一遍，还有叠住的 → 隐藏（远的让近的）。
+ *   4. 给了画面矩形（view）时：尖角不在画面里、或者气泡（挪完之后）有任何一部分离画面边缘不到 edge 像素 → 隐藏，不夹到边上。
+ *   5. 离镜头不到 minDepth 米的不显示（脸贴着镜头的人，头顶的锚点早就出了画面上沿）；但他的头还是占着那块地方，远处的气泡照样要让开。
+ *   6. 不可见的（离得太远、在镜头背后、不在画面里）不参与，输出 dy = 0、hidden = false（它们本来就不显示）。
  */
 export type BubbleBox = {
   visible: boolean;
@@ -26,34 +32,58 @@ export type BubbleBox = {
   headPx?: number;
 };
 export type BubbleShift = { dy: number; hidden: boolean };
+/** 屏幕上的一块矩形（CSS 像素，页面坐标）。 */
+export type ScreenRect = { x0: number; y0: number; x1: number; y1: number };
+/**
+ * 画面和 HUD（可选）：view = 画布在页面上的矩形；blocks[0..nBlocks) = 已经被界面占着的矩形（调用方每帧复用同一个数组，nBlocks 之后的元素不看）。
+ */
+export type DeclutterView = { view: ScreenRect; blocks: readonly ScreenRect[]; nBlocks: number };
 
 export const DECLUTTER = {
-  /** 重叠超过自己面积的这么多算"叠住了"。 */
+  /** 叠在一个"头"上超过自己面积的这么多算"叠住了"（别的气泡和 HUD：碰到就算）。 */
   overlap: 0.15,
-  /** 挪开之后和别人之间留的空（像素）。 */
-  gap: 2,
+  /** 气泡和别的气泡、HUD 之间至少空这么多（像素）。critic 第 1 轮量到 12–15 px 的角叠：2 → 6，而且角叠也算叠住。 */
+  gap: 6,
   /** 尖角伸出气泡底边的长度（像素；= style.css 的 --bubble-tail）。 */
   tail: 7,
   /** 已放下的气泡下方"头"的那一块：边长 = 气泡高 × head。 */
   head: 1.1,
+  /** 气泡离画面边缘至少这么多像素，不然隐藏（不夹到边上、不被切掉一半）。 */
+  edge: 4,
+  /** 离镜头不到这么远（米）的人不显示气泡。 */
+  minDepth: 1.5,
 } as const;
 
-// 已放下的矩形（模块级的复用数组：每个气泡最多两块）
+const BUBBLE_RECT = 0;
+const HEAD_RECT = 1;
+const HUD_RECT = 2;
+
+// 已放下的矩形（模块级的复用数组：每个气泡最多两块，加上 HUD 的那几块）
 let rx0: number[] = [];
 let ry0: number[] = [];
 let rx1: number[] = [];
 let ry1: number[] = [];
+let rk: number[] = [];
 
-const overlapArea = (ax0: number, ay0: number, ax1: number, ay1: number, i: number) => {
-  const w = Math.min(ax1, rx1[i]!) - Math.max(ax0, rx0[i]!);
-  const h = Math.min(ay1, ry1[i]!) - Math.max(ay0, ry0[i]!);
-  return w > 0 && h > 0 ? w * h : 0;
+/** 矩形 (a) 和第 i 块占用区是否叠住；叠住时返回要往上挪多少才让开（> 0），否则 0。 */
+const conflict = (ax0: number, ay0: number, ax1: number, ay1: number, limit: number, i: number): number => {
+  const pad = rk[i] === HEAD_RECT ? 0 : DECLUTTER.gap;
+  const bx0 = rx0[i]! - pad;
+  const by0 = ry0[i]! - pad;
+  const bx1 = rx1[i]! + pad;
+  const by1 = ry1[i]! + pad;
+  const w = Math.min(ax1, bx1) - Math.max(ax0, bx0);
+  const h = Math.min(ay1, by1) - Math.max(ay0, by0);
+  if (!(w > 0 && h > 0)) return 0;
+  if (rk[i] === HEAD_RECT && w * h <= limit) return 0;
+  return ay1 - by0 + (rk[i] === HEAD_RECT ? DECLUTTER.gap : 0);
 };
 
 /**
  * boxes[0..n) → out[0..n)（out 的元素调用方预先建好）。order 是排序用的草稿数组（长度会被设成可见的个数）。
+ * screen：画面矩形和 HUD 占着的矩形（不给 = 不查画面边界和 HUD，只在气泡之间去重叠）。
  */
-export function declutterBubbles(boxes: readonly BubbleBox[], n: number, order: number[], out: BubbleShift[]): void {
+export function declutterBubbles(boxes: readonly BubbleBox[], n: number, order: number[], out: BubbleShift[], screen?: DeclutterView): void {
   order.length = 0;
   for (let i = 0; i < n; i++) {
     out[i]!.dy = 0;
@@ -71,27 +101,60 @@ export function declutterBubbles(boxes: readonly BubbleBox[], n: number, order: 
     }
     order[j + 1] = v;
   }
-  if (rx0.length < 2 * n) {
-    rx0 = new Array(2 * n).fill(0);
-    ry0 = new Array(2 * n).fill(0);
-    rx1 = new Array(2 * n).fill(0);
-    ry1 = new Array(2 * n).fill(0);
+  const nBlocks = screen ? screen.nBlocks : 0;
+  const cap = 2 * n + nBlocks;
+  if (rx0.length < cap) {
+    rx0 = new Array(cap).fill(0);
+    ry0 = new Array(cap).fill(0);
+    rx1 = new Array(cap).fill(0);
+    ry1 = new Array(cap).fill(0);
+    rk = new Array(cap).fill(0);
   }
   let placed = 0;
+  for (let b = 0; b < nBlocks; b++) {
+    const r = screen!.blocks[b]!;
+    if (!(r.x1 > r.x0 && r.y1 > r.y0)) continue;
+    rx0[placed] = r.x0;
+    ry0[placed] = r.y0;
+    rx1[placed] = r.x1;
+    ry1[placed] = r.y1;
+    rk[placed] = HUD_RECT;
+    placed++;
+  }
+  const view = screen?.view ?? null;
+  const addHead = (b: BubbleBox) => {
+    // 尖角下面"头"的那一块（按没挪过的尖角算：头不会跟着气泡往上挪）
+    const hs = Math.max(b.h * DECLUTTER.head, b.headPx ?? 0);
+    rx0[placed] = b.x - hs / 2;
+    rx1[placed] = b.x + hs / 2;
+    ry0[placed] = b.y;
+    ry1[placed] = b.y + hs;
+    rk[placed] = HEAD_RECT;
+    placed++;
+  };
   for (let k = 0; k < order.length; k++) {
     const i = order[k]!;
     const b = boxes[i]!;
+    // 脸贴着镜头的人：不显示气泡，但他的头照样挡着后面的人
+    if (b.depth < DECLUTTER.minDepth) {
+      out[i]!.hidden = true;
+      addHead(b);
+      continue;
+    }
+    if (view && (b.x < view.x0 || b.x > view.x1 || b.y < view.y0 || b.y > view.y1)) {
+      out[i]!.hidden = true;
+      continue;
+    }
     const x0 = b.x - b.w / 2;
     const x1 = b.x + b.w / 2;
     let y1 = b.y - DECLUTTER.tail; // 气泡底边
     let y0 = y1 - b.h;
-    const area = Math.max(1, b.w * b.h);
-    const limit = area * DECLUTTER.overlap;
+    const limit = Math.max(1, b.w * b.h) * DECLUTTER.overlap;
     let need = 0;
-    for (let r = 0; r < placed; r++) if (overlapArea(x0, y0, x1, y1, r) > limit) need = Math.max(need, y1 - ry0[r]! + DECLUTTER.gap);
+    for (let r = 0; r < placed; r++) need = Math.max(need, conflict(x0, y0, x1, y1, limit, r));
     let dy = 0;
     if (need > 0) {
-      if (need > b.h) {
+      if (need > b.h + DECLUTTER.gap) {
         out[i]!.hidden = true;
         continue;
       }
@@ -99,24 +162,24 @@ export function declutterBubbles(boxes: readonly BubbleBox[], n: number, order: 
       y0 += dy;
       y1 += dy;
       let still = false;
-      for (let r = 0; r < placed && !still; r++) if (overlapArea(x0, y0, x1, y1, r) > limit) still = true;
+      for (let r = 0; r < placed && !still; r++) if (conflict(x0, y0, x1, y1, limit, r) > 0) still = true;
       if (still) {
         out[i]!.hidden = true;
         continue;
       }
     }
+    // 气泡（挪完之后）必须整个在画面里、离边缘至少 edge：不夹到边上
+    if (view && (x0 < view.x0 + DECLUTTER.edge || x1 > view.x1 - DECLUTTER.edge || y0 < view.y0 + DECLUTTER.edge || y1 > view.y1 - DECLUTTER.edge)) {
+      out[i]!.hidden = true;
+      continue;
+    }
     out[i]!.dy = dy;
-    // 放下：气泡本身 + 尖角下面"头"的那一块（按没挪过的尖角算：头不会跟着气泡往上挪）
     rx0[placed] = x0;
     ry0[placed] = y0;
     rx1[placed] = x1;
     ry1[placed] = y1;
+    rk[placed] = BUBBLE_RECT;
     placed++;
-    const hs = Math.max(b.h * DECLUTTER.head, b.headPx ?? 0);
-    rx0[placed] = b.x - hs / 2;
-    rx1[placed] = b.x + hs / 2;
-    ry0[placed] = b.y;
-    ry1[placed] = b.y + hs;
-    placed++;
+    addHead(b);
   }
 }

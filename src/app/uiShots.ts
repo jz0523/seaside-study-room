@@ -143,10 +143,16 @@ export type UiShotSpec = {
   reserve: string | null;
 };
 
-/** seq：每次调用传一个新的数（卡片的 key、盖章 / 提示的序号），保证这一次真的重新挂载。 */
+/**
+ * seq：每次调用传一个新的数（卡片的 key、盖章 / 提示的序号），保证这一次真的重新挂载。
+ * 每一张都带同一份假存档（demoSave(lang)：名字、外观、记录）和它的名字：界面 critic 第 1 轮看到左上角的头像还是上一张图留下的名字
+ * （先截中文、再截英文时英文版显示"困"），玩家的外观也和主页预览对不上——state 里不写的字段会沿用上一张。应用层按存档里的外观给玩家换装。
+ */
 export function uiShotSpec(name: UiShotName, lang: Lang, seq: number): UiShotSpec {
-  const seated = { ...quiet, lang, phase: "seated" as const, mode: "first" as const };
-  const free = { ...quiet, lang, phase: "free" as const, mode: "third" as const };
+  const save = demoSave(lang);
+  const who = { save, playerName: save.profile.name };
+  const seated = { ...quiet, ...who, lang, phase: "seated" as const, mode: "first" as const };
+  const free = { ...quiet, ...who, lang, phase: "free" as const, mode: "third" as const };
   const focus = (sinceMs: number) => ({ focusing: true, focusText: TASK[lang], focusStartMs: UI_SHOT_NOW - sinceMs });
   const restBubble = { title: NAME[lang], text: lang === "zh" ? "☕ 休息中" : "☕ On a break" };
   switch (name) {
@@ -173,13 +179,10 @@ export function uiShotSpec(name: UiShotName, lang: Lang, seq: number): UiShotSpe
       return { pose: "third-person", state: { ...free, volatile: true }, bubble: restBubble, reserve: null };
     case "ui-profile":
     case "ui-profile-settings": {
-      const save = demoSave(lang);
       const tab = name === "ui-profile" ? "records" : "settings";
-      return { pose: "third-person", state: { ...free, save, playerName: save.profile.name, overlay: "profile", overlaySeq: seq, profileTab: tab }, bubble: null, reserve: null };
+      return { pose: "third-person", state: { ...free, overlay: "profile", overlaySeq: seq, profileTab: tab }, bubble: null, reserve: null };
     }
-    case "ui-wall": {
-      const save = demoSave(lang);
-      return { pose: "wall", state: { ...free, save, playerName: save.profile.name, overlay: "wall", overlaySeq: seq }, bubble: null, reserve: null };
-    }
+    case "ui-wall":
+      return { pose: "wall", state: { ...free, overlay: "wall", overlaySeq: seq }, bubble: null, reserve: null };
   }
 }

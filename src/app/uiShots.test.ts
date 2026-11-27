@@ -31,3 +31,21 @@ describe("UI shots (M4 batch D additions)", () => {
     }
   });
 });
+
+describe("UI shots carry their own player (critic round 1: state leaked from the previous shot)", () => {
+  test("every shot, in both languages, sets the demo save, the player's name and (where shown) a bubble with that same name", () => {
+    for (const lang of ["zh", "en"] as const) {
+      const save = demoSave(lang);
+      for (const n of UI_SHOT_NAMES) {
+        const spec = uiShotSpec(n, lang, 7);
+        expect(spec.state.save, `${n} ${lang}`).toEqual(save);
+        expect(spec.state.playerName, `${n} ${lang}`).toBe(save.profile.name);
+        if (spec.bubble) expect(spec.bubble.title, `${n} ${lang}`).toBe(save.profile.name);
+      }
+    }
+    expect(demoSave("zh").profile.name).toBe("困困松果");
+    expect(demoSave("en").profile.name).toBe("Sleepy Pine");
+    // 两种语言是同一个人：同一身外观
+    expect(demoSave("en").profile.avatar).toEqual(demoSave("zh").profile.avatar);
+  });
+});

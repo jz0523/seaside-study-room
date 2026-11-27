@@ -6,7 +6,13 @@ import { clockText } from "./format";
  *   maxDistance  离镜头超过这么远就不显示（米；规格 3.2 是 15 m——M3 实现时写成了 12，M4 批次 B 改回规格）。
  *   maxChars     文字最多这么多个"全角字符"的宽度（一个汉字 / 全角符号算 1，半角的字母数字算 0.5），超出的截掉、末尾换成省略号。
  */
-export const BUBBLE = { lift: 0.25, maxDistance: 15, maxChars: 12 } as const;
+export const BUBBLE = { lift: 0.25, maxDistance: 15, maxChars: 12, maxCharsEn: 16 } as const;
+
+/**
+ * 一行最多多宽（全角字符数）：中文 12；英文 16（界面 critic 第 1 轮：英文的专注内容在 12 里只剩 7 个全角 = 14 个字母，
+ * "Coding assig…"、"Interview p…" 全被截断。16 = 状态行里内容能放下约 22 个字母；中文版不变宽）。
+ */
+export const bubbleMax = (lang: "zh" | "en"): number => (lang === "en" ? BUBBLE.maxCharsEn : BUBBLE.maxChars);
 
 /** 一串文字有多宽（全角字符数，见 charWidth）。 */
 export const textWidth = (text: string): number => Array.from(text).reduce((w, ch) => w + charWidth(ch), 0);

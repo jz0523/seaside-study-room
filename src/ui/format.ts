@@ -29,3 +29,12 @@ export function durationText(seconds: number, tpl: { m: string; h: string; hm: s
   if (h === 0) return fill(tpl.m, { m });
   return m === 0 ? fill(tpl.h, { h }) : fill(tpl.hm, { h, m });
 }
+
+/**
+ * 头像按钮里的那个字（界面 critic 第 1 轮）：中文名取第一个字，英文名取第一个单词的首字母、大写。
+ * 名字是空白 → ""（按钮显示小人剪影）。传进来的是已经按语言显示的名字（game/names.ts 的 displayName）。
+ */
+export function nameInitial(name: string): string {
+  const first = name.trim().split(/\s+/)[0] ?? "";
+  return (Array.from(first)[0] ?? "").toUpperCase();
+}

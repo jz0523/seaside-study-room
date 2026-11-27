@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { LAYOUT, seatById, type Vec2 } from "../layout";
 import { buildNav, findPath } from "../nav/nav";
 import { NPC_COUNT, NPC_COUNT_MAX, generateNpcProfiles } from "../game/npcs";
-import { BREAK_MS, FOCUS_MS, NPC_START, NPC_WALK_SPEED, SNAP_GAP_MS, TEA, createNpcSim, type NpcSim } from "./npc";
+import { BREAK_MS, FIRST_PERSON_SEATS, FOCUS_MS, NPC_START, NPC_WALK_SPEED, SNAP_GAP_MS, TEA, createNpcSim, type NpcSim } from "./npc";
 import { PLAYER_CLAIM_MS, createSeatTable, type SeatTable } from "./seats";
 import { emptyActor, playerPose, writePlayerActor } from "./actor";
 import { DEFAULT_AVATAR } from "../avatar/looks";
@@ -35,7 +35,7 @@ function consistent(sim: NpcSim, seats: SeatTable, now: number) {
 }
 
 describe("NPC simulator: the opening (halfway through)", () => {
-  it("6 NPCs: 4 focusing at study seats spread over both long tables and the windows, 2 resting in the lounge (sofa + beanbag) with their study seats held", () => {
+  it("6 NPCs: 4 focusing at study seats spread over long table B and the windows, 2 resting in the lounge (sofa + beanbag) with their study seats held", () => {
     const { sim, seats } = make();
     expect(sim.actors.length).toBe(6);
     const info = sim.info();
@@ -46,7 +46,9 @@ describe("NPC simulator: the opening (halfway through)", () => {
       expect(n.pose).toBe("seated");
       expect(n.status).toBe("focus");
     }
-    expect(new Set(focus.map((n) => seatById(n.home).group))).toEqual(new Set(["tblA", "tblB", "win"]));
+    // 长桌 B（两侧都有人）和窗边；长桌 A 开局空着：第一人称的演示座位 tblA-n-2 在那张桌上（界面 critic 第 1 轮）
+    expect(new Set(focus.map((n) => seatById(n.home).group))).toEqual(new Set(["tblB", "win"]));
+    expect(focus.filter((n) => seatById(n.home).group === "tblB").length).toBeGreaterThanOrEqual(2);
     const rest = info.filter((n) => n.phase === "break");
     expect(rest.map((n) => n.stop).sort()).toEqual(["bean-1", "sofaA-1"]);
     for (const n of rest) expect(n.pose).toBe("seated");
@@ -57,6 +59,38 @@ describe("NPC simulator: the opening (halfway through)", () => {
     // 出生点正前方的窗边 3、4、5 号空着（玩家第一眼最想坐的地方）
     for (const id of ["win-3", "win-4", "win-5"]) expect(seats.holder(id, T0)).toBeNull();
     consistent(sim, seats, T0);
+  });
+
+  it("nobody's head is in the view of a first-person demo seat at the opening (±40° horizontally, within 2.5 m), and nobody sits opposite or next to one", () => {
+    const { sim } = make();
+    const HALF_FOV = (40 * Math.PI) / 180;
+    const RANGE = 2.5;
+    const HEAD_R = 0.2; // 头的半径（米）：头的任何一部分进了视野都算
+    const LEAN = 0.3; // 写字时头往前探（朝座位朝向）
+    const wrapA = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+    for (const id of FIRST_PERSON_SEATS) {
+      const eye = seatById(id);
+      for (const a of sim.actors) {
+        const heads = [a.pos, { x: a.pos.x + Math.sin(a.yaw) * LEAN, z: a.pos.z + Math.cos(a.yaw) * LEAN }];
+        for (const h of heads) {
+          const dx = h.x - eye.pos.x;
+          const dz = h.z - eye.pos.z;
+          const d = Math.hypot(dx, dz);
+          if (d - HEAD_R > RANGE) continue;
+          const off = Math.abs(wrapA(Math.atan2(dx, dz) - eye.yaw));
+          const half = Math.asin(Math.min(1, HEAD_R / Math.max(d, 1e-6)));
+          expect(off - half, `${a.id} (${a.seatId}) is ${d.toFixed(2)} m from ${id}, ${((off * 180) / Math.PI).toFixed(0)}° off its line of sight`).toBeGreaterThan(HALF_FOV);
+        }
+      }
+      // 正对面、同一张桌子 / 窗台上紧挨着的座位：开局不坐人（离演示座位 2 m 以内的座位）
+      for (const n of sim.info()) {
+        if (!n.seatId) continue;
+        const s = seatById(n.seatId);
+        expect(Math.hypot(s.pos.x - eye.pos.x, s.pos.z - eye.pos.z), `${n.id} sits at ${n.seatId}, next to / opposite ${id}`).toBeGreaterThan(2);
+      }
+    }
+    // 这些座位本身开局空着
+    for (const id of FIRST_PERSON_SEATS) expect(sim.info().some((n) => n.seatId === id || n.home === id)).toBe(false);
   });
 
   it("focus timers start at a random offset (already 2+ minutes in) and end in the future; breaks are part-way through too", () => {

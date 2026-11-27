@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { BUBBLE, charWidth, clipBubbleText, placeBubble } from "./bubble";
+import { BUBBLE, bubbleMax, charWidth, clipBubbleText, focusLine, placeBubble } from "./bubble";
+import { NPC_FOCUS_TEXTS } from "../game/npcs";
 
 describe("head bubble: the text", () => {
   it("keeps up to 12 full-width characters; half-width characters count as half", () => {
@@ -24,6 +25,21 @@ describe("head bubble: the text", () => {
     expect(Array.from(emoji).length).toBe(12);
     expect(emoji.endsWith("…")).toBe(true);
     expect(emoji.startsWith("📚")).toBe(true);
+  });
+});
+
+describe("head bubble: English lines (critic round 1: \"Coding assig…\")", () => {
+  it("English status lines get a wider line than Chinese ones; Chinese stays at 12", () => {
+    expect(bubbleMax("zh")).toBe(BUBBLE.maxChars);
+    expect(bubbleMax("en")).toBeGreaterThan(BUBBLE.maxChars);
+  });
+
+  it("every English NPC focus text shows in full in its bubble (timer up to 59:59)", () => {
+    for (const text of NPC_FOCUS_TEXTS.en) {
+      const line = focusLine(text, 59 * 60_000 + 59_000, "-", bubbleMax("en"));
+      expect(line).toBe(`🎯 ${text} · 59:59`);
+      expect(clipBubbleText(line, bubbleMax("en"))).toBe(line);
+    }
   });
 });
 

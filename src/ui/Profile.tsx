@@ -9,6 +9,7 @@ import { NAME_MAX, POMODORO_MODES, type PomodoroMode, type Save } from "../game/
 import { completedByDay, inProgressTasks } from "../game/tasks";
 import { addDays } from "../game/calendar";
 import { graphemeCount, normalizeLine } from "../game/text";
+import { displayName } from "../game/names";
 import { type Lang, type StringKey } from "../i18n/strings";
 import { ConfirmDelete, Sheet, translator } from "./common";
 import { durationText, fill } from "./format";
@@ -50,7 +51,7 @@ export function Profile({ lang, save, nowMs, tab: initialTab, preview, actions: 
     <Sheet label={tr("profileTitle")} testid="profile" onClose={a.onClose} closeLabel={tr("close")} class="profile">
       <div class="pf-cols">
         <section class="pf-left" aria-label={tr("dressTitle")}>
-          <NameField lang={lang} name={save.profile.name} onRename={a.onRename} />
+          <NameField lang={lang} name={displayName(save.profile.name, lang)} onRename={a.onRename} />
           <Stage lang={lang} spec={save.profile.avatar} preview={preview} />
           <Dress lang={lang} spec={save.profile.avatar} onLook={a.onLook} />
         </section>

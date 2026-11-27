@@ -134,7 +134,8 @@ export function shotPose(name: ShotName, layout: Layout, wallNav: Nav): Pose {
       return { pos: { x: wallX - 3.5, y: 1.4, z: s.stand.z }, target: { x: wallX, y: 1.4, z: s.stand.z } };
     }
     case "npc-library": {
-      // M4 批次 C：站在图书馆东南角朝西偏北看：窗边 6 号、长桌 B 北侧中间、长桌 A 南侧东头三个写字的 NPC 和他们的气泡（actors/npc.ts 的 NPC_START）
+      // M4 批次 C：站在图书馆东南角朝西偏北看：窗边 6 号、长桌 B 北侧中间和南侧东头三个写字的 NPC 和他们的气泡（actors/npc.ts 的 NPC_START）。
+      // 镜头仍朝长桌 A 南侧东头和窗边 6 号的中点看（界面 critic 第 1 轮把那里的 NPC 挪到了长桌 B 南侧东头：机位不动，画面里还是三个人）
       const a = seatById("tblA-s-3");
       const w = seatById("win-6");
       return { pos: { x: 13.3, y: 2.0, z: 5.2 }, target: { x: (a.pos.x + w.pos.x) / 2, y: 0.7, z: (a.pos.z + w.pos.z) / 2 - 0.9 } };

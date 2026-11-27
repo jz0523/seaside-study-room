@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BUBBLE, clipBubbleText, focusLine, restLine, textWidth } from "./bubble";
-import { clockText, durationText, fill, wholeMinutes } from "./format";
+import { clockText, durationText, fill, nameInitial, wholeMinutes } from "./format";
 
 describe("timer text", () => {
   it("m:ss under an hour, h:mm:ss from an hour; negative and NaN read 0:00", () => {
@@ -53,5 +53,16 @@ describe("head bubble status lines (spec 3.2)", () => {
       expect(clipBubbleText(line)).toBe(line);
       expect(line).toContain("…");
     }
+  });
+});
+
+describe("the avatar button's letter", () => {
+  it("first character of a Chinese name; first letter of the first word of an English name, upper-cased; blank gives nothing", () => {
+    expect(nameInitial("困困松果")).toBe("困");
+    expect(nameInitial("Sleepy Pine")).toBe("S");
+    expect(nameInitial("  sleepy pine")).toBe("S");
+    expect(nameInitial("海边的猫")).toBe("海");
+    expect(nameInitial("éclair cat")).toBe("É");
+    expect(nameInitial("   ")).toBe("");
   });
 });

@@ -37,7 +37,10 @@ export const NPC_LOOKS: readonly AvatarSpec[] = [
   { hair: 3, hairColor: 0, skin: 3, top: 1, bottom: 5, acc: ["glasses"] },
 ];
 
-/** NPC 的预置专注内容（同一下标中英同义；都 ≤ 40 字；除经典名著外不提真实书名和品牌）。 */
+/**
+ * NPC 的预置专注内容（同一下标中英同义；都 ≤ 40 字；除经典名著外不提真实书名和品牌）。
+ * 英文每条 ≤ 21 个字符（界面 critic 第 1 轮）：气泡的状态行里内容最多放得下这么多（ui/bubble.ts 的 bubbleMax("en")，计时到 59:59），不被截成 "Coding assig…"。
+ */
 export const NPC_FOCUS_TEXTS: Record<Lang, readonly string[]> = {
   zh: [
     "线性代数 · 第 3 章",
@@ -64,27 +67,27 @@ export const NPC_FOCUS_TEXTS: Record<Lang, readonly string[]> = {
     "统计学作业",
   ],
   en: [
-    "Linear algebra · Ch. 3",
+    "Linear algebra Ch. 3",
     "Vocabulary review",
-    "Reading The Little Prince",
-    "English reading practice",
+    "The Little Prince",
+    "English reading",
     "Calculus problem set",
     "Thesis · introduction",
-    "Organic chemistry review",
+    "Organic chemistry",
     "Reading Jane Eyre",
     "Japanese kana",
     "Tidying lecture notes",
     "Coding assignment",
-    "History · final review",
+    "History · finals",
     "Sketching practice",
-    "Dream of the Red Chamber · Ch. 5",
-    "Probability · conditional",
+    "Red Chamber · Ch. 5",
+    "Probability problems",
     "Writing reading notes",
-    "Physics · electromagnetism",
+    "Physics · E&M",
     "Interview prep",
-    "Principles of economics",
+    "Economics basics",
     "French listening",
-    "Reading The Old Man and the Sea",
+    "Old Man and the Sea",
     "Statistics homework",
   ],
 };

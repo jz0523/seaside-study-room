@@ -1,6 +1,9 @@
 import { expect, test } from "vitest";
 import { DIMS, LAYOUT, seatById } from "../layout";
-import { buildNav, isFree } from "../nav/nav";
+import { buildNav, findPath, isFree } from "../nav/nav";
+import { createNpcSim } from "../actors/npc";
+import { createSeatTable } from "../actors/seats";
+import { generateNpcProfiles } from "../game/npcs";
 import { projectToFrame } from "./probes";
 import { SHOT_NAMES, shotPose } from "./shots";
 
@@ -131,7 +134,7 @@ test("the NPC shots frame the NPCs of the opening (actors/npc.ts NPC_START)", ()
     return Math.abs(n.x) < 0.9 && Math.abs(n.y) < 0.9;
   };
   const lib = shotPose("npc-library", LAYOUT, wallNav);
-  for (const id of ["tblA-s-3", "tblB-n-2", "win-6"]) {
+  for (const id of ["tblB-s-3", "tblB-n-2", "win-6"]) {
     const s = seatById(id);
     expect(inFrame(lib, s.pos.x, 1.2, s.pos.z), id).toBe(true);
   }
@@ -139,5 +142,21 @@ test("the NPC shots frame the NPCs of the opening (actors/npc.ts NPC_START)", ()
   for (const id of ["bean-1", "sofaA-1"]) {
     const s = seatById(id);
     expect(inFrame(lounge, s.pos.x, 0.9, s.pos.z), id).toBe(true);
+  }
+});
+
+test("the opening still has people studying in view: from the spawn (third-person) and in library-overview at least three writing NPCs' heads are in frame", () => {
+  const seats = createSeatTable((id) => seatById(id).kind === "study");
+  const nav = buildNav(LAYOUT);
+  const sim = createNpcSim({ profiles: generateNpcProfiles(), layout: LAYOUT, seats, path: (a, b) => findPath(nav, a, b), now: Date.UTC(2026, 10, 26, 6), lang: "zh" });
+  const writing = sim.actors.filter((a) => a.status === "focus");
+  expect(writing.length).toBe(4);
+  for (const name of ["third-person", "library-overview"] as const) {
+    const p = shotPose(name, LAYOUT, wallNav);
+    const seen = writing.filter((a) => {
+      const n = projectToFrame(p, { x: a.pos.x, y: 1.05, z: a.pos.z });
+      return Math.abs(n.x) < 0.95 && Math.abs(n.y) < 0.95;
+    });
+    expect(seen.length, `${name}: ${seen.map((a) => a.seatId).join(", ")}`).toBeGreaterThanOrEqual(3);
   }
 });

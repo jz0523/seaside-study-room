@@ -20,7 +20,7 @@ import { bootLineup } from "./lineup";
 import * as THREE from "three";
 import { isClipName } from "../avatar/clips";
 import { parseLook } from "../avatar/looks";
-import { BUBBLE, focusLine, placeBubble, restLine } from "../ui/bubble";
+import { BUBBLE, bubbleMax, focusLine, placeBubble, restLine } from "../ui/bubble";
 import { mountBubbles } from "../ui/Bubbles";
 import { createStore, type UiState } from "./store";
 import { clock } from "./clock";
@@ -37,7 +37,8 @@ import { isUiShotName, uiShotSpec } from "./uiShots";
 import { isPoseShot, isShotName } from "./shots";
 import { type UiServices } from "../ui/App";
 import { escapeTop } from "../ui/common";
-import { declutterBubbles, type BubbleBox, type BubbleShift } from "../ui/declutter";
+import { declutterBubbles, type BubbleBox, type BubbleShift, type DeclutterView, type ScreenRect } from "../ui/declutter";
+import { displayName } from "../game/names";
 import { createAvatarPreview } from "../avatar/preview";
 import { setLang, setLook, setName, setSettings } from "../game/profile";
 import { completeTask, deleteTask } from "../game/tasks";
@@ -257,6 +258,7 @@ async function boot(): Promise<App> {
     camera.updateProjectionMatrix();
     setOutlineAspect(camera.aspect); // 描边宽度按画面高度定义，只需要宽高比
     rect = canvas.getBoundingClientRect();
+    hudDirty = true;
   };
   const pickAt = (clientX: number, clientY: number) =>
     picker.pick(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
@@ -411,14 +413,51 @@ async function boot(): Promise<App> {
   const chinPlace = { visible: false, x: 0, y: 0 };
   const bubbleShifts: BubbleShift[] = bubbleIds.map(() => ({ dy: 0, hidden: false }));
   const bubbleOrder: number[] = [];
+  // 画面和 HUD（界面 critic 第 1 轮）：气泡不许出画面、不许压在计时条 / 头像按钮 / "回到座位" / 提示条 / 视角按钮上（declutter 的 screen）。
+  // HUD 的矩形不每帧量：界面状态变了（store）、窗口缩放时标脏，下一次摆气泡时量一次；另外每 HUD_REMEASURE 帧补量一次（淡入动画、文字变长）。
+  const HUD_SELECTOR = ".hud .view, .hud .corner-tl > *, .hud .dock > *, .hud .toast, .hud .stamp";
+  const HUD_REMEASURE = 30;
+  const hudBlocks: ScreenRect[] = Array.from({ length: 8 }, () => ({ x0: 0, y0: 0, x1: 0, y1: 0 }));
+  const screen: DeclutterView = { view: { x0: 0, y0: 0, x1: 0, y1: 0 }, blocks: hudBlocks, nBlocks: 0 };
+  let hudDirty = true;
+  let hudAge = 0;
+  const uiShown = () => uiRoot.style.display !== "none";
+  const measureHud = () => {
+    hudDirty = false;
+    hudAge = 0;
+    screen.nBlocks = 0;
+    if (!uiShown()) return;
+    for (const el of uiRoot.querySelectorAll<HTMLElement>(HUD_SELECTOR)) {
+      if (screen.nBlocks >= hudBlocks.length) break;
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) continue;
+      const b = hudBlocks[screen.nBlocks++]!;
+      b.x0 = r.left;
+      b.y0 = r.top;
+      b.x1 = r.right;
+      b.y1 = r.bottom;
+    }
+  };
+  /** 面板或遮罩（进入画面、专注卡片、完成询问、"还在吗"、主页、便利贴面板）打开着：所有气泡都收起（规格没要求那时显示它们）。截图冻结、HUD 隐藏时不算。 */
+  const panelOpen = () => {
+    if (!uiShown()) return false;
+    const s = store.get();
+    return !s.entered || s.panel !== null || s.overlay !== null;
+  };
   /** 把每个气泡摆到它的角色头顶（相机和角色这一帧的位置都定了之后调）。没挂气泡的角色 bubbles.place 什么都不做。 */
   const placeBubbles = () => {
     viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    if (hudDirty || ++hudAge >= HUD_REMEASURE) measureHud();
+    screen.view.x0 = rect.left;
+    screen.view.y0 = rect.top;
+    screen.view.x1 = rect.right;
+    screen.view.y1 = rect.bottom;
+    const hideAll = panelOpen();
     cullNpcBubbles();
     for (let i = 0; i < bubbleIds.length; i++) {
       const b = bubbleBoxes[i]!;
       const size = bubbles.size(bubbleIds[i]!);
-      const at = size ? bubbleAnchors[i]!(anchorAt) : null;
+      const at = size && !hideAll ? bubbleAnchors[i]!(anchorAt) : null;
       b.visible = false;
       if (!at || !size) continue;
       placeBubble(at, viewProjection.elements, camera.position, rect, BUBBLE.maxDistance, bubblePlace);
@@ -432,7 +471,7 @@ async function boot(): Promise<App> {
       placeBubble(at, viewProjection.elements, camera.position, rect, Infinity, chinPlace);
       b.headPx = chinPlace.visible ? Math.max(0, chinPlace.y - b.y) : 0;
     }
-    declutterBubbles(bubbleBoxes, bubbleIds.length, bubbleOrder, bubbleShifts);
+    declutterBubbles(bubbleBoxes, bubbleIds.length, bubbleOrder, bubbleShifts, screen);
     for (let i = 0; i < bubbleIds.length; i++) {
       const b = bubbleBoxes[i]!;
       bubblePlace.visible = b.visible && !bubbleShifts[i]!.hidden;
@@ -443,14 +482,27 @@ async function boot(): Promise<App> {
     }
   };
   /** 给一个角色挂上 / 换掉 / 拿掉（null）头顶的气泡。 */
-  const setBubble = (avatarId: string, text: string | null, title?: string | null) => {
-    bubbles.setBubble(avatarId, text, title);
+  const setBubble = (avatarId: string, text: string | null, title?: string | null, max?: number) => {
+    bubbles.setBubble(avatarId, text, title, max);
     placeBubbles();
   };
   onLangChange = () => {
     npcs?.setLang(store.get().lang);
     updateNpcBubbles();
+    updatePlayerBubble(); // 玩家生成的名字跟着语言换（displayName）
   };
+  // 界面状态变了（面板开关、HUD 出现 / 收起）：HUD 的矩形要重量，气泡要重摆。正常运行时每帧都摆；冻结（截图）时没有帧循环，
+  // 所以等 Preact 把这次变化画进 DOM 之后（下一帧开头）摆一次
+  let replaceQueued = false;
+  const offHud = store.subscribe(() => {
+    hudDirty = true;
+    if (!sim.frozen || replaceQueued) return;
+    replaceQueued = true;
+    requestAnimationFrame(() => {
+      replaceQueued = false;
+      if (sim.frozen) placeBubbles();
+    });
+  });
   const debugBubble = params.get("bubble");
   if (debugBubble && !refMode) bubbles.setBubble(PLAYER_ID, debugBubble);
   // 玩家自己的气泡（规格 3.2）：名字（来自存档）+ 状态行。文字只在 sync 里改（大约每秒一次），不每帧改 DOM。
@@ -459,11 +511,12 @@ async function boot(): Promise<App> {
     if (debugBubble || refMode || sim.frozen) return;
     const lang = store.get().lang;
     const a = flow.save.activeSession;
-    const line = a ? focusLine(store.get().focusText, clock.now() - a.startMs, t(lang, "focusing")) : restLine(t(lang, "resting"));
-    const name = flow.save.profile.name;
+    const max = bubbleMax(lang);
+    const line = a ? focusLine(store.get().focusText, clock.now() - a.startMs, t(lang, "focusing"), max) : restLine(t(lang, "resting"));
+    const name = displayName(flow.save.profile.name, lang);
     if (`${name}\n${line}` === playerBubble) return;
     playerBubble = `${name}\n${line}`;
-    setBubble(PLAYER_ID, line, name);
+    setBubble(PLAYER_ID, line, name, max);
   };
 
   // NPC 的气泡文字（和玩家同样的格式：名字 + 状态行）。只在 sync 里（约每秒一次）、NPC 换阶段时和截图冻结时改，不每帧改 DOM。
@@ -472,13 +525,14 @@ async function boot(): Promise<App> {
     if (!npcs) return;
     const lang = store.get().lang;
     const now = clock.now();
+    const max = bubbleMax(lang);
     let changed = false;
     for (const a of npcs.actors) {
-      const line = a.status === "focus" && a.focusStartMs !== null ? focusLine(a.focusText, now - a.focusStartMs, t(lang, "focusing")) : restLine(t(lang, "resting"));
+      const line = a.status === "focus" && a.focusStartMs !== null ? focusLine(a.focusText, now - a.focusStartMs, t(lang, "focusing"), max) : restLine(t(lang, "resting"));
       const key = `${a.name}\n${line}`;
       if (npcBubbleText.get(a.id) === key) continue;
       npcBubbleText.set(a.id, key);
-      bubbles.setBubble(a.id, line, a.name);
+      bubbles.setBubble(a.id, line, a.name, max);
       changed = true;
     }
     if (changed) placeBubbles();
@@ -672,10 +726,13 @@ async function boot(): Promise<App> {
       seats.sit(spec.reserve, PLAYER_ID, clock.now());
       seats.leave(spec.reserve, PLAYER_ID, clock.now(), PLAYER_HOLD_MS);
     }
+    // 玩家穿假存档里的那一身（和主页预览一致）。第一人称机位里小人是隐藏的，换不换都一样
+    if (spec.state.save) avatar.dress(spec.state.save.profile.avatar);
     window.__shot(spec.pose);
     uiRoot.style.display = "";
     store.set(spec.state);
-    if (spec.bubble) setBubble(PLAYER_ID, spec.bubble.text, spec.bubble.title);
+    // 玩家的气泡：这一张要的，或者没有（不能留着上一张的：先截中文再截英文时，英文的进入画面上挂着中文的气泡）
+    setBubble(PLAYER_ID, spec.bubble?.text ?? null, spec.bubble?.title ?? null, bubbleMax(lang));
     return true;
   };
   let uiShotSeq = 0;
@@ -796,6 +853,7 @@ async function boot(): Promise<App> {
       removeHooks();
       removeGameHooks();
       offLang();
+      offHud();
       offFlow();
       offSeats();
       renderer.dispose();

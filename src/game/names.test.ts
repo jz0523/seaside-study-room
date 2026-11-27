@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { NAME_ADJECTIVES, NAME_NOUNS, nameOf, randomName, randomNameParts } from "./names";
+import { NAME_ADJECTIVES, NAME_NOUNS, displayName, nameOf, parseGeneratedName, randomName, randomNameParts } from "./names";
 import { createRng } from "./rng";
 import { NAME_MAX } from "./save";
 import { graphemeCount } from "./text";
@@ -39,4 +39,23 @@ it("random names are adjective + noun and reproducible with the same seed", () =
   // random() 返回边界值也不越界
   expect(nameOf(randomNameParts(() => 0.9999999999), "en")).toBe(`${NAME_ADJECTIVES.en.at(-1)} ${NAME_NOUNS.en.at(-1)}`);
   expect(nameOf(randomNameParts(() => 1), "zh")).toBe(NAME_ADJECTIVES.zh.at(-1)! + NAME_NOUNS.zh.at(-1)!);
+});
+
+it("a generated name (either spelling) is shown in the current language; a name the player wrote is shown as written", () => {
+  for (const parts of [[0, 0], [5, 17], [23, 23]] as const) {
+    const zh = nameOf(parts, "zh");
+    const en = nameOf(parts, "en");
+    for (const stored of [zh, en, ` ${en} `]) {
+      expect(parseGeneratedName(stored)).toEqual(parts);
+      expect(displayName(stored, "zh")).toBe(zh);
+      expect(displayName(stored, "en")).toBe(en);
+    }
+  }
+  expect(displayName("困困松果", "en")).toBe("Sleepy Pine");
+  expect(displayName("Sleepy Pine", "zh")).toBe("困困松果");
+  for (const own of ["海边的猫", "Sleepy", "sleepy pine", "Sleepy  Pine x", "困困"]) {
+    expect(parseGeneratedName(own)).toBeNull();
+    expect(displayName(own, "zh")).toBe(own);
+    expect(displayName(own, "en")).toBe(own);
+  }
 });
