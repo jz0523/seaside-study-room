@@ -40,7 +40,18 @@ export type FlowDeps = {
   seats: SeatTable;
   isStudy(seatId: string): boolean;
   writer: SaveWriter;
+  /**
+   * 真实的墙钟（缺省 Date.now）：只用来发现"页面被冻结过"（往返缓存、睡眠、浏览器冻结后台标签页）。不能用游戏时钟——
+   * 端到端测试用钩子把游戏时钟一下拨几十分钟（快进打卡），那不是冻结。
+   */
+  wall?: () => number;
 };
+
+/**
+ * 两次 tick / flush 之间的真实时间超过这么久 = 页面被冻结过（定时器每秒一次；Chrome 对隐藏太久的标签页最多把定时器放慢到每分钟一次，
+ * 所以门槛取 8 个心跳间隔 = 2 分钟，不取 4 个 = 正好 1 分钟）。这时以 lastSeenMs 结束进行中的段，和 visibilitychange / pageshow 的先后无关。
+ */
+export const FROZEN_GAP_MS = 8 * HEARTBEAT_MS;
 
 /** 界面要显示的全部东西（只有原始值：放进 store 时逐项比较，不变就不重画）。 */
 export type FlowView = {
@@ -79,6 +90,8 @@ export class FocusFlow {
   /** 这次休息从什么时候开始（结束一段专注的时刻）；这次打开页面还没专注过时 null（不提醒"该回来了"）。 */
   private restSinceMs: number | null = null;
   private lastBeatMs = 0;
+  /** 上一次 tick / flush / 开始专注的真实时刻（deps.wall）；null = 还没有过。 */
+  private lastAliveWall: number | null = null;
   private readonly stamped = new Set<string>();
   private stampSeq = 0;
   private toastSeq = 0;
@@ -244,8 +257,13 @@ export class FocusFlow {
     this.pomoShown = 0;
     this.restSinceMs = null;
     this.lastBeatMs = now;
+    this.lastAliveWall = this.wall();
     this.emit();
     return true;
+  }
+
+  private wall(): number {
+    return (this.deps.wall ?? Date.now)();
   }
 
   /** 专注卡片"跳过"：照样进入专注，只是不写内容（规格 3.1 第 3 条）。 */
@@ -320,7 +338,17 @@ export class FocusFlow {
   tick(): void {
     const { now: clock, cal, seats } = this.deps;
     const now = clock();
-    let changed = seats.expire(now).length > 0;
+    const wall = this.wall();
+    const frozen = this.lastAliveWall !== null && wall - this.lastAliveWall > FROZEN_GAP_MS;
+    this.lastAliveWall = wall;
+    // 兜底（M5 合并前审查）：页面被冻结过——以最后在线的时刻结束这一段，离开的时间不算（和关页面再打开一样）。
+    // 正常情况下往返缓存由 main.ts 的 pageshow 先处理（resumeAfterCache）；这里不依赖事件的先后
+    let changed = false;
+    if (this.save_.activeSession && frozen) {
+      this.endAtLastSeen();
+      changed = true;
+    }
+    if (seats.expire(now).length > 0) changed = true;
     const a = this.save_.activeSession;
     const mode = this.save_.settings.pomodoro;
     if (a) {
@@ -368,6 +396,7 @@ export class FocusFlow {
   /** 关页面 / 切到后台：心跳一次并立刻写盘（下次打开时 recoverOnLoad 以这个时刻补记）。 */
   flush(): void {
     const now = this.deps.now();
+    this.lastAliveWall = this.wall();
     const a = this.save_.activeSession;
     if (a) {
       // 和 tick 同一条边界（M4 合并前审查）："还在吗"已经超时（例如合盖睡了几小时、醒来还没轮到 tick 就关页面）→ 以弹窗时刻结束这一段；
@@ -390,15 +419,21 @@ export class FocusFlow {
    * 关掉卡片 / 询问 / "还在吗"，起身（学习座位照常保留 15 分钟）。没有进行中的段时什么都不做。返回有没有结束一段。
    */
   resumeAfterCache(): boolean {
+    this.lastAliveWall = this.wall();
+    if (!this.save_.activeSession) return false;
+    this.endAtLastSeen();
+    this.emit();
+    return true;
+  }
+
+  /** 以 lastSeenMs 结束进行中的段（endReason "close"），关掉卡片 / 询问 / "还在吗"，起身。 */
+  private endAtLastSeen(): void {
     const a = this.save_.activeSession;
-    if (!a) return false;
-    const now = this.deps.now();
-    this.ended(endFocus(this.save_, a.lastSeenMs, "close", this.deps.cal), now);
+    if (!a) return;
+    this.ended(endFocus(this.save_, a.lastSeenMs, "close", this.deps.cal), this.deps.now());
     this.panel = null;
     this.doneTaskId = null;
     this.deps.player.stand();
-    this.emit();
-    return true;
   }
 
   /** "还在吗"超时：以弹窗时刻结束这一段，起身，提示。 */

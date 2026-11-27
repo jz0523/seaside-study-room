@@ -624,6 +624,69 @@ async function stepTeaSpot(c) {
   }
 }
 
+// 坐着（第一人称）时视线跟着鼠标走（M5 合并前，项目所有者实测发现原来是"抓着画面拖"、方向反了）：真实拖拽，读真实相机的朝向
+// （__state().cam.dir / right 取自相机的 matrixWorld，不是从 rig 的 yaw 推出来的）。往右拖 → 新的视线在拖之前的屏幕右方那一侧；往下拖 → 视线往下。
+async function checkSeatedLookFollowsMouse(c) {
+  let start = null;
+  for (const [x, y] of [[640, 360], [640, 300], [520, 360], [760, 360], [640, 420]]) {
+    if (await c.reachable(x, y)) {
+      start = [x, y];
+      break;
+    }
+  }
+  if (!start) throw new Abort("no canvas point in the middle of the screen to drag on while seated");
+  const [x, y] = start;
+  const DX = 120;
+  const DY = 80;
+  // 拖完之后等真实相机跟上镜头的 yaw / pitch（入座专注时限到 30 fps：有的 rAF 不画，按帧数等不一定等到了那一帧；最多 2 s）
+  const settle = () =>
+    c.page
+      .waitForFunction(
+        () => {
+          const s = window.__state();
+          const want = Math.sin(s.cam.pitch);
+          const h = Math.cos(s.cam.pitch);
+          return Math.abs(s.cam.dir.y - want) < 1e-3 && Math.abs(s.cam.dir.x - Math.sin(s.camYaw) * h) < 1e-3 && Math.abs(s.cam.dir.z - Math.cos(s.camYaw) * h) < 1e-3;
+        },
+        null,
+        { polling: "raf", timeout: 2000 },
+      )
+      .catch(() => {});
+  const hz = (v) => {
+    const n = Math.hypot(v.x, v.z) || 1;
+    return { x: v.x / n, z: v.z / n };
+  };
+  const a = await c.state();
+  const right0 = hz(a.cam.right);
+  const fwd0 = hz(a.cam.dir);
+  await c.drag(x, y, x + DX, y);
+  await c.frames(3);
+  await settle();
+  const b = await c.state();
+  const f1 = hz(b.cam.dir);
+  const side = f1.x * right0.x + f1.z * right0.z; // 新视线在原来屏幕右方上的分量
+  const turned = Math.atan2(side, f1.x * fwd0.x + f1.z * fwd0.z);
+  const want = DX * DRAG_RAD_PER_PX;
+  check(b.phase === "seated" && side > 0 && Math.abs(turned - want) <= want * 0.15, `seated, dragging ${DX} px right turns the real camera right by ${f2(turned)} rad (expected +${f2(want)} ±15%; the view's sideways part along the old screen right: ${f2(side)})`);
+  await c.drag(x + DX, y, x, y);
+  await c.frames(3);
+  await settle();
+  const back = await c.state();
+  check(Math.abs(adiff(back.camYaw, a.camYaw)) < 0.02, `dragging back left turns it back (yaw off by ${f2(adiff(back.camYaw, a.camYaw))} rad)`);
+  await c.drag(x, y, x, y + DY);
+  await c.frames(3);
+  await settle();
+  const d = await c.state();
+  const wantDown = DY * DRAG_RAD_PER_PX;
+  const dropped = Math.asin(Math.max(-1, Math.min(1, back.cam.dir.y))) - Math.asin(Math.max(-1, Math.min(1, d.cam.dir.y)));
+  check(d.cam.dir.y < back.cam.dir.y && d.cam.pitch < back.cam.pitch && Math.abs(dropped - wantDown) <= wantDown * 0.15, `seated, dragging ${DY} px down makes the real camera look down by ${f2(dropped)} rad (expected ${f2(wantDown)} ±15%; dir.y ${f2(back.cam.dir.y)} -> ${f2(d.cam.dir.y)}; rig pitch ${f2(back.cam.pitch)} -> ${f2(d.cam.pitch)})`);
+  await c.drag(x, y + DY, x, y);
+  await c.frames(3);
+  await settle();
+  const e = await c.state();
+  check(Math.abs(e.cam.pitch - a.cam.pitch) < 0.02 && e.phase === "seated", `dragging back up restores the pitch (${f2(e.cam.pitch)} vs ${f2(a.cam.pitch)}), still seated`);
+}
+
 async function stepSeated(c) {
   const seat = c.chosenSeat;
   let a = await c.state();
@@ -635,6 +698,7 @@ async function stepSeated(c) {
   await c.page.keyboard.press("KeyV");
   check((await c.state()).mode === "first", "V switches back to first person");
   await c.page.waitForTimeout(400);
+  await checkSeatedLookFollowsMouse(c);
   // M5 批次 B：坐着点一个空座位现在会起身走过去（和点茶水台一样，见 "Switching seats while focusing" 那一页）；
   // 这里留下的负例：坐着点别人（NPC）坐着 / 保留着的座位，什么都不做
   const findOther = async () => {
@@ -1673,6 +1737,15 @@ async function stepQuality(c) {
   await c.page.evaluate(() => window.__qualityFake(true));
   // 60 fps 稳定：不换
   check((await feedQ(c, 16.7, 600)).length === 0, "10 s at a steady 60 fps: no change");
+  // 浏览器把 rAF 限到 30 fps（Chrome 省电模式；M5 合并前审查 Important 4）：恒定 33.3 ms 的帧。降一档也不会变快 → 冷却结束就退回 high，之后不再降
+  const p30 = await feedQ(c, 1000 / 30, 900);
+  const q30 = await quality(c);
+  check(p30.length <= 2 && (p30.length === 0 || (p30[0].to === "medium" && p30[1]?.to === "high")) && q30.tier === "high", `30 s of a browser-capped 30 fps: at most one brief drop, then back to high (${p30.map((x) => `${x.to} at ${Math.round(x.frame * 33.3)} ms`).join(", ") || "no change"}; tier ${q30.tier})`);
+  const p30b = await feedQ(c, 1000 / 30, 1800);
+  check(p30b.length === 0 && (await quality(c)).tier === "high" && (await quality(c)).controller.holdMs !== null, `another 60 s at 30 fps: no more drops, stays on high (${JSON.stringify(p30b)}, hold ${(await quality(c)).controller.holdMs})`);
+  check(q30.controller.drops.high === 0, `the useless drop does not count towards the back-off (drops ${JSON.stringify(q30.controller.drops)})`);
+  // 回到 60 fps（解除上面的停止降档）：下面的 25 ms 那一条要从低于 25 ms 的平滑值出发（从 33 ms 往下逼近 25 ms 时平滑值一直略高于 25 ms，算卡）
+  check((await feedQ(c, 16.7, 120)).length === 0 && (await quality(c)).controller.holdMs === null, "back at 60 fps: no change, and auto drops are allowed again");
   // 25 ms 的帧不算"比 25 ms 慢"、单帧卡顿不算
   check((await feedQ(c, 25, 400)).length === 0, "10 s of 25 ms frames: no change (the limit is slower than 25 ms)");
   await feedQ(c, 16.7, 60);
@@ -1687,13 +1760,14 @@ async function stepQuality(c) {
   check(q1.tier === "medium" && Math.abs(q1.pixelRatio - 0.85) < 1e-9 && q1.bufferWidth === Math.round(W * 0.85) && q1.bufferHeight === Math.round(H * 0.85), `medium: pixel ratio ${q1.pixelRatio}, buffer ${q1.bufferWidth}x${q1.bufferHeight}`);
   const o1 = await outlinesFollowDistance(c, 10);
   check(q1.crowd.detail.outlineM === 10 && q1.crowd.detail.animEvery === 3 && o1.ok, `medium: NPCs beyond 10 m lose their outline, the rest keep it (${o1.figs.map((f) => `${f.id} ${f.outline ? "outline" : "none"}`).join(", ")})`);
-  // 冷却：还在卡，但换档后 5 s 内不再换；5 s 一到 → 低
-  const d2 = await feedQ(c, 40, 200);
-  const t2 = d2[0] ? 4000 + d2[0].frame * 40 : null;
-  check(d2.length === 1 && d2[0].to === "low" && t2 - t1 >= 5000 && t2 - t1 < 5200, `still stuttering: the next drop (to low) waits for the 5 s cooldown (${t2 - t1} ms after the first)`);
+  // 冷却：降档真的让帧变快了（40 → 34 ms），但还在卡：换档后 5 s 内不换也不累计，冷却结束后再连续卡 3 s → 低
+  // （M5 合并前审查：冷却期内不累计；降档后帧没变快的情况见上面的 30 fps，会退回原来那一档）
+  const d2 = await feedQ(c, 34, 300);
+  const t2 = d2[0] ? 4000 + d2[0].frame * 34 : null;
+  check(d2.length === 1 && d2[0].to === "low" && t2 - t1 >= 8000 && t2 - t1 < 8300, `still stuttering (faster after the drop): the next drop (to low) comes after the 5 s cooldown plus 3 s (${t2 - t1} ms after the first)`);
   const q2 = await quality(c);
   check(q2.tier === "low" && Math.abs(q2.pixelRatio - 0.7) < 1e-9 && q2.bufferWidth === Math.round(W * 0.7), `low: pixel ratio ${q2.pixelRatio}, buffer ${q2.bufferWidth}x${q2.bufferHeight}`);
-  check((await feedQ(c, 40, 200)).length === 0 && (await quality(c)).tier === "low", "stuttering on low stays on low (nothing below it)");
+  check((await feedQ(c, 29, 300)).length === 0 && (await quality(c)).tier === "low", "stuttering on low (faster again, 29 ms) stays on low (nothing below it)");
   // 入座专注的 30 fps 限帧不算卡顿
   check((await feedQ(c, 33.3, 300, true)).length === 0, "10 s at the 30 fps focus cap: no change (the cap is not stutter)");
   // 回升：按时到的帧连续 20 s → 升一档；从 high 掉下来过一次，再升回 high 也是 20 s
@@ -1716,7 +1790,8 @@ async function stepQuality(c) {
   // 冻结（截图 / gate）固定在 high
   const frozen = await c.page.evaluate(() => {
     window.__qualityFake(true);
-    window.__qualityFeed(40, 100);
+    // 8 s：刚升回 high 还在冷却里（冷却期内不累计），冷却结束后再卡 3 s 才掉到 medium（原来喂 4 s：冷却期内也累计）
+    window.__qualityFeed(40, 200);
     const before = window.__quality().tier;
     window.__shot("library-overview");
     const q = window.__quality();
@@ -1787,26 +1862,74 @@ async function stepSwitchSeat(c) {
 
 // 离开去的页面（data: 网址：不向本站要 favicon，不会留下一条 404）
 const AWAY = "data:text/html,<p>away</p>";
+/** 往返缓存那一步离开多久（真实时间）：要超过 15 s 的心跳间隔。 */
+const AWAY_MS = 20_000;
 // 往返缓存（bfcache）：导航到别的页面再"后退"，页面从缓存里恢复（pageshow 的 persisted = true）——离开的时间不能算进专注
 /**
  * 离开到 AWAY、（期间 whileAway()）、再"后退"。返回 restored = 页面是不是从缓存里恢复的（不是 = 重新加载了：Chrome 不保证每次都缓存，
  * 例如内存紧张时把它赶出去），以及没缓存时 Chrome 给的原因（notRestoredReasons）。
  */
-async function leaveAndBack(c, whileAway = async () => {}) {
-  await c.page.evaluate(() => {
+/** 离开之前在页面里挂上记录器：pageshow 的 persisted，以及 pagehide / visibilitychange / pageshow 的先后顺序（M5 合并前审查要看恢复时谁先到）。 */
+const markBeforeLeaving = (c) =>
+  c.page.evaluate(() => {
     window.__bfMarker = 1;
     window.__bfShows = [];
-    window.addEventListener("pageshow", (e) => window.__bfShows.push(e.persisted));
+    window.__bfEvents = [];
+    window.addEventListener("pageshow", (e) => {
+      window.__bfShows.push(e.persisted);
+      window.__bfEvents.push(`pageshow(persisted=${e.persisted})`);
+    });
+    window.addEventListener("pagehide", (e) => window.__bfEvents.push(`pagehide(persisted=${e.persisted})`));
+    document.addEventListener("visibilitychange", () => window.__bfEvents.push(`visibilitychange(${document.visibilityState})`));
   });
+
+async function leaveAndBack(c, whileAway = async () => {}) {
+  await markBeforeLeaving(c);
   await c.page.goto(AWAY);
   await whileAway();
   await c.page.goBack({ waitUntil: "commit" }); // 从缓存恢复时没有 load 事件
   await c.page.waitForFunction(() => (Array.isArray(window.__bfShows) && window.__bfShows.length > 0) || (window.__ready !== undefined && window.__bfMarker === undefined), null, { timeout: 20000 });
-  const r = await c.page.evaluate(() => ({ marker: window.__bfMarker ?? null, shows: window.__bfShows ?? null }));
-  if (r.marker === 1 && r.shows?.at(-1) === true) return { restored: true, shows: r.shows, reasons: null };
+  const r = await c.page.evaluate(() => ({ marker: window.__bfMarker ?? null, shows: window.__bfShows ?? null, events: window.__bfEvents ?? null }));
+  if (r.marker === 1 && r.shows?.at(-1) === true) return { restored: true, shows: r.shows, events: r.events, reasons: null };
   await c.page.evaluate(() => window.__ready);
   const reasons = await c.page.evaluate(() => JSON.stringify(performance.getEntriesByType("navigation")[0]?.notRestoredReasons ?? null));
-  return { restored: false, shows: r.shows, reasons };
+  return { restored: false, shows: r.shows, events: r.events, reasons };
+}
+
+/**
+ * 离开、（期间 whileAway()）、后退，等页面安定下来：kind = "reloaded"（从缓存恢复后页面自己 location.reload() 了：导航类型 reload）、
+ * "restored"（从缓存恢复、没有重新加载：等 2 s 记号还在）、"fresh"（Chrome 没用缓存，按后退重新加载了：导航类型 back_forward）。
+ * 重新加载时页面会被换掉，期间 evaluate 可能抛"执行上下文没了"：每 100 ms 重试。
+ */
+async function leaveAndSettle(c, whileAway) {
+  await markBeforeLeaving(c);
+  await c.page.goto(AWAY);
+  await whileAway();
+  await c.page.goBack({ waitUntil: "commit" });
+  const t0 = Date.now();
+  let seenRestore = null;
+  while (Date.now() - t0 < 25000) {
+    try {
+      const r = await c.page.evaluate(() => ({
+        marker: window.__bfMarker ?? null,
+        shows: window.__bfShows ?? null,
+        events: window.__bfEvents ?? null,
+        ready: window.__ready !== undefined,
+        nav: performance.getEntriesByType("navigation")[0]?.type ?? null,
+      }));
+      if (r.marker === 1 && r.shows?.length) {
+        seenRestore ??= { at: Date.now(), events: r.events };
+        if (Date.now() - seenRestore.at > 2000) return { kind: "restored", events: r.events };
+      } else if (r.marker === null && r.ready) {
+        await c.page.evaluate(() => window.__ready);
+        return { kind: r.nav === "reload" ? "reloaded" : "fresh", nav: r.nav, events: seenRestore?.events ?? null };
+      }
+    } catch {
+      /* 页面正在换：再等 */
+    }
+    await sleep(100);
+  }
+  throw new Abort("the page neither stayed restored nor finished reloading within 25 s of going back");
 }
 
 async function stepBfcache(c, url) {
@@ -1822,7 +1945,10 @@ async function stepBfcache(c, url) {
     await startFromCard(c, "缓存");
     await c.advance(MIN);
     leftAt = await c.page.evaluate(() => window.__now());
-    const r = await leaveAndBack(c, () => sleep(3000)); // 离开 3 s（真实时间：游戏时钟跟着墙钟走）
+    // 离开 20 s（真实时间：游戏时钟跟着墙钟走）：超过 15 s 的心跳间隔——恢复时 visibilitychange 若先于 pageshow 到、而页面在那时 tick，
+    // 心跳会被推到"现在"，这一段就以回来的时刻结束（M5 合并前审查的 Critical；原来只离开 3 s，测不到）
+    const r = await leaveAndBack(c, () => sleep(AWAY_MS));
+    console.log(`  info attempt ${attempt}: events in the page while leaving and coming back: ${(r.events ?? []).join(" > ")}`);
     if (r.restored) got = r;
     else {
       console.log(`  info attempt ${attempt}: going back reloaded the page instead of restoring it (notRestoredReasons ${r.reasons})`);
@@ -1836,35 +1962,76 @@ async function stepBfcache(c, url) {
   const sv = await c.save();
   const last = sv.sessions.at(-1);
   check(sv.activeSession === null && last?.endReason === "close", `the open session is ended on return with endReason close (${last?.endReason})`);
-  check(last && last.endMs - leftAt < 1000 && backAt - last.endMs >= 2500, `it ends at the moment of leaving, not on return: ${last ? last.endMs - leftAt : "?"} ms after leaving, ${last ? backAt - last.endMs : "?"} ms before coming back`);
+  check(last && last.endMs - leftAt < 1000 && backAt - last.endMs >= AWAY_MS - 1000, `it ends at the moment of leaving, not on return: ${last ? last.endMs - leftAt : "?"} ms after leaving, ${last ? backAt - last.endMs : "?"} ms before coming back (away ${AWAY_MS} ms)`);
   await c.sampleUntil((x) => x.phase === "free", { stepMs: 50, limitMs: 15000 });
   check(!(await c.visible("focus-hud")) && !(await c.visible("other-tab-notice")), "the player has stood up, no focus timer, no other-tab notice (nobody else wrote the save)");
-  // 离开的时候别的页面写了存档（另一个标签页；缓存里的页面收不到 storage 事件）：回来时提示"已在别的标签页打开"
-  let shown = null;
-  for (let attempt = 1; attempt <= 3 && shown === null; attempt++) {
-    const r = await leaveAndBack(c, async () => {
+  // 离开的时候另一个标签页（真的打开这个应用）学了一段（缓存里的页面收不到 storage 事件）：回来时磁盘上的存档和本页最后读到 / 写入的不同 →
+  // 页面自己重新加载、按磁盘上的新存档重来。原来这里是"提示'已在别的标签页打开'"，但随后 resumeAfterCache 把旧的内存存档整份写回去，B 的记录就丢了
+  let done = null;
+  for (let attempt = 1; attempt <= 3 && !done; attempt++) {
+    const task = `B 标签页 ${attempt}`;
+    let bSession = null;
+    const r = await leaveAndSettle(c, async () => {
       const other = await c.page.context().newPage();
       try {
-        await other.goto(url + "/assets/models/furniture.manifest.json");
-        await other.evaluate((n) => {
-          const k = "seaside-study.v1";
-          const s = JSON.parse(localStorage.getItem(k));
-          s.settings.pomodoro = n % 2 ? "50/10" : "25/5";
-          localStorage.setItem(k, JSON.stringify(s));
-        }, attempt);
+        await other.goto(url + "/?enter=1");
+        await other.evaluate(() => window.__ready);
+        const b = makeContext(other, await other.evaluate(() => window.__world()));
+        await sitAtStudySeat(b, "tab B");
+        await startFromCard(b, task);
+        await b.advance(3 * MIN); // 太短的段不记：拨 3 分钟
+        await b.el("rest").click();
+        await b.frames(2);
+        await b.el("done-no").click();
+        await b.sampleUntil((x) => x.phase === "free", { stepMs: 50, limitMs: 15000 });
+        await other.waitForTimeout(800); // 写入器 300 ms 节流
+        bSession = (await b.save()).sessions.at(-1) ?? null;
       } finally {
         await other.close();
       }
     });
-    if (!r.restored) {
-      console.log(`  info attempt ${attempt}: going back reloaded the page instead of restoring it (notRestoredReasons ${r.reasons})`);
-      continue;
-    }
-    await c.frames(3);
-    shown = await c.page.evaluate(() => document.querySelector('[data-testid="other-tab-notice"]')?.textContent ?? "");
+    console.log(`  info attempt ${attempt}: going back after tab B wrote the save: ${r.kind}${r.nav ? ` (navigation ${r.nav})` : ""}; events before that: ${(r.events ?? []).join(" > ") || "-"}`);
+    if (r.kind === "fresh") continue; // Chrome 这次没用缓存：再来一次
+    done = { kind: r.kind, task, bSession };
   }
-  const want = await c.uiText("otherTab");
-  check(shown?.includes(want) === true, `the save was written while this page was away: it says ${JSON.stringify(want)} (${JSON.stringify(shown)})`);
+  check(done?.kind === "reloaded", `the save was written by another tab while this page was in the cache: going back reloads the page (${done?.kind ?? "never restored from the cache"})`);
+  if (!done || done.kind !== "reloaded") return;
+  check(done.bSession?.endReason === "rest", `tab B recorded a session for "${done.task}" (${JSON.stringify(done.bSession)})`);
+  await c.page.waitForTimeout(1500); // 让重新加载后的页面 tick、写盘几次
+  const mem = await c.save();
+  const disk = await c.page.evaluate(() => JSON.parse(localStorage.getItem("seaside-study.v1")));
+  const has = (s) => s.sessions.some((x) => x.id === done.bSession?.id) && s.tasks.some((t) => t.text === done.task);
+  check(has(mem) && has(disk), `tab B's session and task are kept, in this page and on disk (memory ${has(mem)}, disk ${has(disk)})`);
+  check(!(await c.visible("other-tab-notice")), "after the reload there is no other-tab notice (the page now runs on the newest save)");
+}
+
+// 离开再回来之间没有任何写入时，M4 的老存档（没有 settings.quality：读进来补成 auto，不回写）不能被当成"别的标签页写过"（M5 合并前审查 Important 2：
+// 原来拿 JSON.stringify(内存存档) 和磁盘比，必然不同 → 误报）。这里放一份 M4 存档、刷新、不写盘、离开再后退：不提示、不重新加载、磁盘原样
+async function stepBfcacheOldSave(c) {
+  await c.page.evaluate(() => {
+    const k = "seaside-study.v1";
+    const s = JSON.parse(localStorage.getItem(k));
+    delete s.settings.quality;
+    s.activeSession = null;
+    localStorage.setItem(k, JSON.stringify(s));
+  });
+  await c.page.reload();
+  await c.page.evaluate(() => window.__ready);
+  await c.frames(2);
+  await c.page.waitForTimeout(2500); // 跑几次 tick：没有进行中的段，什么都不写
+  const before = await c.page.evaluate(() => localStorage.getItem("seaside-study.v1"));
+  check(!JSON.parse(before).settings.hasOwnProperty("quality") && (await c.save()).settings.quality === "auto", "an M4 save without settings.quality loads as auto and is not written back");
+  let r = null;
+  for (let attempt = 1; attempt <= 3 && r?.kind !== "restored"; attempt++) {
+    r = await leaveAndSettle(c, () => sleep(3000));
+    console.log(`  info attempt ${attempt}: going back with the M4 save: ${r.kind}; events: ${(r.events ?? []).join(" > ") || "-"}`);
+    if (r.kind === "reloaded") break; // 这就是错的：不用再试
+  }
+  check(r?.kind === "restored", `nothing was written while away: going back restores the page without reloading it (${r?.kind})`);
+  await c.frames(3);
+  check(!(await c.visible("other-tab-notice")), "and does not say the save is open in another tab");
+  const after = await c.page.evaluate(() => localStorage.getItem("seaside-study.v1"));
+  check(after === before, "the M4 save on disk is untouched");
 }
 
 // 两个标签页：另一个标签页写了存档 → 这里提示（storage 事件；自己写的不提示）
@@ -2087,14 +2254,19 @@ async function stepAudioManifest404(p, c) {
 
 async function stepAudioFiles404(p, c) {
   await c.el("enter").click();
-  // 每首音乐各试一次（7 首）、海浪一次，然后那一层停掉；不会一直重试
-  await c.page.waitForTimeout(4000);
-  const a = await audioInfo(c);
+  // 每首音乐各试一次（失败过的曲目跳过，全部失败过才停）、海浪最多试 3 次（两次之间退避 2 s、4 s：M5 合并前审查，原来一个坏文件
+  // 或一次网络抖动就永久关掉那一层），然后那一层停掉；不会一直重试。原来固定等 4 s 再数：海浪的第 3 次在约 6 s，所以改成等到各层都停了
+  const tried = (x) => Object.entries(x.layers).filter(([k]) => k !== "rain"); // 雨声默认音量 0：不加载
+  const a = await audioUntil(c, (x) => x.state === "running" && tried(x).length > 0 && tried(x).every(([, l]) => l.disabled), 15000);
   const n1 = countReq(p.requests, /\/assets\/audio\/.+\.mp3$/);
   await c.page.waitForTimeout(2000);
   const n2 = countReq(p.requests, /\/assets\/audio\/.+\.mp3$/);
+  const wanted = tried(a).map(([k]) => k);
+  // 上限：每首音乐一次 + 海浪 3 次（每次失败浏览器为一个媒体元素可能发两次请求：再乘 2）
+  const bound = 2 * (a.available.music + 3);
+  check(wanted.every((k) => a.layers[k].disabled), `every .mp3 404: each layer that was tried has given up (${JSON.stringify(a.layers)})`);
   check(a.elements.every((e) => e.paused || e.src === null), `every .mp3 404: nothing is playing (${a.elements.filter((e) => !e.paused).length} playing)`);
-  check(n1 > 0 && n2 === n1, `every .mp3 404: the files are tried and then left alone (${n1} requests, ${n2 - n1} more in the next 2 s)`);
+  check(n1 > 0 && n1 <= bound && n2 === n1, `every .mp3 404: the files are tried a bounded number of times and then left alone (${n1} requests, at most ${bound}; ${n2 - n1} more in the next 2 s)`);
   check(!(await c.visible("entry")) && (await c.visible("hint")), "every .mp3 404: the page enters normally");
   await checkFocusWorks(c, "every .mp3 404");
   await standIfSeated(c);
@@ -2179,6 +2351,34 @@ async function stepSubpath(c, server) {
   // 子路径不带结尾斜杠：服务器 301 到带斜杠的地址，页面照常打开
   const r = await fetch(server.origin + SUB_BASE.slice(0, -1), { redirect: "manual" });
   check(r.status === 301 && r.headers.get("location") === SUB_BASE, `${SUB_BASE.slice(0, -1)} redirects to ${SUB_BASE} (${r.status} -> ${r.headers.get("location")})`);
+  await checkServerEdges(server);
+}
+
+// 静态服务器的两个边角（M5 合并前审查 M7 / M8）：首大于尾的 Range（bytes=5-2）忽略、回整个文件 200；客户端读到一半断开，服务器上的读流跟着关掉
+async function checkServerEdges(server) {
+  // 最大的那个 GLB：比套接字缓冲大得多，读到第一块就断开时服务器那边一定还没读完
+  const models = path.join(ROOT, "dist", "assets", "models");
+  const glb = fs
+    .readdirSync(models)
+    .filter((f) => f.endsWith(".glb"))
+    .sort((a, b) => fs.statSync(path.join(models, b)).size - fs.statSync(path.join(models, a)).size)[0];
+  const rel = `assets/models/${glb}`;
+  const size = fs.statSync(path.join(ROOT, "dist", rel)).size;
+  const url = server.origin + SUB_BASE + rel;
+  const bad = await fetch(url, { headers: { range: "bytes=5-2" } });
+  const body = await bad.arrayBuffer();
+  check(bad.status === 200 && body.byteLength === size, `a range whose first byte is after its last (bytes=5-2) is ignored: 200 with the whole file (${bad.status}, ${body.byteLength} of ${size} bytes)`);
+  const ok = await fetch(url, { headers: { range: "bytes=2-5" } });
+  check(ok.status === 206 && (await ok.arrayBuffer()).byteLength === 4, `a normal range still gets 206 (${ok.status})`);
+  const ac = new AbortController();
+  const res = await fetch(url, { signal: ac.signal });
+  const reader = res.body.getReader();
+  await reader.read(); // 读到第一块就断开
+  ac.abort();
+  await reader.cancel().catch(() => {});
+  const t0 = Date.now();
+  while (server.openStreams(rel) > 0 && Date.now() - t0 < 3000) await sleep(50);
+  check(server.openStreams(rel) === 0, `a client that disconnects mid-file leaves no open read stream on the server (${server.openStreams(rel)} open after ${Date.now() - t0} ms; file ${(size / MB).toFixed(1)} MB)`);
 }
 
 // ───────────────────────── 主流程 ─────────────────────────
@@ -2416,8 +2616,9 @@ try {
       try {
         pageErrors = p.errors;
         const c = makeContext(p.page, await p.page.evaluate(() => window.__world()));
-        await runStep(c, "Back/forward cache: the time away is not counted", (c) => stepBfcache(c, server.url));
+        await runStep(c, "Back/forward cache: the time away (20 s) is not counted; a second tab's records survive going back", (c) => stepBfcache(c, server.url));
         await runStep(c, "A second tab writes the save: this one says so", (c) => stepOtherTab(c, server.url));
+        await runStep(c, "Back/forward cache with an M4 save that was never written: no false other-tab notice", stepBfcacheOldSave);
         check(p.errors.length === 0, `no page errors or console errors/warnings on the bfcache page (${p.errors.join(" | ")})`);
       } finally {
         await p.browser.close();

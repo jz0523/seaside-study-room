@@ -20,7 +20,10 @@
  *   顺：平滑间隔 ≤ 目标 × SMOOTH_RATIO（平时 20 ms：60 Hz 的屏上一帧都没掉），连续 RISE_FOR_MS → 升一档。
  *       计划原文是"帧时间 < 12 ms"：requestAnimationFrame 的间隔被垂直同步卡在刷新周期上（60 Hz 的屏上永远 ≈ 16.7 ms），量不到 12 ms，
  *       GPU 计时（EXT_disjoint_timer_query）在 Chrome 里默认关着，所以"顺"改成"每一帧都按时到"。
- *   冷却：换档之后 COOLDOWN_MS 内不再换（新像素比下的头几帧不算数，也不会来回抖）。
+ *   冷却：换档之后 COOLDOWN_MS 内不再换，也不累计卡 / 顺（新像素比下的头几帧不算数，也不会来回抖）；平滑值照常更新。
+ *   降档没用：降档后冷却结束时，平滑间隔和降档前相差不到 SAME_RATIO（约 10 %）——帧没变快，瓶颈不在渲染（例如 Chrome 省电模式
+ *         把 rAF 限到 30 fps，间隔恒为 33.3 ms）——退回原来那一档，并且停止自动降档（hold），直到目标间隔变了（开始 / 结束限帧、改设置）
+ *         或者平滑间隔离当时的值超过 HOLD_RELEASE_RATIO（约 15 %）。没有这一条，30 fps 的浏览器会一路降到 low 且永不回升。
  *   退避：从某一档掉下来过 n 次，再升回这一档要连续顺 RISE_FOR_MS × 2^(n−1)（最多 RISE_MAX_MS）——不然"顺 20 s → 升档 → 卡 3 s → 降档"
  *         会每 23 s 卡一次。
  *   不算的帧：间隔 > GAP_MS（标签页刚从后台回来的第一帧、窗口拖动、断点）整帧跳过；目标间隔变了（开始 / 结束限帧）时平滑值和计数重来。
@@ -67,6 +70,10 @@ export const ADAPT = {
   cooldownMs: 5000,
   smoothMs: 300,
   gapMs: 250,
+  /** 降档后冷却结束时，平滑间隔和降档前相差不到这个比例 = 降档没用（瓶颈不在渲染）。 */
+  sameRatio: 0.1,
+  /** 降档没用之后，平滑间隔离当时的值超过这个比例才重新允许自动降档。 */
+  holdReleaseRatio: 0.15,
 } as const;
 
 export type QualityController = {
@@ -81,7 +88,18 @@ export type QualityController = {
    */
   observe(intervalMs: number, capped: boolean): QualityTier | null;
   /** 调试 / 测试：内部状态。 */
-  info(): { tier: QualityTier; setting: QualitySetting; smoothedMs: number; slowMs: number; fastMs: number; sinceChangeMs: number; needRiseMs: number; drops: Record<QualityTier, number> };
+  info(): {
+    tier: QualityTier;
+    setting: QualitySetting;
+    smoothedMs: number;
+    slowMs: number;
+    fastMs: number;
+    sinceChangeMs: number;
+    needRiseMs: number;
+    drops: Record<QualityTier, number>;
+    /** 降档没用之后停止自动降档时记下的平滑间隔（null = 没停）。 */
+    holdMs: number | null;
+  };
 };
 
 export function createQualityController(setting: QualitySetting = "auto", start: QualityTier = "high"): QualityController {
@@ -93,10 +111,16 @@ export function createQualityController(setting: QualitySetting = "auto", start:
   let fast = 0;
   let since = Infinity; // 开局没有冷却
   const drops: Record<QualityTier, number> = { high: 0, medium: 0, low: 0 };
+  /** 刚降过一档：从哪一档降下来的、降档那一刻的平滑间隔。冷却结束时拿来比较（降档到底有没有让帧变快）。 */
+  let check: { from: QualityTier; ema: number } | null = null;
+  /** 降档没用（瓶颈不在渲染，例如浏览器把 rAF 限到 30 fps）时记下当时的平滑间隔：在它附近不再自动降档。 */
+  let hold: number | null = null;
   const reset = (target: number) => {
     ema = target;
     slow = 0;
     fast = 0;
+    check = null;
+    hold = null;
   };
   const up = (t: QualityTier): QualityTier | null => (t === "low" ? "medium" : t === "medium" ? "high" : null);
   const down = (t: QualityTier): QualityTier | null => (t === "high" ? "medium" : t === "medium" ? "low" : null);
@@ -139,6 +163,23 @@ export function createQualityController(setting: QualitySetting = "auto", start:
       }
       ema += (intervalMs - ema) * Math.min(1, intervalMs / ADAPT.smoothMs);
       since += intervalMs;
+      // 冷却期内只更新平滑值，不累计卡 / 顺（新像素比下的头几帧不算数）
+      if (since < ADAPT.cooldownMs) return null;
+      if (check) {
+        // 降档后冷却结束：平滑间隔和降档前差不到 sameRatio，说明降档没让帧变快（瓶颈不在渲染）→ 退回原来那一档，
+        // 并且在这个间隔附近不再自动降档（hold），直到目标间隔变了或者间隔明显变了
+        const c = check;
+        check = null;
+        if (Math.abs(ema - c.ema) < c.ema * ADAPT.sameRatio) {
+          drops[c.from] = Math.max(0, drops[c.from] - 1); // 这次不算"从这一档掉下来过"（不加退避）
+          hold = ema;
+          return change(c.from);
+        }
+      }
+      if (hold !== null && Math.abs(ema - hold) > hold * ADAPT.holdReleaseRatio) {
+        hold = null;
+        slow = 0; // 新情况从头算 3 s
+      }
       if (ema > target * ADAPT.slowRatio) {
         slow += intervalMs;
         fast = 0;
@@ -149,16 +190,16 @@ export function createQualityController(setting: QualitySetting = "auto", start:
         slow = 0;
         fast = 0;
       }
-      if (since < ADAPT.cooldownMs) return null;
-      if (slow >= ADAPT.slowForMs) {
+      if (slow >= ADAPT.slowForMs && hold === null) {
         const d = down(tier);
         if (!d) return null;
         drops[tier]++;
+        check = { from: tier, ema };
         return change(d);
       }
       if (fast >= needRise()) return change(up(tier)!);
       return null;
     },
-    info: () => ({ tier, setting: mode, smoothedMs: ema, slowMs: slow, fastMs: fast, sinceChangeMs: since, needRiseMs: needRise(), drops: { ...drops } }),
+    info: () => ({ tier, setting: mode, smoothedMs: ema, slowMs: slow, fastMs: fast, sinceChangeMs: since, needRiseMs: needRise(), drops: { ...drops }, holdMs: hold }),
   };
 }

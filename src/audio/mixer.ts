@@ -12,9 +12,11 @@
  * 时刻都由 plan.ts 的纯函数算，这里每 CHECK_MS 读一次 currentTime / duration 和玩家位置（不每帧）。
  * 音量为 0 的层暂停元素、不加载（雨声默认 0：默认不下载雨声）。标签页隐藏时照常播放。
  * 任何失败（没有 AudioContext、清单或文件取不到、play() 被拒）都静默，控制台最多一条 warning；play() 因为没有用户手势被拒时等下一次点击 / 按键再试。
+ * 文件出错：音乐跳过失败过的曲目（全部失败过才停这一层），海浪 / 雨声退避重试最多 3 次；元素真的播起来时计数清零（plan.ts 的 nextPlayable / loopRetryMs）。
+ * AudioContext 被浏览器挂起（statechange、pageshow、回到前台时发现）：resume，不行就等下一次手势。
  */
 import { type Room, type RoomId, type Vec2 } from "../layout";
-import { CHECK_MS, LOOP_FADE_S, MUSIC_FADE_S, ROOM_FADE_S, WAVES_BY_ROOM, createPlaylist, equalPowerCurve, seamStep, trackRoom, volumeGain } from "./plan";
+import { CHECK_MS, LOOP_FADE_S, LOOP_MAX_TRIES, MUSIC_FADE_S, ROOM_FADE_S, WAVES_BY_ROOM, createPlaylist, equalPowerFrom, loopRetryMs, nextPlayable, seamStep, trackRoom, volumeGain } from "./plan";
 import { createSfxBank, type SfxBank, type SfxInfo } from "./sfx";
 
 export type Volumes = { music: number; waves: number; rain: number };
@@ -41,6 +43,8 @@ export type MixerDeps = {
   random?: () => number;
 };
 
+/** 一层的出错状态：disabled = 关掉了（音乐：全部曲目都失败过；循环层：连续失败 3 次）；errors = 循环层连续失败的次数；failed = 音乐失败过的曲目数。 */
+export type LayerStatus = { disabled: boolean; errors: number; failed: number };
 export type AudioElementInfo = { layer: LayerName; deck: 0 | 1; active: boolean; src: string | null; paused: boolean; time: number; duration: number | null; gain: number };
 export type AudioInfo = {
   /** idle = 还没进入；waiting = 进入了、等第一次用户手势（?enter=1 自动进入时）；loading = 在读清单；running；failed = 不可用（静默）。 */
@@ -59,6 +63,8 @@ export type AudioInfo = {
   filterHz: number;
   filterValue: number;
   elements: AudioElementInfo[];
+  /** 建好了的层（清单里有文件的）各自的出错状态。 */
+  layers: Partial<Record<LayerName, LayerStatus>>;
   sfx: SfxInfo | null;
   warnings: number;
 };
@@ -85,16 +91,35 @@ function setNow(p: AudioParam, v: number): void {
   p.value = v;
 }
 
-/** 等功率淡入 / 淡出 fadeS 秒。 */
+/**
+ * 等功率淡入 / 淡出 fadeS 秒，从 gain 此刻的值出发（M5 合并前审查：原来淡出曲线固定从 1 开始，deck 还在起始淡入中途时会跳一下）。
+ * 读 .value 拿到的是正在走的自动化此刻的值；先 setValueAtTime 钉住它，再接曲线。
+ */
 function curve(ctx: AudioContext, p: AudioParam, dir: "in" | "out", fadeS: number): void {
   const t = ctx.currentTime;
+  const cur = p.value;
   p.cancelScheduledValues(0);
   try {
-    p.setValueCurveAtTime(equalPowerCurve(dir), t, Math.max(0.01, fadeS));
+    p.setValueAtTime(cur, t);
+    p.setValueCurveAtTime(equalPowerFrom(dir, cur), t, Math.max(0.01, fadeS));
   } catch {
+    p.cancelScheduledValues(0);
     p.value = dir === "in" ? 1 : 0;
   }
 }
+
+/** 音量调到 0 之后，音量节点的 gain 降到这个值以下才暂停元素（立刻暂停会在声音还没降下去时"啪"一下）。 */
+const PAUSE_BELOW_GAIN = 1e-3;
+
+type LayerEnv = {
+  play(el: HTMLAudioElement): void;
+  warn(msg: string): void;
+  onStart(url: string): void;
+  /** true = 循环层（海浪、雨声：一个文件，出错后退避重试 LOOP_MAX_TRIES 次）；false = 音乐（失败过的曲目跳过）。 */
+  loop: boolean;
+  /** 全部候选文件（音乐：全部曲目）。 */
+  urls: readonly string[];
+};
 
 /** 一层（音乐 / 海浪 / 雨声）：两个 deck 轮流，接缝处交叉。 */
 class Layer {
@@ -103,18 +128,24 @@ class Layer {
   wanted = false;
   disabled = false;
   private fading = false;
-  private fadeEndMs = 0;
+  /** 交叉淡化在 AudioContext 的时间轴上哪一刻结束（秒；gain 的自动化走的是 ctx.currentTime，不是 performance.now）。 */
+  private fadeEndCtx = 0;
   private primed = false;
+  /** 循环层连续失败的次数（元素真的开始播放时清零）。 */
   private errors = 0;
+  /** 循环层：失败后这一刻（performance.now）之前不再试。 */
+  private retryAtMs = 0;
+  /** 音乐：失败过的文件（真的播起来了就拿掉）。 */
+  private readonly failed = new Set<string>();
 
   constructor(
     readonly name: LayerName,
     private readonly ctx: AudioContext,
-    out: AudioNode,
+    private readonly out: GainNode,
     private readonly fadeS: number,
     /** 下一个要播的文件（音乐：播放列表的下一首；循环层：同一个文件）。null = 没有可播的。 */
     private readonly nextUrl: () => string | null,
-    private readonly env: { play(el: HTMLAudioElement): void; warn(msg: string): void; maxErrors: number; onStart(url: string): void },
+    private readonly env: LayerEnv,
   ) {
     const make = (i: 0 | 1): Deck => {
       const el = document.createElement("audio");
@@ -126,9 +157,29 @@ class Layer {
       const deck: Deck = { el, gain, url: null };
       el.addEventListener("ended", () => this.onEnded(i));
       el.addEventListener("error", () => this.onError(i));
+      el.addEventListener("playing", () => this.onPlaying(i));
       return deck;
     };
     this.decks = [make(0), make(1)];
+  }
+
+  /** 下一个要试的文件：音乐跳过失败过的（全部失败过 → 关掉这一层）。 */
+  private pick(): string | null {
+    if (this.env.loop) return this.nextUrl();
+    const u = nextPlayable(this.env.urls, this.failed, this.nextUrl);
+    if (u === null && this.env.urls.length > 0 && this.env.urls.every((x) => this.failed.has(x))) this.disable();
+    return u;
+  }
+
+  private disable(): void {
+    this.disabled = true;
+    for (const x of this.decks) x.el.pause();
+  }
+
+  private onPlaying(i: 0 | 1): void {
+    this.errors = 0;
+    const u = this.decks[i].url;
+    if (u) this.failed.delete(u);
   }
 
   private load(d: Deck, url: string): void {
@@ -142,10 +193,12 @@ class Layer {
     if (this.disabled) return;
     const cur = this.decks[this.active];
     if (!this.wanted) {
+      // 音量调到 0：等音量节点的 gain 真的降下去了再暂停（下一次检查，250 ms 后；时间常数 50 ms）。AudioContext 没在跑时 gain 不动，直接停
+      if (this.out.gain.value > PAUSE_BELOW_GAIN && this.ctx.state === "running") return;
       for (const d of this.decks) if (!d.el.paused) d.el.pause();
       return;
     }
-    if (this.fading && nowMs >= this.fadeEndMs) {
+    if (this.fading && this.ctx.currentTime >= this.fadeEndCtx) {
       this.fading = false;
       const old = this.decks[1 - this.active as 0 | 1];
       old.el.pause();
@@ -153,9 +206,11 @@ class Layer {
     }
     if (blocked) return;
     if (!cur.url) {
-      const u = this.nextUrl();
+      if (nowMs < this.retryAtMs) return; // 循环层出错后的退避
+      const u = this.pick();
       if (!u) return;
       this.load(cur, u);
+      setNow(cur.gain.gain, 0); // 新文件从静音开始（这个 deck 上一个文件可能是播到一半出错的）
       curve(this.ctx, cur.gain.gain, "in", START_FADE_S); // 第一首 / 出错后换的那首：淡入，不突然响起
       this.primed = false;
       this.env.onStart(u);
@@ -166,17 +221,18 @@ class Layer {
     if (cur.el.paused && !cur.el.ended) this.env.play(cur.el);
     if (this.fading) return;
     if (cur.el.ended) {
-      this.crossfade(0.05, nowMs);
+      this.crossfade(0.05);
       return;
     }
     const s = seamStep(cur.el.currentTime, cur.el.duration, this.fadeS);
     if (s.kind === "prime" && !this.primed) this.prime();
-    else if (s.kind === "fade") this.crossfade(s.fadeS, nowMs);
+    else if (s.kind === "fade") this.crossfade(s.fadeS);
   }
 
   /** 下一个文件先开始缓冲。 */
   private prime(): void {
-    const u = this.nextUrl();
+    if (this.env.loop && performance.now() < this.retryAtMs) return; // 出错后的退避（接缝处也不提前重试）
+    const u = this.pick();
     if (!u) return;
     const nx = this.decks[1 - this.active as 0 | 1];
     nx.el.preload = "auto";
@@ -185,7 +241,7 @@ class Layer {
     this.primed = true;
   }
 
-  private crossfade(fadeS: number, nowMs: number): void {
+  private crossfade(fadeS: number): void {
     if (!this.primed) this.prime();
     if (!this.primed) return;
     const out = this.decks[this.active];
@@ -195,11 +251,12 @@ class Layer {
     } catch {
       // 元数据还没到：从头播本来就是 0
     }
-    curve(this.ctx, out.gain.gain, "out", fadeS);
+    curve(this.ctx, out.gain.gain, "out", fadeS); // 从此刻的值淡出（可能还在起始淡入的中途）
+    setNow(inn.gain.gain, 0); // 进来的是从头开始的文件：从静音淡入
     curve(this.ctx, inn.gain.gain, "in", fadeS);
     this.active = (1 - this.active) as 0 | 1;
     this.fading = true;
-    this.fadeEndMs = nowMs + fadeS * 1000 + 100;
+    this.fadeEndCtx = this.ctx.currentTime + fadeS + 0.1;
     this.primed = false;
     if (inn.url) this.env.onStart(inn.url);
     this.env.play(inn.el);
@@ -208,24 +265,34 @@ class Layer {
   /** 检查间隔里文件已经放完了（标签页在后台、定时器被放慢）：马上接下一个。 */
   private onEnded(i: 0 | 1): void {
     if (i !== this.active || this.fading || !this.wanted || this.disabled) return;
-    this.crossfade(0.05, performance.now());
+    this.crossfade(0.05);
   }
 
   private onError(i: 0 | 1): void {
     const d = this.decks[i];
     if (!d.url) return;
-    this.env.warn(`${this.name}: could not load ${d.url}`);
+    const url = d.url;
+    this.env.warn(`${this.name}: could not load ${url}`);
     d.url = null;
-    if (++this.errors >= this.env.maxErrors) {
-      this.disabled = true;
-      for (const x of this.decks) x.el.pause();
+    if (i === this.active && this.fading) {
+      // 正在交叉进来的那个失败了：本该淡出的旧那一边不会再有"淡化结束"来暂停它——现在就停、gain 归零
+      const old = this.decks[1 - i as 0 | 1];
+      old.el.pause();
+      setNow(old.gain.gain, 0);
+    }
+    this.fading = false;
+    this.primed = false;
+    if (this.env.loop) {
+      if (++this.errors >= LOOP_MAX_TRIES) {
+        this.disable();
+        return;
+      }
+      this.retryAtMs = performance.now() + loopRetryMs(this.errors);
       return;
     }
-    // 音乐：下一次检查换下一首；正在交叉进来的那个失败了也一样
-    if (i === this.active) {
-      this.fading = false;
-      this.primed = false;
-    } else this.primed = false;
+    // 音乐：记下这首，下一次检查换下一首没失败过的；全部失败过才关掉这一层
+    this.failed.add(url);
+    if (this.env.urls.every((x) => this.failed.has(x))) this.disable();
   }
 
   pauseAll(): void {
@@ -237,6 +304,10 @@ class Layer {
     if (!Number.isFinite(el.duration) || el.duration <= 0) return false;
     el.currentTime = Math.max(0, el.duration - s);
     return true;
+  }
+
+  status(): LayerStatus {
+    return { disabled: this.disabled, errors: this.errors, failed: this.failed.size };
   }
 
   info(base: string): AudioElementInfo[] {
@@ -297,6 +368,25 @@ export function createMixer(deps: MixerDeps): Mixer {
     blocked = false;
     ctx?.resume().catch(() => {});
     check();
+  };
+  /**
+   * AudioContext 不在跑（浏览器挂起了它：从往返缓存回来、系统音频设备变了、iOS 的 interrupted）：试着 resume，不行就等下一次手势
+   * （M5 合并前审查：原来只在 play() 被拒为 NotAllowedError 时恢复）。statechange、pageshow、回到前台时都看一眼。
+   */
+  const ensureRunning = () => {
+    const c = ctx;
+    if (!c || disposed || state === "failed" || c.state === "running" || c.state === "closed") return;
+    c.resume().then(
+      () => {
+        if (!disposed && c.state !== "running") onGesture(unblock);
+      },
+      () => {
+        if (!disposed) onGesture(unblock);
+      },
+    );
+  };
+  const onVisible = () => {
+    if (!document.hidden) ensureRunning();
   };
   const play = (el: HTMLAudioElement) => {
     el.play().catch((e: unknown) => {
@@ -369,10 +459,11 @@ export function createMixer(deps: MixerDeps): Mixer {
     const waves = typeof m.ambience?.waves === "string" ? m.ambience.waves : null;
     const rain = typeof m.ambience?.rain === "string" ? m.ambience.rain : null;
     available = { music: music.length, waves: waves !== null, rain: rain !== null };
-    const env = (maxErrors: number) => ({
+    const env = (loop: boolean, urls: readonly string[]): LayerEnv => ({
       play,
       warn,
-      maxErrors,
+      loop,
+      urls,
       onStart: (url: string) => {
         const id = trackOf.get(url);
         if (!id) return;
@@ -383,10 +474,11 @@ export function createMixer(deps: MixerDeps): Mixer {
     });
     if (music.length) {
       const list = createPlaylist(music, deps.random ?? Math.random);
-      layers.music = new Layer("music", ctx, nodes.music, MUSIC_FADE_S, () => base + list.next()!.file, env(music.length));
+      const urls = [...new Set(music.map((x) => base + x.file))];
+      layers.music = new Layer("music", ctx, nodes.music, MUSIC_FADE_S, () => base + list.next()!.file, env(false, urls));
     }
-    if (waves) layers.waves = new Layer("waves", ctx, nodes.waves, LOOP_FADE_S, () => base + waves, env(1));
-    if (rain) layers.rain = new Layer("rain", ctx, nodes.rain, LOOP_FADE_S, () => base + rain, env(1));
+    if (waves) layers.waves = new Layer("waves", ctx, nodes.waves, LOOP_FADE_S, () => base + waves, env(true, [base + waves]));
+    if (rain) layers.rain = new Layer("rain", ctx, nodes.rain, LOOP_FADE_S, () => base + rain, env(true, [base + rain]));
     const files: Record<string, string> = {};
     if (m.sfx && typeof m.sfx === "object") for (const [k, v] of Object.entries(m.sfx)) if (typeof v === "string") files[k] = base + v;
     const c = ctx;
@@ -443,6 +535,9 @@ export function createMixer(deps: MixerDeps): Mixer {
     nodes.rain.connect(bus);
     room = trackRoom(room, deps.rooms, deps.position(), deps.inset);
     applyRoom(true);
+    c.onstatechange = ensureRunning;
+    window.addEventListener("pageshow", ensureRunning);
+    document.addEventListener("visibilitychange", onVisible);
     if (c.state === "suspended") {
       c.resume().catch(() => {});
       if (c.state === "suspended") onGesture(unblock);
@@ -512,6 +607,7 @@ export function createMixer(deps: MixerDeps): Mixer {
         filterHz,
         filterValue: nodes ? nodes.lowpass.frequency.value : filterHz,
         elements,
+        layers: Object.fromEntries((["music", "waves", "rain"] as const).filter((k) => layers[k]).map((k) => [k, layers[k]!.status()])),
         sfx: bank?.info() ?? null,
         warnings,
       };
@@ -523,6 +619,9 @@ export function createMixer(deps: MixerDeps): Mixer {
       disposed = true;
       stopTimer();
       removeGesture();
+      window.removeEventListener("pageshow", ensureRunning);
+      document.removeEventListener("visibilitychange", onVisible);
+      if (ctx) ctx.onstatechange = null;
       for (const l of Object.values(layers)) {
         if (!l) continue;
         l.pauseAll();

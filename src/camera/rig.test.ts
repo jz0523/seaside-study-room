@@ -29,13 +29,33 @@ describe("CameraRig", () => {
     expect(rig.pitch).toBeCloseTo(-0.05);
   });
 
-  test("first person: dragging grabs the world (yaw increases, drag down looks up)", () => {
+  test("first person: the view follows the mouse (drag right turns right, drag down looks down)", () => {
     const rig = new CameraRig();
     rig.toggle();
+    const before = lookDir(rig.yaw, rig.pitch);
+    // 屏幕右方 = 视线 × 上（three.js 右手系，y 向上）= (-d.z, 0, d.x)，即视线绕竖直轴从上往下看顺时针转 90°。
+    const right = { x: -before.z, z: before.x };
     rig.drag(100, 0);
-    expect(rig.yaw).toBeCloseTo(0.5);
+    expect(rig.yaw).toBeCloseTo(-0.5);
+    const after = lookDir(rig.yaw, rig.pitch);
+    expect(after.x * right.x + after.z * right.z).toBeGreaterThan(0.4); // sin 0.5 ≈ 0.48
+    const p0 = rig.pitch;
     rig.drag(0, 100);
-    expect(rig.pitch).toBeCloseTo(0.4);
+    expect(rig.pitch).toBeCloseTo(p0 - 0.5);
+    expect(lookDir(rig.yaw, rig.pitch).y).toBeLessThan(after.y);
+  });
+
+  test("seated: the view follows the mouse too, within the seat clamp", () => {
+    const rig = new CameraRig();
+    rig.enterSeat(0);
+    const right = { x: -1, z: 0 }; // 座位朝 +z 时，屏幕右方是 -x
+    rig.drag(100, 0);
+    const d = lookDir(rig.yaw, rig.pitch);
+    expect(d.x * right.x + d.z * right.z).toBeGreaterThan(0.4);
+    const y0 = d.y;
+    rig.drag(0, 100);
+    expect(rig.pitch).toBeLessThan(-0.12);
+    expect(lookDir(rig.yaw, rig.pitch).y).toBeLessThan(y0);
   });
 
   test("zoom is clamped", () => {
@@ -52,7 +72,7 @@ describe("CameraRig", () => {
     expect(rig.mode).toBe("first");
     expect(rig.yaw).toBe(Math.PI);
     rig.drag(500, 0);
-    expect(rig.yaw).toBeCloseTo(Math.PI + 1.75);
+    expect(rig.yaw).toBeCloseTo(Math.PI - 1.75);
     rig.leaveSeat();
     expect(rig.mode).toBe("third");
     expect(rig.pitch).toBeCloseTo(THIRD_DEFAULT_PITCH);
@@ -210,7 +230,7 @@ describe("CameraRig robustness", () => {
     rig.toggle();
     const before = rig.yaw;
     rig.drag(1000, 0);
-    expect(rig.yaw - before).toBeCloseTo(5);
+    expect(rig.yaw - before).toBeCloseTo(-5);
   });
 
   test("toggling does not make the camera pop", () => {

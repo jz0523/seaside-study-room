@@ -25,7 +25,7 @@ export async function serveDist({ base = "/" } = {}) {
     await s.close();
     throw e;
   }
-  return { url, origin: s.origin, base: s.base, close: s.close };
+  return { url, origin: s.origin, base: s.base, close: s.close, openStreams: s.openStreams };
 }
 
 // 测试用的显卡：默认钉在集显（--force_low_power_gpu）。

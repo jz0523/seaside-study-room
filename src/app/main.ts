@@ -115,6 +115,7 @@ async function boot(): Promise<App> {
   };
   if (loaded.volatile) warnStorage(`localStorage is not usable (${loaded.problems.join(", ")})`);
   const writer = createSaveWriter(storage, {
+    initialText: loaded.raw, // 本页读到的那份原始文本：从往返缓存回来时拿它和磁盘比（不拿内存存档比：M4 存档读进来补了 quality 而没回写）
     onError: (e) => warnStorage(`could not write the save to localStorage (${e instanceof DOMException ? e.name : e instanceof Error ? e.message : String(e)})`),
   });
   const recovered = recoverOnLoad(loaded.save, cal); // loadSave 不补记：必须在这里调
@@ -321,7 +322,16 @@ async function boot(): Promise<App> {
       resize();
     }
     crowd?.view(camera);
+    publishQuality();
+  };
+  /** 设置页显示的"现在"：档和内部分辨率比例（窗口拖到另一块屏幕时设备像素比变了，比例也跟着变：resize 里也调）。 */
+  const publishQuality = () => {
+    const tier = currentTier();
     if (!uiShotMode) store.set({ qualityTier: tier, renderScale: tierPixelRatio(tier, window.devicePixelRatio) / (window.devicePixelRatio || 1) });
+  };
+  const onResize = () => {
+    resize();
+    publishQuality();
   };
   const resize = () => {
     renderer.setPixelRatio(tierPixelRatio(currentTier(), window.devicePixelRatio)); // 窗口拖到另一块屏幕时 devicePixelRatio 会变
@@ -688,8 +698,15 @@ async function boot(): Promise<App> {
     quality.setSetting(flow.save.settings.quality);
     applyQuality();
   });
+  /**
+   * 页面进了往返缓存（pagehide 的 persisted = true），还没由 pageshow 处理恢复：这期间不 tick。恢复时 visibilitychange(visible) 可能先于
+   * pageshow 到——那时 tick 会把心跳推到"现在"（离开超过 15 s 时），pageshow 再以这个错的时刻结束这一段，离开的时间就算进了专注。
+   */
+  let inCache = false;
+  /** 发现别的页面改过存档、正要重新加载：什么都不再写。 */
+  let reloading = false;
   const tick = () => {
-    if (sim.frozen || uiShotMode) return;
+    if (sim.frozen || uiShotMode || inCache || reloading) return;
     // NPC 先按新的"现在"结算（钩子快进了时钟时它们先回到座位、续上保留），再让流程 tick（其中有占座到期的清理）
     npcs?.update(clock.now(), 0);
     flow.tick();
@@ -697,26 +714,40 @@ async function boot(): Promise<App> {
   };
   const ticker = window.setInterval(tick, TICK_MS);
   // 关页面 / 切到后台：心跳一次并立刻写盘（规格 6.1；下次打开时 recoverOnLoad 以它补记）。切回来立刻 tick 一次（后台的定时器会被浏览器放慢）
-  const onPageHide = () => flow.flush();
+  const onPageHide = (e: PageTransitionEvent) => {
+    if (reloading) return;
+    flow.flush();
+    if (e.persisted) inCache = true;
+  };
   const onVisibility = () => {
     lastFrameAt = null; // 回来的第一帧不算帧间隔（画质控制器也会跳过特别长的间隔，这里先挡掉）
+    if (reloading) return;
     if (document.hidden) flow.flush();
-    else tick();
+    else tick(); // 还在往返缓存里（pageshow 还没到）时 tick 什么都不做
   };
   // 从往返缓存（bfcache）恢复（M4 合并前审查；规格 3.1 第 9 条"关闭页面即结束"）：离开时 pagehide 已经心跳写到了离开的那一刻，
-  // 回来时以 lastSeenMs 结束这一段（endReason "close"，玩家起身）——离开的时间不算专注。离开期间别的页面写过存档（同一个标签页里又开了一次、
-  // 或者别的标签页：缓存里的页面收不到 storage 事件）→ 提示"已在别的标签页打开"。
+  // 回来时以 lastSeenMs 结束这一段（endReason "close"，玩家起身）——离开的时间不算专注；先处理恢复、清掉 inCache，再 tick。
+  // 离开期间别的页面写过存档（同一个标签页里又开了一次、或者别的标签页：缓存里的页面收不到 storage 事件）：磁盘上的和本页最后一次读到 / 写入的
+  // 原始文本不同 → 直接重新加载（loadSave + recoverOnLoad 按磁盘上的新存档重来）。不能接着用内存里的旧存档：resumeAfterCache 一写盘，
+  // 别的页面记下的东西就被整份盖掉了。兜底：FocusFlow.tick 发现两次 tick 之间隔了很久（页面被冻结过）也以 lastSeenMs 结束。
   const onPageShow = (e: PageTransitionEvent) => {
     if (!e.persisted) return;
     lastFrameAt = null;
     if (storage) {
+      let disk: string | null = writer.lastText;
       try {
-        const disk = storage.getItem(SAVE_KEY);
-        if (disk !== null && disk !== JSON.stringify(flow.save)) store.set({ otherTab: true });
+        disk = storage.getItem(SAVE_KEY);
       } catch {
-        /* 读不了就不提示 */
+        /* 读不了：当没变 */
+      }
+      if (disk !== writer.lastText) {
+        reloading = true;
+        writer.dispose(); // 旧的内存存档不再写回去（reload 时的 pagehide 也不写）
+        location.reload();
+        return;
       }
     }
+    inCache = false;
     flow.resumeAfterCache();
     tick();
   };
@@ -1003,7 +1034,7 @@ async function boot(): Promise<App> {
 
   // ── 主循环 ──
   applyQuality(); // 按设置定档（里面会 resize 一次）
-  window.addEventListener("resize", resize);
+  window.addEventListener("resize", onResize);
   step(0);
   render();
   store.set({ ready: true, progress: 1 });
@@ -1048,7 +1079,7 @@ async function boot(): Promise<App> {
       window.clearInterval(ticker);
       flow.flush();
       writer.dispose();
-      window.removeEventListener("resize", resize);
+      window.removeEventListener("resize", onResize);
       window.removeEventListener("keydown", onEscape);
       window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("pageshow", onPageShow);

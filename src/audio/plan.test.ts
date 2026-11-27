@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { DIMS, LAYOUT } from "../layout";
-import { LOOP_FADE_S, MUSIC_FADE_S, PRIME_S, ROOM_FADE_S, WAVES_BY_ROOM, createPlaylist, equalPower, equalPowerCurve, roomAt, seamStep, shuffleRound, trackRoom, volumeGain } from "./plan";
+import { LOOP_FADE_S, LOOP_MAX_TRIES, MUSIC_FADE_S, loopRetryMs, nextPlayable, PRIME_S, ROOM_FADE_S, WAVES_BY_ROOM, createPlaylist, equalPower, equalPowerCurve, equalPowerFrom, roomAt, seamStep, shuffleRound, trackRoom, volumeGain } from "./plan";
 
 /** 可复现的伪随机（mulberry32）。 */
 function rng(seed: number): () => number {
@@ -85,6 +85,42 @@ describe("crossfade timing", () => {
     expect(down[0]).toBe(1);
     expect(down[15]).toBeCloseTo(0, 6);
     for (let i = 1; i < 16; i++) expect(up[i]!).toBeGreaterThan(up[i - 1]!);
+  });
+
+  it("a fade starts from the gain's current value (a deck still fading in does not jump to 1 before fading out)", () => {
+    const out = equalPowerFrom("out", 0.4, 16);
+    expect(out[0]).toBeCloseTo(0.4, 6);
+    expect(out[15]).toBeCloseTo(0, 6);
+    for (let i = 1; i < 16; i++) expect(out[i]!).toBeLessThanOrEqual(out[i - 1]! + 1e-7);
+    const inn = equalPowerFrom("in", 0.25, 16);
+    expect(inn[0]).toBeCloseTo(0.25, 6);
+    expect(inn[15]).toBeCloseTo(1, 6);
+    expect([...equalPowerFrom("out", 1, 16)]).toEqual([...equalPowerCurve("out", 16)]);
+    expect([...equalPowerFrom("in", 0, 16)]).toEqual([...equalPowerCurve("in", 16)]);
+    expect(equalPowerFrom("out", Number.NaN, 4)[0]).toBe(1);
+    expect(equalPowerFrom("out", 3, 4)[0]).toBe(1);
+  });
+});
+
+describe("after an error", () => {
+  it("music skips the files that failed and gives up only when every track has failed", () => {
+    const all = ["a", "b", "c"];
+    let i = 0;
+    const next = () => all[i++ % all.length]!;
+    expect(nextPlayable(all, new Set(), next)).toBe("a");
+    expect(nextPlayable(all, new Set(["b"]), next)).toBe("c"); // 轮到 b：跳过
+    expect(nextPlayable(all, new Set(["a", "c"]), next)).toBe("b");
+    expect(nextPlayable(all, new Set(all), next)).toBeNull();
+    expect(nextPlayable([], new Set(), next)).toBeNull();
+    // 播放列表给出的东西一直是失败过的（不该发生）：也不会无限循环
+    let calls = 0;
+    expect(nextPlayable(all, new Set(["a"]), () => (calls++, "a"))).toBeNull();
+    expect(calls).toBe(all.length * 2 + 2);
+  });
+
+  it("a loop layer gets 3 tries with a growing back-off", () => {
+    expect(LOOP_MAX_TRIES).toBe(3);
+    expect([1, 2].map(loopRetryMs)).toEqual([2000, 4000]);
   });
 });
 

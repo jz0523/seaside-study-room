@@ -61,6 +61,38 @@ export function equalPowerCurve(dir: "in" | "out", n = 32): Float32Array {
 }
 
 /**
+ * 出错之后（M5 合并前审查：原来出错次数从不清零，一个坏文件或一次网络抖动就永久关掉那一层）：
+ *   音乐 —— 失败过的文件记下来，选下一首时跳过；失败的覆盖了全部曲目才关掉这一层（每首最多试一次，有限）。
+ *   循环层（海浪、雨声：只有一个文件）—— 最多试 LOOP_MAX_TRIES 次，两次之间退避 loopRetryMs；
+ *   元素真的开始播放（playing）时计数清零。
+ */
+export const LOOP_MAX_TRIES = 3;
+/** 循环层第 errors 次失败后等多久再试（毫秒）：2 s、4 s。 */
+export const loopRetryMs = (errors: number): number => 2000 * 2 ** Math.max(0, errors - 1);
+
+/** 下一首没失败过的（next 是播放列表的下一首；最多问 2 × all.length + 2 次）。all 全部失败过 → null。 */
+export function nextPlayable(all: readonly string[], failed: ReadonlySet<string>, next: () => string | null): string | null {
+  if (all.length === 0 || all.every((u) => failed.has(u))) return null;
+  for (let i = 0; i < all.length * 2 + 2; i++) {
+    const u = next();
+    if (u === null) return null;
+    if (!failed.has(u)) return u;
+  }
+  return null;
+}
+
+/**
+ * 从当前值 from 出发的等功率曲线（M5 合并前审查）：淡出 = from × out(t)，从 from 降到 0；淡入 = from + (1 − from) × in(t)，从 from 升到 1。
+ * from 为 1 / 0 时就是 equalPowerCurve。deck 还在起始淡入的中途（gain 不到 1）就要淡出时，曲线从 1 开始会突然跳一下。
+ */
+export function equalPowerFrom(dir: "in" | "out", from: number, n = 32): Float32Array {
+  const f = Number.isFinite(from) ? Math.min(1, Math.max(0, from)) : dir === "in" ? 0 : 1;
+  const a = equalPowerCurve(dir, n);
+  for (let i = 0; i < a.length; i++) a[i] = dir === "out" ? f * a[i]! : f + (1 - f) * a[i]!;
+  return a;
+}
+
+/**
  * 一个正在播的文件现在该做什么（每 CHECK_MS 调一次）：
  *   "wait"  —— 还早；
  *   "prime" —— 让下一个元素开始缓冲（交叉前 PRIME_S 秒起）；

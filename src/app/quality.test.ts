@@ -14,6 +14,17 @@ function feed(q: QualityController, frameMs: number, ms: number, capped = false,
   return out;
 }
 
+/** 喂间隔 frameMs 的帧，直到第一次换档就停（最多 maxMs）；返回换档时已经喂了多少毫秒、换到哪一档。 */
+function untilChange(q: QualityController, frameMs: number, maxMs: number, capped = false): { at: number; to: QualityTier } | null {
+  let t = 0;
+  while (t < maxMs) {
+    t += frameMs;
+    const to = q.observe(frameMs, capped);
+    if (to) return { at: t, to };
+  }
+  return null;
+}
+
 describe("quality tiers", () => {
   it("each tier is an object; high keeps the old pixel-ratio cap and draws everything", () => {
     expect(QUALITY_TIERS).toEqual(["high", "medium", "low"]);
@@ -53,13 +64,71 @@ describe("the auto quality controller", () => {
     expect(changes[0]!.at).toBeLessThan(ADAPT.slowForMs + 400);
   });
 
-  it("a cooldown keeps it on the new tier for 5 s; still slow after that → one more tier, then it stays on low", () => {
+  it("a cooldown keeps it on the new tier for 5 s without counting; faster but still slow after that → one more tier 3 s later, then it stays on low", () => {
     const q = createQualityController();
-    const changes = feed(q, 40, 30_000);
-    expect(changes.map((c) => c.to)).toEqual(["medium", "low"]);
-    expect(changes[1]!.at - changes[0]!.at).toBeGreaterThanOrEqual(ADAPT.cooldownMs);
-    expect(changes[1]!.at - changes[0]!.at).toBeLessThan(ADAPT.cooldownMs + 100);
+    const first = untilChange(q, 40, 5000);
+    expect(first?.to).toBe("medium");
+    // 降档真的让帧变快了（40 → 34 ms，约 15 %），但仍然比 25 ms 慢：冷却（不累计）结束后再连续 3 s → low
+    const second = untilChange(q, 34, 20_000);
+    expect(second?.to).toBe("low");
+    expect(second!.at).toBeGreaterThanOrEqual(ADAPT.cooldownMs + ADAPT.slowForMs);
+    expect(second!.at).toBeLessThan(ADAPT.cooldownMs + ADAPT.slowForMs + 100);
+    // 低档上又快了一点（34 → 29 ms），仍然卡：停在 low（没有更低的一档）
+    expect(feed(q, 29, 30_000)).toEqual([]);
     expect(q.tier).toBe("low");
+  });
+
+  it("nothing is counted during the cooldown: slow frames right after a drop do not shorten the next 3 s", () => {
+    const q = createQualityController();
+    expect(untilChange(q, 40, 5000)?.to).toBe("medium");
+    feed(q, 34, ADAPT.cooldownMs - 100);
+    expect(q.info().slowMs).toBe(0);
+    expect(q.info().fastMs).toBe(0);
+  });
+
+  it("a browser capping rAF at 30 fps (Chrome's power saver): at most one brief drop, then back to high and no more drops", () => {
+    const q = createQualityController();
+    const c = feed(q, 1000 / 30, 120_000);
+    expect(c.map((x) => x.to)).toEqual(["medium", "high"]);
+    expect(c[0]!.at).toBeLessThan(ADAPT.slowForMs + 400);
+    expect(c[1]!.at - c[0]!.at).toBeGreaterThanOrEqual(ADAPT.cooldownMs);
+    expect(c[1]!.at - c[0]!.at).toBeLessThan(ADAPT.cooldownMs + 100);
+    expect(q.tier).toBe("high");
+    expect(q.info().holdMs).toBeCloseTo(1000 / 30, 1);
+    expect(q.info().drops.high).toBe(0); // 没用的那次降档不算"掉下来过"（不加退避）
+  });
+
+  it("a drop that made frames faster is kept; one that changed them by less than 10 % is undone", () => {
+    const kept = createQualityController();
+    expect(untilChange(kept, 40, 5000)?.to).toBe("medium");
+    expect(feed(kept, 22, 30_000)).toEqual([]); // 40 → 22 ms：变快了，22 ms 不卡也不算"顺"，停在 medium
+    expect(kept.tier).toBe("medium");
+    expect(kept.info().holdMs).toBeNull();
+
+    const undone = createQualityController();
+    expect(untilChange(undone, 40, 5000)?.to).toBe("medium");
+    const back = untilChange(undone, 37, 20_000); // 40 → 37 ms：只差 7.5 %
+    expect(back?.to).toBe("high");
+    expect(back!.at).toBeGreaterThanOrEqual(ADAPT.cooldownMs); // 冷却一结束就判断
+    expect(back!.at).toBeLessThan(ADAPT.cooldownMs + 100);
+    expect(undone.info().holdMs).not.toBeNull();
+    expect(feed(undone, 37, 60_000)).toEqual([]);
+  });
+
+  it("the hold lifts when the frame interval changes clearly (then 3 s of new stutter drops a tier) or the target changes", () => {
+    const q = createQualityController();
+    feed(q, 1000 / 30, 30_000);
+    expect(q.info().holdMs).not.toBeNull();
+    const d = untilChange(q, 45, 10_000); // 33 → 45 ms：明显更慢了
+    expect(d?.to).toBe("medium");
+    expect(d!.at).toBeGreaterThanOrEqual(ADAPT.slowForMs);
+    expect(q.info().holdMs).toBeNull();
+
+    const r = createQualityController();
+    feed(r, 1000 / 30, 30_000);
+    expect(r.info().holdMs).not.toBeNull();
+    feed(r, 1000 / 30, 1000, true); // 开始入座限帧：目标间隔变了
+    expect(r.info().holdMs).toBeNull();
   });
 
   it("single hitches and short bursts do not count: 25 ms frames are not 'slower than 25 ms', a 2 s burst is not 3 s", () => {
@@ -98,17 +167,16 @@ describe("the auto quality controller", () => {
 
   it("rises one tier after 20 s on time; a tier it fell from again needs twice as long (no 3 s stutter every 23 s)", () => {
     const q = createQualityController();
-    feed(q, 40, 4000); // → medium
-    expect(q.tier).toBe("medium");
-    let c = feed(q, 16.7, ADAPT.riseForMs - 500);
+    expect(untilChange(q, 40, 5000)?.to).toBe("medium");
+    // 降档后的冷却（5 s）里不累计，之后按时到的帧连续 20 s
+    let c = feed(q, 16.7, ADAPT.cooldownMs + ADAPT.riseForMs - 500);
     expect(c).toEqual([]);
     c = feed(q, 16.7, 2000);
     expect(c.map((x) => x.to)).toEqual(["high"]);
     // 回到 high 又卡 → medium；再升回 high 要 40 s
-    feed(q, 40, 6000);
-    expect(q.tier).toBe("medium");
+    expect(untilChange(q, 40, 15_000)?.to).toBe("medium");
     expect(q.info().needRiseMs).toBe(2 * ADAPT.riseForMs);
-    expect(feed(q, 16.7, 2 * ADAPT.riseForMs - 500)).toEqual([]);
+    expect(feed(q, 16.7, ADAPT.cooldownMs + 2 * ADAPT.riseForMs - 500)).toEqual([]);
     expect(feed(q, 16.7, 2000).map((x) => x.to)).toEqual(["high"]);
   });
 

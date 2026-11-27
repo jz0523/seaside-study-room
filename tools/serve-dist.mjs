@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { pipeline } from "node:stream";
 import { fileURLToPath } from "node:url";
 
 export const TYPES = {
@@ -33,8 +34,11 @@ export const TYPES = {
   ".txt": "text/plain",
 };
 
-/** 解析单个 Range 头。返回 {start,end}、"invalid"（忽略，按整文件发）或 "unsatisfiable"。 */
-function parseRange(header, size) {
+/**
+ * 解析单个 Range 头。返回 {start,end}、"invalid"（忽略，按整文件发 200）或 "unsatisfiable"（416）。
+ * 首大于尾（bytes=5-2）是写错了的区间，按 RFC 9110 忽略 Range（原来回 416）。
+ */
+export function parseRange(header, size) {
   const m = /^bytes=(\d*)-(\d*)$/.exec(header ?? "");
   if (!m || (m[1] === "" && m[2] === "")) return "invalid";
   let start;
@@ -46,9 +50,10 @@ function parseRange(header, size) {
     end = size - 1;
   } else {
     start = Number(m[1]);
+    if (m[2] !== "" && Number(m[2]) < start) return "invalid";
     end = m[2] === "" ? size - 1 : Math.min(Number(m[2]), size - 1);
   }
-  if (start >= size || start > end) return "unsatisfiable";
+  if (start >= size) return "unsatisfiable";
   return { start, end };
 }
 
@@ -119,13 +124,15 @@ export function startStaticServer({ root, base = "/", host = "127.0.0.1", port =
       res.end();
       return;
     }
+    // pipeline：客户端中途断开（<audio> 换曲、拖进度、关页面）时读流也跟着销毁，文件句柄不留着（原来 stream.pipe(res) 不会）
     const stream = fs.createReadStream(file, opts);
-    stream.on("error", () => {
-      if (!res.headersSent) res.writeHead(500).end();
-      else res.destroy();
+    open.add(stream);
+    stream.once("close", () => open.delete(stream));
+    pipeline(stream, res, () => {
+      /* 出错或中断：pipeline 已经把两边都销毁了 */
     });
-    stream.pipe(res);
   });
+  const open = new Set();
   return new Promise((resolve, reject) => {
     server.on("error", reject);
     server.listen(port, host, () => {
@@ -135,6 +142,8 @@ export function startStaticServer({ root, base = "/", host = "127.0.0.1", port =
         origin,
         base: prefix,
         server,
+        /** 现在还开着的文件读流有几个（只数路径以 suffix 结尾的；测试用：客户端断开后应回到 0）。 */
+        openStreams: (suffix = "") => [...open].filter((s) => String(s.path).replaceAll("\\", "/").endsWith(suffix)).length,
         close: () => new Promise((r) => (server.closeAllConnections?.(), server.close(r))),
       });
     });

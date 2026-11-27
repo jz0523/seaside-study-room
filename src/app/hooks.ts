@@ -51,8 +51,8 @@ declare global {
       z: number;
       yaw: number;
       camYaw: number;
-      /** 真实 THREE 相机的世界坐标，以及镜头当前的 pitch。 */
-      cam: { x: number; y: number; z: number; pitch: number };
+      /** 真实 THREE 相机的世界坐标，以及镜头当前的 pitch；dir / right = 真实相机的视线方向和屏幕右方（世界坐标，单位向量，取自 matrixWorld）。 */
+      cam: { x: number; y: number; z: number; pitch: number; dir: { x: number; y: number; z: number }; right: { x: number; y: number; z: number } };
       /** 玩家的小人当前是否可见（第一人称入座时应为 false）。 */
       avatarVisible: boolean;
     };
@@ -304,7 +304,19 @@ export function installHooks(ctx: HookContext): () => void {
     z: player.state.pos.z,
     yaw: player.state.yaw,
     camYaw: rig.yaw,
-    cam: { x: camera.position.x, y: camera.position.y, z: camera.position.z, pitch: rig.pitch },
+    cam: (() => {
+      const e = camera.matrixWorld.elements; // 列 0 = 相机的 +x（屏幕右方），列 2 = +z（视线的反方向）
+      const r = Math.hypot(e[0]!, e[1]!, e[2]!) || 1;
+      const f = Math.hypot(e[8]!, e[9]!, e[10]!) || 1;
+      return {
+        x: camera.position.x,
+        y: camera.position.y,
+        z: camera.position.z,
+        pitch: rig.pitch,
+        dir: { x: -e[8]! / f, y: -e[9]! / f, z: -e[10]! / f },
+        right: { x: e[0]! / r, y: e[1]! / r, z: e[2]! / r },
+      };
+    })(),
     avatarVisible: ctx.avatar.group.visible,
   });
   window.__avatar = () => ctx.avatar.info();

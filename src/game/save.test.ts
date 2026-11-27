@@ -135,6 +135,26 @@ describe("loadSave", () => {
     expect(backups(s)).toEqual([]);
   });
 
+  it("raw is the text on disk after loading: what was read (even an M4 save that differs from the in-memory save), or what was written back", () => {
+    const old = fullSave() as unknown as { settings: Record<string, unknown> };
+    delete old.settings.quality;
+    const text = raw(old);
+    const r = loadSave(memStorage({ [SAVE_KEY]: text }), opts());
+    expect(r.raw).toBe(text);
+    expect(JSON.stringify(r.save)).not.toBe(text); // 内存里补成了 auto：拿它和磁盘比会误报"别的标签页写过"
+    const fresh = memStorage();
+    const n = loadSave(fresh, opts());
+    expect(n.status).toBe("new");
+    expect(n.raw).toBe(fresh.data.get(SAVE_KEY));
+    const bad = memStorage({ [SAVE_KEY]: "{bad" });
+    expect(loadSave(bad, opts()).raw).toBe(bad.data.get(SAVE_KEY));
+    const throwing = () => {
+      throw new Error("no");
+    };
+    expect(loadSave({ getItem: () => null, setItem: throwing, removeItem: throwing }, opts()).raw).toBeNull();
+    expect(loadSave(null, opts()).raw).toBeNull();
+  });
+
   it("an unknown quality value is repaired to auto (and the raw text backed up)", () => {
     const bad = { ...fullSave(), settings: { ...fullSave().settings, quality: "ultra" } };
     const s = memStorage({ [SAVE_KEY]: raw(bad) });
@@ -271,6 +291,27 @@ describe("createSaveWriter: throttled writes", () => {
     w2.dispose();
     w2.flush();
     expect(s.writes).toBe(0);
+    // dispose 之后再 save / flush 也不写（页面要按磁盘上的新存档重新加载时，旧的内存存档不能写回去）
+    w2.save(fullSave());
+    w2.flush();
+    expect(s.writes).toBe(0);
+    expect(w2.pending).toBe(false);
+  });
+
+  it("lastText is the last text read (initialText) or written successfully, so it can be compared with the disk", () => {
+    const s = memStorage();
+    const t = fakeTimers();
+    const w = createSaveWriter(s, { initialText: "OLD", setTimer: t.setTimer, clearTimer: t.clearTimer });
+    expect(w.lastText).toBe("OLD");
+    w.save(fullSave());
+    expect(w.lastText).toBe("OLD"); // 还没写
+    w.flush();
+    expect(w.lastText).toBe(s.data.get(SAVE_KEY));
+    expect(createSaveWriter(s).lastText).toBeNull();
+    const failing = createSaveWriter({ getItem: () => null, setItem: () => { throw new Error("quota"); }, removeItem: () => undefined }, { initialText: "OLD" });
+    failing.save(fullSave());
+    failing.flush();
+    expect(failing.lastText).toBe("OLD"); // 写失败：磁盘上还是原来那份
   });
 });
 
