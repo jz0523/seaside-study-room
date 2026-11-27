@@ -11,11 +11,7 @@ export function EntryScreen({ lang, ready, progress, onEnter }: { lang: Lang; re
   return (
     <div class="entry" data-testid="entry">
       <div class="entry-card">
-        <svg class="entry-mark" viewBox="0 0 64 40" aria-hidden="true">
-          <circle cx="44" cy="14" r="9" class="sun" />
-          <path d="M2 26 q7 -6 14 0 t14 0 t14 0 t14 0 t14 0" class="wave" />
-          <path d="M2 34 q7 -6 14 0 t14 0 t14 0 t14 0 t14 0" class="wave soft" />
-        </svg>
+        <EntryMark />
         <h1>{tr("title")}</h1>
         <p class="tagline">{tr("tagline")}</p>
         {ready ? <EnterButton label={tr("enter")} onEnter={onEnter} /> : (
@@ -39,5 +35,16 @@ function EnterButton({ label, onEnter }: { label: string; onEnter(): void }) {
     <button ref={ref} class="btn primary big" data-testid="enter" onClick={press(onEnter)}>
       {label}
     </button>
+  );
+}
+
+/** 进入画面卡片顶上的小标志（太阳和两道浪）。WebGL 说明页（WebglNotice）也用它，两屏看起来是一家。 */
+export function EntryMark() {
+  return (
+    <svg class="entry-mark" viewBox="0 0 64 40" aria-hidden="true">
+      <circle cx="44" cy="14" r="9" class="sun" />
+      <path d="M2 26 q7 -6 14 0 t14 0 t14 0 t14 0 t14 0" class="wave" />
+      <path d="M2 34 q7 -6 14 0 t14 0 t14 0 t14 0 t14 0" class="wave soft" />
+    </svg>
   );
 }

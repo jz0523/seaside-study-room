@@ -27,6 +27,8 @@ declare global {
   interface Window {
     /** 启动完成（第一帧已渲染）后 resolve；启动抛错则 reject。 */
     __ready: Promise<void>;
+    /** WebGL 2 能不能用（不能用时页面是说明页，别的钩子都不装）；forced = ?webgl=fail。M5 批次 C。 */
+    __webgl?: () => { available: boolean; forced: boolean; lang: string };
     /** 切到命名机位并冻结模拟。返回 false 表示机位名无效。 */
     __shot(name: string): boolean;
     /** 在当前机位渲染一帧，读取各世界点投影处半径 radius 像素圆盘内的平均颜色。 */

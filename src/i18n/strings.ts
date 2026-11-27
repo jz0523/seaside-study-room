@@ -45,6 +45,10 @@ export const STRINGS = {
     storageVolatile: "关闭页面后记录不会保留",
     // ── M5 批次 B ──
     otherTab: "已在别的标签页打开，这里的记录可能会被覆盖",
+    // ── M5 批次 C：WebGL 不可用时的说明页 ──
+    webglTitle: "这个浏览器画不出 3D 自习室",
+    webglBody: "海景自习室需要 WebGL 2。请用最新版的 Chrome、Edge、Firefox 或 Safari 打开；如果已经是，请在浏览器设置里打开“使用硬件加速”，然后刷新页面。",
+    webglReload: "刷新",
     // ── M4 批次 C：NPC ──
     seatTaken: "有人",
     // ── M4 批次 D：主页、分享墙、茶水台 ──
@@ -181,6 +185,9 @@ export const STRINGS = {
     afkEnded: "No reply for a while, so the session was ended",
     storageVolatile: "Your records won't be kept after you close this page",
     otherTab: "Also open in another tab. Records here may be overwritten",
+    webglTitle: "This browser can't draw the 3D room",
+    webglBody: "Seaside Study Room needs WebGL 2. Please open it in an up-to-date Chrome, Edge, Firefox or Safari. If you already are, turn on hardware acceleration in the browser settings, then reload the page.",
+    webglReload: "Reload",
     seatTaken: "Someone's sitting here",
     hintTea: "Click for a cup of tea",
     hintWall: "Click to see the share wall",

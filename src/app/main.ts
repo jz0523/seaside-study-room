@@ -9,6 +9,8 @@ import { Picker, seatFurnitureIds } from "../world/picking";
 import { createSeatProps } from "../world/seatProps";
 import { detectLang, t, type Lang } from "../i18n/strings";
 import { mountUi, unmountUi } from "../ui/mount";
+import { mountWebglNotice, unmountWebglNotice } from "../ui/WebglNotice";
+import { hasWebGL2 } from "../env/webgl";
 import { type UiActions } from "../ui/App";
 import { installHooks, type Sim } from "./hooks";
 import { installGameHooks } from "./gameHooks";
@@ -104,14 +106,44 @@ async function boot(): Promise<App> {
       storage = null;
     }
   }
-  const writer = createSaveWriter(storage);
+  // 存不下来（不可用、隐私模式、配额满）：界面上一行提示（store.volatile），控制台一条说明，只说一次（M5 批次 C）
+  let storageWarned = false;
+  const warnStorage = (why: string) => {
+    if (storageWarned) return;
+    storageWarned = true;
+    console.warn(`[save] ${why}; this session keeps its records in memory only (the page shows a notice)`);
+  };
+  if (loaded.volatile) warnStorage(`localStorage is not usable (${loaded.problems.join(", ")})`);
+  const writer = createSaveWriter(storage, {
+    onError: (e) => warnStorage(`could not write the save to localStorage (${e instanceof DOMException ? e.name : e instanceof Error ? e.message : String(e)})`),
+  });
   const recovered = recoverOnLoad(loaded.save, cal); // loadSave 不补记：必须在这里调
   if (recovered.save !== loaded.save) writer.save(recovered.save);
   const save0 = recovered.save;
 
+  // ── WebGL 不可用（规格 11；M5 批次 C）：不建场景，换成说明页（画风同进入画面），控制台一条说明。?webgl=fail：假装不可用（降级路径的测试）
+  const webglForced = params.get("webgl") === "fail";
+  const lang0 = save0.profile.lang ?? detectLang(navigator.language);
+  if (webglForced || !hasWebGL2()) {
+    document.documentElement.lang = lang0;
+    canvas.style.display = "none";
+    mountWebglNotice(uiRoot, lang0);
+    console.warn(`WebGL 2 is not available${webglForced ? " (?webgl=fail)" : ""}; showing the notice page instead of the 3D room`);
+    window.__webgl = () => ({ available: false, forced: webglForced, lang: lang0 });
+    return {
+      dispose() {
+        unmountWebglNotice(uiRoot);
+        canvas.style.display = "";
+        writer.dispose();
+        delete window.__webgl;
+      },
+    };
+  }
+  window.__webgl = () => ({ available: true, forced: false, lang: lang0 });
+
   // ── 界面先挂上：加载期间显示进入画面和进度条 ──
   const store = createStore<UiState>({
-    lang: save0.profile.lang ?? detectLang(navigator.language),
+    lang: lang0,
     mode: "third",
     phase: "free",
     hover: false,
@@ -1028,6 +1060,7 @@ async function boot(): Promise<App> {
       removeGameHooks();
       removeAudioHooks();
       removeQualityHooks();
+      delete window.__webgl;
       offQuality();
       offAudioEnter();
       offAudioVolumes();

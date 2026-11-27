@@ -20,6 +20,7 @@
     "assets:avatar": "node tools/assets.mjs --avatar"
   },
   "dependencies": {
+    "@fontsource/nunito": "^5.3.0",
     "preact": "^11.2.0",
     "three": "^0.187.0"
   },

@@ -19,6 +19,9 @@
 // M5 批次 B："画质"一页：喂假的帧间隔（__qualityFeed）验证掉档、冷却、回升、退避，像素比和 NPC 描边跟着变，冻结时固定 high；
 // "换座位"一页：专注中点别的座位先问"完成了吗"、起身、走过去坐下；"往返缓存"一页（打开 bfcache）：导航走再后退，离开的时间不算专注，
 // 离开时别的页面写了存档 / 另一个标签页写了存档都提示"已在别的标签页打开"。设置、删事项、撕便利贴之后各刷新一次，核对磁盘上的存档。
+// M5 批次 C：降级路径逐一真实触发——家具 / 小人的 GLB、音频清单、音频文件用 page.route 真的回 404；WebGL 不可用（?webgl=fail 和 Chrome 的
+// --disable-webgl：说明页，中英各看一次、截图 shots/webgl-notice*.png）；localStorage 真的塞满。每页控制台恰好一条有意义的警告。
+// 静态站点：dist/ 里只有复制后的英文音频名；把 dist/ 挂在 /some/sub/path/ 下（tools/serve-dist.mjs）走一遍主流程，并量首屏下载（不含音频）。
 import fs from "node:fs";
 import path from "node:path";
 import { ROOT, openPage, serveDist, withPage } from "./lib/harness.mjs";
@@ -31,10 +34,12 @@ import { ROOT, openPage, serveDist, withPage } from "./lib/harness.mjs";
 // 420 → 540 s（M4 批次 D）：多了主页的三步（含一次刷新）和分享墙 / 茶水台一页（从图书馆走到休息室东墙两次、刷新一次）。
 // 540 → 660 s（M5 批次 A）：多了音频一页（走进休息室和露台、等两次交叉淡化）和 ?audio=fail 一页。
 // 660 → 780 s（M5 批次 B）：多了画质、换座位、往返缓存 / 两个标签页三页，以及设置和便利贴之后各一次刷新。
+// 780 → 1020 s（M5 批次 C）：多了 8 页（家具 / 小人 / 音频清单 / 音频文件真的 404、WebGL 两页（其中一页刷新两次）、localStorage 满、子路径下的主流程），
+// 这几页单独跑实测约 3 分钟。
 setTimeout(() => {
-  console.error("tool timed out after 780 s");
+  console.error("tool timed out after 1020 s");
   process.exit(2);
-}, 780_000).unref();
+}, 1_020_000).unref();
 
 const fails = [];
 const check = (ok, msg) => {
@@ -1857,6 +1862,281 @@ async function stepOtherTab(c, url) {
   }
 }
 
+// ───────────────────────── M5 批次 C：降级路径逐一真实触发、静态站点放在子路径下 ─────────────────────────
+// 规格 11："每条降级路径都要真实触发一次"。已有的不重复：?assets=fail / ?avatar=fail（钩子强制失败）、存档损坏、localStorage 不可用、?audio=fail。
+// 这里补：家具 / 小人的 GLB 真的 404（page.route 拦下来回 404，加载器照常重试一次）、WebGL 不可用（?webgl=fail 和真的 --disable-webgl）、
+// localStorage 满（真的把配额塞满，写存档时浏览器抛 QuotaExceededError）、音频清单和音频文件真的 404。
+// 控制台：我们自己的消息恰好一条有意义的 warning；浏览器自己为 404 打的"Failed to load resource"只许指向被拦下的那个文件。
+
+const NET_ERROR = /^Failed to load resource:/;
+const route404 = (pattern) => async (page) =>
+  page.route(pattern, (r) => r.fulfill({ status: 404, contentType: "text/plain", body: "not found (e2e)" }));
+/** 页面的控制台消息分三类：ours = 页面代码打的 warning / error，net = 浏览器自己报的资源加载失败，其余（log / info）不管。 */
+function consoleSplit(messages) {
+  const bad = messages.filter((m) => m.type === "warning" || m.type === "error");
+  return { ours: bad.filter((m) => !NET_ERROR.test(m.text)), net: bad.filter((m) => NET_ERROR.test(m.text)) };
+}
+const short = (ms) => ms.map((m) => `[${m.type}] ${m.text.slice(0, 110)}`).join(" | ");
+/** 恰好一条 warning、内容匹配 want，没有别的 warning / error；浏览器的加载失败只指向 netOk 匹配的地址。 */
+function checkOneWarning(p, want, netOk, what) {
+  const { ours, net } = consoleSplit(p.messages);
+  check(ours.length === 1 && ours[0].type === "warning" && want.test(ours[0].text), `${what}: exactly one console warning and it says what happened (${ours.length}: ${short(ours)})`);
+  check(net.every((m) => netOk.test(m.url)), `${what}: the browser's own load errors are only for the file that 404s (${net.length}: ${net.map((m) => m.url.split("/").pop()).join(", ") || "none"})`);
+}
+const countReq = (requests, re) => requests.filter((u) => re.test(new URL(u).pathname)).length;
+
+async function stepFurniture404(p, c) {
+  const a = await c.page.evaluate(() => window.__assets());
+  check(a.loaded === false && a.covered.length === 0 && a.graybox.length > 0, `furniture.glb 404: the page boots on the graybox (loaded ${a.loaded}, ${a.covered.length} covered, ${a.graybox.length} graybox)`);
+  const av = await c.avatar();
+  check(av.real === true, `furniture.glb 404: the avatar still loads (real ${av.real})`);
+  const n = countReq(p.requests, /\/assets\/models\/furniture\.glb$/);
+  check(n === 2, `furniture.glb was requested twice: once and one retry (${n})`);
+  check((await c.visible("hint")) && !(await c.visible("entry")), "furniture.glb 404: the page enters and shows the normal HUD");
+  await checkFocusWorks(c, "furniture.glb 404");
+  await standIfSeated(c);
+  checkOneWarning(p, /furniture failed to load.*graybox.*404/i, /\/furniture\.glb$/, "furniture.glb 404");
+}
+
+async function stepAvatar404(p, c) {
+  const a = await c.page.evaluate(() => window.__assets());
+  const av = await c.page.evaluate(() => ({ ...window.__avatar(), visible: window.__state().avatarVisible }));
+  check(a.loaded === true && av.real === false && av.visible === true, `avatar.glb 404: real furniture, the player is the placeholder figure (furniture ${a.loaded}, avatar real ${av.real}, visible ${av.visible})`);
+  const cr = await c.page.evaluate(() => window.__crowd());
+  check(cr.length === 6 && cr.every((f) => !f.real && f.visible), `avatar.glb 404: the 6 NPCs are placeholder figures (${cr.length}, real ${cr.filter((f) => f.real).length})`);
+  const n = countReq(p.requests, /\/assets\/models\/avatar\.glb$/);
+  check(n === 2, `avatar.glb was requested twice: once and one retry (${n})`);
+  const w = await c.holdUntilMoved("KeyW", (yaw) => ({ x: Math.sin(yaw), z: Math.cos(yaw) }), 0.3);
+  check(w.proj > 0.3, `avatar.glb 404: the placeholder walks (${f2(w.proj)} m)`);
+  await checkFocusWorks(c, "avatar.glb 404");
+  await standIfSeated(c);
+  checkOneWarning(p, /avatar failed to load.*placeholder.*404/i, /\/avatar\.glb$/, "avatar.glb 404");
+}
+
+const WEBGL_TEXT = {
+  en: { title: "This browser can't draw the 3D room", body: "needs WebGL 2", button: "Reload" },
+  zh: { title: "这个浏览器画不出 3D 自习室", body: "需要 WebGL 2", button: "刷新" },
+};
+/** WebGL 说明页：文案（按语言）、画风（进入画面的奶油卡片、海青色按钮）、不建场景、不下载模型。 */
+async function checkWebglNotice(p, lang, what) {
+  const page = p.page;
+  // 卡片有 0.4 s 的弹出动画；字体是 swap：等动画放完、字体加载完再读样式和截图
+  await page.waitForTimeout(600);
+  await page.evaluate(() => document.fonts.ready);
+  const r = await page.evaluate(() => {
+    const q = (s) => document.querySelector(s);
+    const css = (s) => (q(s) ? getComputedStyle(q(s)) : null);
+    const card = css('[data-testid="webgl-notice"] .entry-card');
+    const btn = css('[data-testid="webgl-reload"]');
+    return {
+      hook: window.__webgl?.() ?? null,
+      shown: !!q('[data-testid="webgl-notice"]') && q('[data-testid="webgl-notice"]').getBoundingClientRect().width > 0,
+      text: q('[data-testid="webgl-notice"]')?.textContent ?? "",
+      htmlLang: document.documentElement.lang,
+      canvas: getComputedStyle(document.getElementById("scene")).display,
+      card: card && { bg: card.backgroundColor, radius: card.borderRadius, color: getComputedStyle(q('[data-testid="webgl-notice"] h1')).color },
+      btn: btn && { bg: btn.backgroundColor, color: btn.color, radius: btn.borderRadius },
+      focused: document.activeElement?.dataset?.testid ?? null,
+      font: getComputedStyle(document.body).fontFamily,
+      nunito: document.fonts.check('16px "Nunito"'),
+      hooks: typeof window.__state,
+    };
+  });
+  const want = WEBGL_TEXT[lang];
+  check(r.hook?.available === false && r.shown && r.htmlLang === lang, `${what}: the notice page is shown in ${lang} (hook ${JSON.stringify(r.hook)}, html lang ${r.htmlLang})`);
+  check(r.text.includes(want.title) && r.text.includes(want.body) && r.text.includes(want.button), `${what}: it says why and what to do (${JSON.stringify(r.text.slice(0, 120))})`);
+  check(r.card?.bg === "rgb(255, 248, 236)" && r.card?.radius === "18px" && r.card?.color === "rgb(90, 58, 34)", `${what}: the same cream card with warm brown text as the entry screen (${JSON.stringify(r.card)})`);
+  check(r.btn?.bg === "rgb(63, 145, 142)" && r.btn?.color === "rgb(255, 248, 236)" && r.focused === "webgl-reload", `${what}: a sea-teal "${want.button}" button, focused (${JSON.stringify(r.btn)}, focus ${r.focused})`);
+  check(r.canvas === "none" && r.hooks === "undefined" && countReq(p.requests, /\/assets\/(models|audio)\//) === 0, `${what}: no 3D scene, no game hooks, nothing downloaded (canvas ${r.canvas}, __state ${r.hooks}, ${countReq(p.requests, /\/assets\/(models|audio)\//)} model/audio requests)`);
+  if (lang === "en") check(/^"?Nunito"?,/.test(r.font) && r.nunito, `${what}: the English page uses the self-hosted Nunito (${r.font.slice(0, 40)}, loaded ${r.nunito})`);
+  else check(!/Nunito/.test(r.font), `${what}: the Chinese page keeps the system font stack (${r.font.slice(0, 40)})`);
+  const file = path.join(ROOT, "shots", `webgl-notice${lang === "en" ? "-en" : ""}.png`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  await page.screenshot({ path: file });
+  console.log(`  info screenshot: ${file}`);
+}
+
+async function stepWebglForced(p) {
+  await checkWebglNotice(p, "en", "?webgl=fail");
+  checkOneWarning(p, /WebGL 2 is not available \(\?webgl=fail\); showing the notice page/, /^$/, "?webgl=fail");
+  // "刷新"按钮真的刷新（还是说明页）；然后把存档的语言改成中文再刷新：中文的说明页
+  await p.page.click('[data-testid="webgl-reload"]');
+  await p.page.waitForLoadState("load");
+  await p.page.evaluate(() => window.__ready);
+  const again = await p.page.evaluate(() => ({ hook: window.__webgl?.() ?? null, shown: !!document.querySelector('[data-testid="webgl-notice"]') }));
+  check(again.hook?.available === false && again.shown, `the Reload button reloads the page (notice again: ${again.shown})`);
+  const lang = await p.page.evaluate(() => {
+    const k = "seaside-study.v1";
+    const s = JSON.parse(localStorage.getItem(k));
+    s.profile.lang = "zh";
+    localStorage.setItem(k, JSON.stringify(s));
+    return s.profile.lang;
+  });
+  await p.page.reload();
+  await p.page.evaluate(() => window.__ready);
+  check(lang === "zh", "the save's language is set to Chinese");
+  await checkWebglNotice(p, "zh", "?webgl=fail, Chinese");
+  const { ours } = consoleSplit(p.messages);
+  check(ours.length === 3 && ours.every((m) => m.type === "warning" && /WebGL 2 is not available/.test(m.text)), `one WebGL warning per page load, nothing else (${ours.length}: ${short(ours)})`);
+}
+
+async function stepStorageFull(p, c) {
+  const g0 = await c.game();
+  check(g0.volatile === false && !(await c.visible("storage-notice")), "before the storage fills up there is no storage notice");
+  // 真的把配额塞满：大块往小块写，直到 1 个字符也写不进去
+  const fill = await c.page.evaluate(() => {
+    let n = 0;
+    for (let size = 1 << 20; size >= 1; size >>= 1) {
+      const v = "x".repeat(size);
+      for (;;) {
+        try {
+          localStorage.setItem(`e2e-fill-${n}`, v);
+          n++;
+        } catch {
+          break;
+        }
+      }
+    }
+    let err = null;
+    try {
+      localStorage.setItem("e2e-probe", "y");
+    } catch (e) {
+      err = e.name;
+    }
+    return { keys: n, err };
+  });
+  check(fill.err === "QuotaExceededError", `localStorage is full: ${fill.keys} filler keys, one more character throws ${fill.err}`);
+  await checkFocusWorks(c, "localStorage full");
+  const t0 = Date.now();
+  while (!(await c.visible("storage-notice")) && Date.now() - t0 < 4000) await sleep(100);
+  const g = await c.game();
+  const want = await c.uiText("storageVolatile");
+  const text = await c.page.evaluate(() => document.querySelector('[data-testid="storage-notice"]')?.textContent ?? null);
+  check(g.load.writeFailed === true && g.volatile === true && text?.includes(want) === true, `the save write fails and the page says ${JSON.stringify(want)} (writeFailed ${g.load.writeFailed}, notice ${JSON.stringify(text)})`);
+  check(g.focusing === true, `focusing goes on with the records in memory (focusing ${g.focusing})`);
+  await c.advance(3 * MIN); // 太短的专注段不记（规格 6）：拨 3 分钟，休息时这一段要进存档
+  // 腾出空间：下一次写入成功，提示消失，磁盘上的存档跟上
+  await c.page.evaluate(() => {
+    for (const k of Object.keys(localStorage)) if (k.startsWith("e2e-fill-")) localStorage.removeItem(k);
+  });
+  await c.el("rest").click();
+  await c.frames(2);
+  if (await c.visible("done-ask")) await c.el("done-no").click();
+  await c.sampleUntil((x) => x.phase === "free", { stepMs: 50, limitMs: 15000 });
+  const t1 = Date.now();
+  while ((await c.visible("storage-notice")) && Date.now() - t1 < 4000) await sleep(100);
+  const g2 = await c.game();
+  const disk = await c.page.evaluate(() => JSON.parse(localStorage.getItem("seaside-study.v1") ?? "null"));
+  check(g2.load.writeFailed === false && !(await c.visible("storage-notice")) && disk?.sessions?.length === 1, `once there is room again the save is written and the notice goes away (writeFailed ${g2.load.writeFailed}, ${disk?.sessions?.length} sessions on disk)`);
+  checkOneWarning(p, /\[save\] could not write the save to localStorage \(QuotaExceededError\)/, /^$/, "localStorage full");
+}
+
+async function stepAudioManifest404(p, c) {
+  await c.el("enter").click();
+  const a = await audioUntil(c, (x) => x.state === "failed", 5000);
+  check(a.state === "failed" && countReq(p.requests, /\/assets\/audio\/.+\.mp3$/) === 0, `manifest.json 404: the mixer turns itself off and requests no audio file (state ${a.state})`);
+  check(!(await c.visible("entry")) && (await c.visible("hint")), "manifest.json 404: the page enters normally");
+  await checkFocusWorks(c, "manifest.json 404");
+  await standIfSeated(c);
+  checkOneWarning(p, /\[audio\] could not read the audio manifest \(manifest 404\)/, /\/assets\/audio\/manifest\.json$/, "manifest.json 404");
+}
+
+async function stepAudioFiles404(p, c) {
+  await c.el("enter").click();
+  // 每首音乐各试一次（7 首）、海浪一次，然后那一层停掉；不会一直重试
+  await c.page.waitForTimeout(4000);
+  const a = await audioInfo(c);
+  const n1 = countReq(p.requests, /\/assets\/audio\/.+\.mp3$/);
+  await c.page.waitForTimeout(2000);
+  const n2 = countReq(p.requests, /\/assets\/audio\/.+\.mp3$/);
+  check(a.elements.every((e) => e.paused || e.src === null), `every .mp3 404: nothing is playing (${a.elements.filter((e) => !e.paused).length} playing)`);
+  check(n1 > 0 && n2 === n1, `every .mp3 404: the files are tried and then left alone (${n1} requests, ${n2 - n1} more in the next 2 s)`);
+  check(!(await c.visible("entry")) && (await c.visible("hint")), "every .mp3 404: the page enters normally");
+  await checkFocusWorks(c, "every .mp3 404");
+  await standIfSeated(c);
+  checkOneWarning(p, /\[audio\] (music|waves): could not load .+\.mp3/, /\/assets\/audio\/.+\.mp3$/, "every .mp3 404");
+}
+
+/** 一页降级：用 openPage（不用 withPage：那里任何警告都算错），跑 fn，关浏览器。 */
+async function fallbackPage(title, url, opts, fn) {
+  console.log(`\n${title}`);
+  const p = await openPage(url, opts);
+  try {
+    pageErrors = p.errors;
+    const c = makeContext(p.page, await p.page.evaluate(() => window.__world?.() ?? null));
+    c.requests = p.requests;
+    await runStep(c, title, (c) => fn(p, c));
+  } finally {
+    await p.browser.close();
+  }
+}
+
+// ── 静态站点（C2）：dist/ 只有复制后的英文音频文件名；挂在子路径下走一遍主流程；首屏下载量 ──
+const SUB_BASE = "/some/sub/path/";
+const MB = 1024 * 1024;
+
+function stepDistNames() {
+  console.log("\nStatic site: dist/ has no original audio file names");
+  const all = [];
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const f = path.join(d, e.name);
+      all.push(path.relative(path.join(ROOT, "dist"), f).replaceAll("\\", "/"));
+      if (e.isDirectory()) walk(f);
+    }
+  };
+  walk(path.join(ROOT, "dist"));
+  const bad = all.filter((f) => /(^|\/)(bgm|sound|sfx)(\/|$)/.test(f.replace(/^assets\/audio\/sfx(\/|$)/, "")) || /[^\x20-\x7e]/.test(f) || /FocusMusic|Library Afternoon|Seaside Morning|Tea Break|海浪|下雨声/.test(f));
+  check(bad.length === 0, `dist/ has no bgm/ or sound/ directory and no original (Chinese / spaced) audio names (${bad.join(", ") || "none"}; ${all.length} entries)`);
+  const audio = all.filter((f) => f.startsWith("assets/audio/") && /\.(mp3|ogg)$/.test(f));
+  check(audio.every((f) => /^assets\/audio\/(music-\d-[a-z0-9-]+|ambience-(waves|rain)|sfx\/[a-z0-9-]+)\.(mp3|ogg)$/.test(f)), `the audio in dist/ has only the copied English names (${audio.map((f) => f.split("/").pop()).join(", ") || "none in this checkout"})`);
+}
+
+async function stepSubpath(c, server) {
+  await c.el("enter").click();
+  await c.frames(2);
+  check((await c.game()).entered === true, `under ${SUB_BASE}: Enter works`);
+  const a = await c.page.evaluate(() => window.__assets());
+  const av = await c.avatar();
+  check(a.loaded === true && av.real === true, `under ${SUB_BASE}: the furniture and the avatar load from relative paths (furniture ${a.loaded}, avatar ${av.real})`);
+  const w = await c.holdUntilMoved("KeyS", (yaw) => ({ x: -Math.sin(yaw), z: -Math.cos(yaw) }), 0.3);
+  check(w.proj > 0.3, `under ${SUB_BASE}: the keyboard walks (${f2(w.proj)} m)`);
+  await sitAtStudySeat(c, "subpath");
+  const g = await startFromCard(c, "subpath");
+  check(g.focusing === true && g.focusText === "subpath", `under ${SUB_BASE}: sitting down and starting focus works (focusing ${g.focusing})`);
+  await c.advance(3 * MIN); // 太短的专注段不记：拨 3 分钟
+  await c.el("rest").click();
+  await c.frames(2);
+  check(await c.visible("done-ask"), `under ${SUB_BASE}: Rest asks whether it is done`);
+  await c.el("done-yes").click();
+  await c.sampleUntil((x) => x.phase === "free", { stepMs: 50, limitMs: 15000 });
+  await c.page.waitForTimeout(600);
+  const sv = await c.save();
+  check(sv.sessions.length === 1 && sv.tasks[0]?.doneMs !== null, `under ${SUB_BASE}: the session is recorded and the task marked done (${sv.sessions.length} sessions)`);
+  const au = await audioUntil(c, (x) => x.state === "running" || x.state === "failed", 5000);
+  check(au.state === "running", `under ${SUB_BASE}: the audio manifest is found (mixer ${au.state})`);
+  // 所有请求都在子路径下（没有一个指向站点根目录）
+  const own = c.requests.filter((u) => u.startsWith(server.origin));
+  const outside = own.filter((u) => !new URL(u).pathname.startsWith(SUB_BASE));
+  check(outside.length === 0, `every request stays under ${SUB_BASE} (${own.length} requests; outside: ${outside.join(", ") || "none"})`);
+  // 首屏下载（不含音频）：页面请求过的、dist/ 里的文件大小之和（同一文件只算一次）
+  const files = [...new Set(own.map((u) => new URL(u).pathname.slice(SUB_BASE.length) || "index.html"))].filter((f) => !f.startsWith("assets/audio/"));
+  let bytes = 0;
+  const rows = [];
+  for (const f of files) {
+    const full = path.join(ROOT, "dist", decodeURIComponent(f));
+    if (!fs.existsSync(full)) continue;
+    const s = fs.statSync(full).size;
+    bytes += s;
+    rows.push(`${f} ${(s / 1024).toFixed(0)} KB`);
+  }
+  console.log(`  info first-screen download (no audio): ${(bytes / MB).toFixed(2)} MB = ${rows.join(", ")}`);
+  check(bytes > 0 && bytes <= 8 * MB, `the first-screen download without audio is within 8 MB (${(bytes / MB).toFixed(2)} MB in ${files.length} files)`);
+  // 子路径不带结尾斜杠：服务器 301 到带斜杠的地址，页面照常打开
+  const r = await fetch(server.origin + SUB_BASE.slice(0, -1), { redirect: "manual" });
+  check(r.status === 301 && r.headers.get("location") === SUB_BASE, `${SUB_BASE.slice(0, -1)} redirects to ${SUB_BASE} (${r.status} -> ${r.headers.get("location")})`);
+}
+
 // ───────────────────────── 主流程 ─────────────────────────
 
 let server;
@@ -2196,22 +2476,11 @@ try {
         },
       },
     );
-    // localStorage 不可用（隐私模式之类：访问就抛错）：内存存档、提示"关闭页面后记录不会保留"、照样能专注
-    await withPage(
+    // localStorage 不可用（隐私模式之类：访问就抛错）：内存存档、提示"关闭页面后记录不会保留"、照样能专注。
+    // M5 批次 C：控制台恰好一条说明（"[save] localStorage is not usable …"），所以这一页从 withPage 换成 openPage（withPage 把任何警告都算错）
+    await fallbackPage(
+      "localStorage unavailable",
       server.url + "/?enter=1",
-      async ({ page, errors }) => {
-        pageErrors = errors;
-        console.log("\nlocalStorage unavailable");
-        const c = makeContext(page, await page.evaluate(() => window.__world()));
-        await runStep(c, "localStorage unavailable", async (c) => {
-          const g = await c.game();
-          check(g.load.volatile === true && g.volatile === true, `the page boots on an in-memory save (load.volatile ${g.load.volatile})`);
-          const want = await c.uiText("storageVolatile");
-          const text = await page.evaluate(() => document.querySelector('[data-testid="storage-notice"]')?.textContent ?? null);
-          check(text?.includes(want) === true, `the page says ${JSON.stringify(want)} (${JSON.stringify(text)})`);
-          await checkFocusWorks(c, "no localStorage");
-        });
-      },
       {
         init: () => {
           Object.defineProperty(window, "localStorage", {
@@ -2222,7 +2491,50 @@ try {
           });
         },
       },
+      async (p, c) => {
+        const page = p.page;
+        const g = await c.game();
+        check(g.load.volatile === true && g.volatile === true, `the page boots on an in-memory save (load.volatile ${g.load.volatile})`);
+        const want = await c.uiText("storageVolatile");
+        const text = await page.evaluate(() => document.querySelector('[data-testid="storage-notice"]')?.textContent ?? null);
+        check(text?.includes(want) === true, `the page says ${JSON.stringify(want)} (${JSON.stringify(text)})`);
+        await checkFocusWorks(c, "no localStorage");
+        checkOneWarning(p, /^\[save\] localStorage is not usable \(storage unavailable\); this session keeps its records in memory/, /^$/, "localStorage unavailable");
+      },
     );
+    // ── M5 批次 C：降级路径（真的 404、WebGL 不可用、localStorage 满） ──
+    await fallbackPage("Fallback (furniture.glb 404)", server.url + "/?enter=1", { route: route404("**/assets/models/furniture.glb") }, stepFurniture404);
+    await fallbackPage("Fallback (avatar.glb 404)", server.url + "/?enter=1", { route: route404("**/assets/models/avatar.glb") }, stepAvatar404);
+    await fallbackPage("Fallback (?webgl=fail)", server.url + "/?webgl=fail", {}, stepWebglForced);
+    await fallbackPage("Fallback (Chrome started with --disable-webgl)", server.url + "/", { args: ["--disable-webgl"] }, async (p) => {
+      await checkWebglNotice(p, "en", "--disable-webgl");
+      checkOneWarning(p, /^WebGL 2 is not available; showing the notice page/, /^$/, "--disable-webgl");
+    });
+    await fallbackPage("Fallback (localStorage full)", server.url + `/?enter=1&now=${FOCUS_NOW}`, {}, stepStorageFull);
+    await fallbackPage("Fallback (audio manifest 404)", server.url + `/?now=${FOCUS_NOW}`, { route: route404("**/assets/audio/manifest.json") }, stepAudioManifest404);
+    {
+      const man = JSON.parse(fs.readFileSync(path.join(ROOT, "dist/assets/audio/manifest.json"), "utf8"));
+      if (man.music.length === 0 && !man.ambience.waves) {
+        console.log("\nFallback (every .mp3 404)");
+        note("no audio files in this checkout (bgm/ and sound/ are not here): nothing to 404, skipped");
+      } else await fallbackPage("Fallback (every .mp3 404)", server.url + `/?now=${FOCUS_NOW}`, { route: route404("**/assets/audio/*.mp3") }, stepAudioFiles404);
+    }
+    // ── M5 批次 C2：静态站点。dist/ 的文件名；把 dist/ 挂在子路径下（tools/serve-dist.mjs）走一遍主流程：进入、走、坐下、专注、休息 ──
+    stepDistNames();
+    {
+      const sub = await serveDist({ base: SUB_BASE });
+      try {
+        await withPage(sub.url + `/?now=${FOCUS_NOW}`, async ({ page, errors, requests }) => {
+          pageErrors = errors;
+          console.log(`\nStatic site under a sub-path (${sub.url}/)`);
+          const c = makeContext(page, await page.evaluate(() => window.__world()));
+          c.requests = requests;
+          await runStep(c, `Static site under ${SUB_BASE}: enter, walk, sit, focus, rest`, (c) => stepSubpath(c, sub));
+        });
+      } finally {
+        await sub.close();
+      }
+    }
     // 没有错误：withPage 在 fn 之后若收集到页面错误会抛出
     check(true, "no page errors or console errors/warnings");
   } catch (e) {

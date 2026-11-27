@@ -1,117 +1,31 @@
 import fs from "node:fs";
-import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { startStaticServer } from "../serve-dist.mjs";
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const DIST = path.join(ROOT, "dist");
-const TYPES = {
-  ".html": "text/html",
-  ".js": "text/javascript",
-  ".mjs": "text/javascript",
-  ".css": "text/css",
-  ".json": "application/json",
-  ".map": "application/json",
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".webp": "image/webp",
-  ".ktx2": "image/ktx2",
-  ".svg": "image/svg+xml",
-  ".woff2": "font/woff2",
-  ".glb": "model/gltf-binary",
-  ".gltf": "model/gltf+json",
-  ".bin": "application/octet-stream",
-  ".wasm": "application/wasm",
-  ".mp3": "audio/mpeg",
-  ".ogg": "audio/ogg",
-  ".m4a": "audio/mp4",
-  ".wav": "audio/wav",
-  ".txt": "text/plain",
-};
 
-/** 解析单个 Range 头。返回 {start,end}、"invalid"（忽略，按整文件发）或 "unsatisfiable"。 */
-function parseRange(header, size) {
-  const m = /^bytes=(\d*)-(\d*)$/.exec(header ?? "");
-  if (!m || (m[1] === "" && m[2] === "")) return "invalid";
-  let start;
-  let end;
-  if (m[1] === "") {
-    const n = Number(m[2]); // 后缀区间：最后 n 字节
-    if (n === 0) return "unsatisfiable";
-    start = Math.max(0, size - n);
-    end = size - 1;
-  } else {
-    start = Number(m[1]);
-    end = m[2] === "" ? size - 1 : Math.min(Number(m[2]), size - 1);
-  }
-  if (start >= size || start > end) return "unsatisfiable";
-  return { start, end };
-}
-
-/** 把 dist/ 当静态站点服务在随机端口上，并确认服务的确实是这个项目的构建产物。 */
-export function serveDist() {
+/**
+ * 把 dist/ 当静态站点服务在随机端口上（服务器在 tools/serve-dist.mjs），并确认服务的确实是这个项目的构建产物。
+ * base：挂在哪个子路径下（默认 "/"；M5 批次 C2 的端到端测试用 "/some/sub/path/" 确认相对路径的构建在子路径下也能打开）。
+ * 返回的 url 不带结尾斜杠（调用方写 server.url + "/?enter=1"），所以子路径下也是 url + "/…"。
+ */
+export async function serveDist({ base = "/" } = {}) {
   if (!fs.existsSync(path.join(DIST, "index.html"))) throw new Error("dist/index.html missing: run `npm run build` first");
-  return new Promise((resolve, reject) => {
-    const server = http.createServer((req, res) => {
-      let rel;
-      try {
-        rel = decodeURIComponent(new URL(req.url, "http://x").pathname);
-      } catch {
-        res.writeHead(400).end();
-        return;
-      }
-      const file = path.resolve(DIST, "." + (rel === "/" ? "/index.html" : rel));
-      const inside = file === DIST || file.startsWith(DIST + path.sep);
-      if (!inside || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
-        res.writeHead(404).end();
-        return;
-      }
-      const size = fs.statSync(file).size;
-      const headers = {
-        "content-type": TYPES[path.extname(file).toLowerCase()] ?? "application/octet-stream",
-        "accept-ranges": "bytes",
-      };
-      let status = 200;
-      let opts;
-      if (req.headers.range) {
-        const r = parseRange(req.headers.range, size);
-        if (r === "unsatisfiable") {
-          res.writeHead(416, { "content-range": `bytes */${size}` }).end();
-          return;
-        }
-        if (r !== "invalid") {
-          status = 206;
-          opts = r;
-          headers["content-range"] = `bytes ${r.start}-${r.end}/${size}`;
-          headers["content-length"] = r.end - r.start + 1;
-        }
-      }
-      if (status === 200) headers["content-length"] = size;
-      res.writeHead(status, headers);
-      const stream = fs.createReadStream(file, opts);
-      stream.on("error", () => {
-        if (!res.headersSent) res.writeHead(500).end();
-        else res.destroy();
-      });
-      stream.pipe(res);
-    });
-    server.on("error", reject);
-    server.listen(0, "127.0.0.1", async () => {
-      const url = `http://127.0.0.1:${server.address().port}`;
-      try {
-        const html = await (await fetch(url + "/")).text();
-        if (!html.includes("<title>Seaside Study Room</title>")) throw new Error("served page is not this project");
-        // 负面探针：dist/ 里不该有 package.json；如果有，说明服务的是仓库根目录。
-        if ((await fetch(url + "/package.json")).status !== 404) throw new Error("serving the repo root, not dist/");
-        resolve({ url, close: () => new Promise((r) => (server.closeAllConnections?.(), server.close(r))) });
-      } catch (e) {
-        server.close();
-        reject(e);
-      }
-    });
-  });
+  const s = await startStaticServer({ root: DIST, base });
+  const url = s.url.slice(0, -1);
+  try {
+    const html = await (await fetch(url + "/")).text();
+    if (!html.includes("<title>Seaside Study Room</title>")) throw new Error("served page is not this project");
+    // 负面探针：dist/ 里不该有 package.json；如果有，说明服务的是仓库根目录。
+    if ((await fetch(url + "/package.json")).status !== 404) throw new Error("serving the repo root, not dist/");
+  } catch (e) {
+    await s.close();
+    throw e;
+  }
+  return { url, origin: s.origin, base: s.base, close: s.close };
 }
 
 // 测试用的显卡：默认钉在集显（--force_low_power_gpu）。
@@ -127,18 +41,23 @@ const GPU_ARGS = process.env.GATE_GPU === "default" ? [] : ["--force_low_power_g
  * init：在页面自己的脚本之前运行的脚本（page.addInitScript 的参数：函数或 { content }），每次导航（含刷新）都会再运行一次。
  * M4 的端到端测试用它在启动前注入存档（损坏的存档、localStorage 不可用）。
  * bfcache：true = 打开往返缓存（Playwright 默认用 --disable-back-forward-cache 把它关了；M5 批次 B 的端到端测试要真的从缓存里恢复页面）。
+ * args：额外的 Chrome 启动参数（M5 批次 C：--disable-webgl 真的关掉 WebGL）。
+ * route：async (page) => {…}，在 goto 之前调，用来挂 page.route（M5 批次 C：让某个模型 / 音频文件真的 404）。
+ * 返回值里的 messages 是页面的全部控制台消息 { type, text, url }（url = 消息来源，例如浏览器自己报的"Failed to load resource"指向哪个文件）。
  */
-export async function openPage(url, { width = 1280, height = 720, deviceScaleFactor = 1, init = null, bfcache = false } = {}) {
+export async function openPage(url, { width = 1280, height = 720, deviceScaleFactor = 1, init = null, bfcache = false, args = [], route = null } = {}) {
   const browser = await chromium.launch({
     channel: "chrome",
     headless: true,
-    args: ["--use-angle=default", "--enable-gpu", "--ignore-gpu-blocklist", "--force-color-profile=srgb", ...GPU_ARGS],
+    args: ["--use-angle=default", "--enable-gpu", "--ignore-gpu-blocklist", "--force-color-profile=srgb", ...GPU_ARGS, ...args],
     ...(bfcache ? { ignoreDefaultArgs: ["--disable-back-forward-cache"] } : {}),
   });
   // bfcache 的那一页还要在同一个上下文里开第二个标签页（同一份 localStorage）：browser.newPage() 的上下文不让再开页，所以显式建上下文
   const page = bfcache ? await (await browser.newContext({ viewport: { width, height }, deviceScaleFactor })).newPage() : await browser.newPage({ viewport: { width, height }, deviceScaleFactor });
   if (init) await page.addInitScript(init);
+  if (route) await route(page);
   const errors = [];
+  const messages = [];
   // 页面发过的全部请求的 URL（M5 批次 A：点"进入"之前不许有音频请求；音效缺文件时不许反复请求）。和 pageerror 一样在 goto 之前挂
   const requests = [];
   page.on("request", (r) => requests.push(r.url()));
@@ -151,6 +70,7 @@ export async function openPage(url, { width = 1280, height = 720, deviceScaleFac
     fail(new Error("page error: " + String(e.stack ?? e)));
   });
   page.on("console", (m) => {
+    messages.push({ type: m.type(), text: m.text(), url: m.location()?.url ?? "" });
     if (m.type() === "error" || m.type() === "warning") errors.push(`[console.${m.type()}] ${m.text()}`);
   });
   let timer;
@@ -176,7 +96,7 @@ export async function openPage(url, { width = 1280, height = 720, deviceScaleFac
     const ext = gl?.getExtension("WEBGL_debug_renderer_info");
     return ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : "unknown";
   });
-  return { browser, page, errors, gpu, requests };
+  return { browser, page, errors, gpu, requests, messages };
 }
 
 /** 打开页面、运行 fn，无论成败都关浏览器；fn 之后若页面报过错就抛出收集到的全部消息。 */

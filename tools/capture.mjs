@@ -51,6 +51,8 @@ try {
       for (const name of names) {
         if (!(await page.evaluate(([n, l]) => window.__uiShot(n, l), [name, lang]))) throw new Error("ui shot unavailable: " + name);
         await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+        // M5 批次 C3：英文界面用自托管的 Nunito（font-display: swap）。等三个字重都加载完再截，否则可能截到系统字体
+        if (lang === "en") await page.evaluate(() => Promise.all(["400", "600", "700"].map((w) => document.fonts.load(`${w} 16px Nunito`))).then(() => document.fonts.ready));
         await page.screenshot({ path: path.join(out, `${name}${lang === "en" ? "-en" : ""}.png`) });
         console.log("shot", name, lang);
       }

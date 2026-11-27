@@ -1,0 +1,32 @@
+/*
+ * 英文界面的字体（规格 9；M5 批次 C3）：Nunito（圆润的无衬线体，SIL Open Font License 1.1，见 README 的"字体许可"），
+ * 来自 npm 包 @fontsource/nunito，只取 latin 子集的 woff2、界面用到的三个字重（400 / 600 / 700），随构建打包、自托管。
+ * 只在 <html lang="en"> 时用（style.css 里 :root:lang(en) 换 --font）；中文界面不引用它，浏览器也就不下载。
+ * unicode-range 限定在 latin：英文界面里用户自己写的中文（名字、专注内容、便利贴）照样落到后面的系统字体栈。
+ */
+@font-face {
+  font-family: "Nunito";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url("@fontsource/nunito/files/nunito-latin-400-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Nunito";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 600;
+  src: url("@fontsource/nunito/files/nunito-latin-600-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Nunito";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 700;
+  src: url("@fontsource/nunito/files/nunito-latin-700-normal.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
