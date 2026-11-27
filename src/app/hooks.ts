@@ -55,8 +55,8 @@ declare global {
     /** 玩家的小人：real = 真角色（false = 模型没加载出来，是占位小人）；clip / time = 正在播的片段和它的时刻；look = 外观（占位小人为 null）。 */
     /** spec = 外观数据（发型、色板索引、配饰）；cup = 手里的茶杯现在是否显示（只在 drink 片段里）；drinking = 在茶水台喝茶（M4 批次 D）。 */
     __avatar(): { real: boolean; clip: RuntimeClip | null; time: number; look: AvatarLook | null; spec: AvatarSpec | null; cup: boolean; drinking: boolean };
-    /** 头顶气泡（M3 批次 C）：某个角色（缺省 = 玩家 "player"）现在挂着的文字、是否显示、尖角在页面上的坐标；没挂 = null。 */
-    __bubble(avatarId?: string): { text: string; title: string | null; visible: boolean; x: number; y: number } | null;
+    /** 头顶气泡（M3 批次 C）：某个角色（缺省 = 玩家 "player"）现在挂着的文字、是否显示、尖角在页面上的坐标、气泡相对尖角水平推了多少（dx，M5）；没挂 = null。 */
+    __bubble(avatarId?: string): { text: string; title: string | null; visible: boolean; x: number; y: number; dx: number } | null;
     /** 给一个角色挂上 / 换掉 / 拿掉（null）头顶气泡：应用层 setBubble(avatarId, text | null) 的调试入口。 */
     __setBubble(text: string | null, avatarId?: string): void;
     __setLight(name: LightName, k: number): void;
@@ -146,7 +146,7 @@ export type HookContext = {
   pickAt(clientX: number, clientY: number): Pick;
   store: Store<UiState>;
   /** 头顶气泡：set = setBubble(avatarId, text | null)；place = 按当前相机把每个气泡摆到位；state = 现在的文字和位置。 */
-  bubbles: { set(avatarId: string, text: string | null): void; place(): void; state(avatarId: string): { text: string; title: string | null; visible: boolean; x: number; y: number } | null };
+  bubbles: { set(avatarId: string, text: string | null): void; place(): void; state(avatarId: string): { text: string; title: string | null; visible: boolean; x: number; y: number; dx: number } | null };
   /** __shot 冻结画面时调（M4：拿掉玩法驱动的头顶气泡——名字是随机的，截图要确定；批次 C：NPC 回到开局、定在代表帧）。name = 机位名。 */
   onFreeze?(name: string): void;
   assets: { loaded: boolean; ids: string[]; covered: string[]; graybox: string[] };

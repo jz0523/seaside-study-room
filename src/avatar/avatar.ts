@@ -58,6 +58,8 @@ export type Avatar = {
   update(dt: number): void;
   setSeat(forward: number, y: number, weight: number): void;
   setPose(pose: Pose | null): void;
+  /** 身体和头上东西的描边外壳画不画（M5 画质档：远处的 NPC 不画，省 2 次绘制调用）。默认画。 */
+  setOutline(on: boolean): void;
   /** 正在播（或冻结在）哪个片段、到了哪个时刻；还没播过 = null。 */
   clip(): RuntimeClip | null;
   time(): number;
@@ -279,6 +281,10 @@ export function createAvatar(assets: AvatarAssets, look: AvatarLook = DEFAULT_LO
       current = null;
       applyPose(rig, pose);
       syncCup();
+    },
+    setOutline(on) {
+      hull.visible = on;
+      wearHull.visible = on;
     },
     clip: () => current,
     time: () => (current && mixer ? actions[current].time : 0),

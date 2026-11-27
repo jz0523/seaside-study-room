@@ -58,7 +58,10 @@ export type Session = { id: string; taskId: string | null; startMs: number; endM
 export type DayRecord = { focusSeconds: number; checkedIn: boolean };
 export type WallNote = { id: string; text: string; color: number; createdMs: number };
 export type ActiveSession = { taskId: string | null; startMs: number; lastSeenMs: number };
-export type Settings = { pomodoro: PomodoroMode; focusFps: 30 | 60; volumes: { music: number; waves: number; rain: number } };
+/** 画质（M5 批次 B，app/quality.ts）：auto = 卡顿时自动降档、流畅时回升；其余 = 固定在那一档。 */
+export type QualitySetting = "auto" | "high" | "medium" | "low";
+export const QUALITY_SETTINGS: readonly QualitySetting[] = ["auto", "high", "medium", "low"];
+export type Settings = { pomodoro: PomodoroMode; focusFps: 30 | 60; volumes: { music: number; waves: number; rain: number }; quality: QualitySetting };
 export type Profile = { name: string; avatar: AvatarSpec; lang: Lang };
 
 export type Save = {
@@ -76,6 +79,7 @@ export const DEFAULT_SETTINGS: Settings = Object.freeze({
   pomodoro: "off",
   focusFps: 30,
   volumes: Object.freeze({ music: 0.5, waves: 0.6, rain: 0 }),
+  quality: "auto",
 }) as Settings;
 
 /** 存储：只用到 Web Storage 的这几个方法（key / length 可选，用来清理旧备份）。 */
@@ -151,7 +155,10 @@ function validateSettings(x: unknown, ctx: Ctx): Settings {
   const d = DEFAULT_SETTINGS.volumes;
   const volumes = { music: clamp01(v.music, d.music), waves: clamp01(v.waves, d.waves), rain: clamp01(v.rain, d.rain) };
   if (volumes.music !== v.music || volumes.waves !== v.waves || volumes.rain !== v.rain) ctx.problems.push("settings.volumes values");
-  return { pomodoro, focusFps, volumes };
+  // M5 加的字段：M4 及更早的存档没有它，补默认值、不算损坏（不备份、照常 "loaded"）；有但不认识才算要修的
+  const quality =
+    o.quality === undefined ? DEFAULT_SETTINGS.quality : QUALITY_SETTINGS.includes(o.quality as QualitySetting) ? (o.quality as QualitySetting) : (ctx.problems.push("settings.quality"), DEFAULT_SETTINGS.quality);
+  return { pomodoro, focusFps, volumes, quality };
 }
 
 /** 数组字段的通用流程：不是数组 → 空；逐条校验，不合法丢掉；id 去重；超过上限留最新。 */

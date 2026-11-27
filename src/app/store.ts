@@ -3,6 +3,7 @@ import { type Save } from "../game/save";
 import { type Lang } from "../i18n/strings";
 import { type Phase } from "../player/controller";
 import { type FlowView } from "./focus";
+import { type QualityTier } from "./quality";
 
 export type Store<T> = {
   get(): T;
@@ -62,4 +63,9 @@ export type UiState = {
   profileTab: "records" | "settings";
   /** 当前存档（主页、便利贴面板读它；存档是不可变的，换了就是新对象）。 */
   save: Save;
+  /** 现在用的画质档（M5 批次 B，app/quality.ts；设置为"自动"时会变）和内部渲染像素占屏幕原生像素的比例（像素比 / 设备像素比，设置页显示成百分比）。 */
+  qualityTier: QualityTier;
+  renderScale: number;
+  /** 另一个标签页写了存档（M5 批次 B）：提示"已在别的标签页打开"。 */
+  otherTab: boolean;
 } & FlowView;

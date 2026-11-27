@@ -15,21 +15,42 @@ import { createPlaceholderAvatar, type PlaceholderAvatar } from "./placeholder";
  * 喝茶（pose "drinking"）：drink 是一次性的片段，这里每 DRINK_CYCLE 秒喝一口（中间站着 idle）。
  * 模型没加载出来（assets = null，降级路径 ?assets=fail / ?avatar=fail）：每个 Actor 一个 M1 的淡紫色占位小人，照样走、坐下时下沉，没有动画。
  * 每帧不分配：驱动用的两个对象是池子共用的，角色按 id 存在 Map 里。
+ * 画质（M5 批次 B，app/quality.ts）：setDetail 给出描边和动画的距离；view(camera) 每帧在相机定了之后调——离镜头超过 outlineM 的不画描边，
+ * 超过 animFullM 或不在画面里的，下一帧起动画每 animEvery 帧才推一次（攒着的 dt 一起推，动作不变慢；各人错开帧，不在同一帧扎堆）。
  */
-export type CrowdFigureInfo = { id: string; real: boolean; visible: boolean; clip: RuntimeClip | null; time: number; x: number; z: number };
+export type CrowdDetail = { outlineM: number; animFullM: number; animEvery: number };
+export const FULL_DETAIL: CrowdDetail = Object.freeze({ outlineM: Infinity, animFullM: Infinity, animEvery: 1 });
+export type CrowdFigureInfo = { id: string; real: boolean; visible: boolean; clip: RuntimeClip | null; time: number; x: number; z: number; outline: boolean; throttled: boolean };
 export type Crowd = {
   group: THREE.Group;
   sync(actors: readonly Actor[], dt: number): void;
   freeze(actors: readonly Actor[]): void;
   headTop(id: string, lift: number, out: THREE.Vector3): THREE.Vector3 | null;
   info(): CrowdFigureInfo[];
+  setDetail(detail: CrowdDetail): void;
+  view(camera: THREE.Camera): void;
+  /** 调试 / 测试：现在画着描边的角色数、动画减帧的角色数。 */
+  detailInfo(): { outlined: number; throttled: number; detail: CrowdDetail };
   dispose(): void;
 };
 
 /** 站着喝茶时多久喝一口（秒）：drink 片段 2.6 s，之后站着歇一会儿。 */
 export const DRINK_CYCLE = 7;
 
-type Figure = { avatar: Avatar | null; placeholder: PlaceholderAvatar | null; group: THREE.Group; spec: Actor["avatar"]; drinkT: number; seen: number };
+type Figure = {
+  avatar: Avatar | null;
+  placeholder: PlaceholderAvatar | null;
+  group: THREE.Group;
+  spec: Actor["avatar"];
+  drinkT: number;
+  seen: number;
+  /** 错开减帧用的序号。 */
+  slot: number;
+  /** 画着描边；离得远 / 不在画面里（动画减帧）；减帧时攒着没推的 dt。 */
+  outline: boolean;
+  far: boolean;
+  pendingDt: number;
+};
 
 const drive: AvatarDrive = { phase: "free", seatId: null, moving: false, speed: 0, sit: 0 };
 const choice: ClipChoice = { clip: "idle", rate: 1, at: null };
@@ -48,16 +69,22 @@ export function createCrowd(assets: AvatarAssets | null): Crowd {
   group.name = "crowd";
   const figures = new Map<string, Figure>();
   let frame = 0;
+  let slots = 0;
+  let detail: CrowdDetail = FULL_DETAIL;
+  const frustum = new THREE.Frustum();
+  const vp = new THREE.Matrix4();
+  const sphere = new THREE.Sphere(new THREE.Vector3(), 1);
+  const camPos = new THREE.Vector3();
 
   const figureOf = (a: Actor): Figure => {
     let f = figures.get(a.id);
     if (!f) {
       if (assets) {
         const avatar = createAvatar(assets, undefined, { spec: a.avatar });
-        f = { avatar, placeholder: null, group: avatar.group, spec: a.avatar, drinkT: 0, seen: frame };
+        f = { avatar, placeholder: null, group: avatar.group, spec: a.avatar, drinkT: 0, seen: frame, slot: slots++, outline: true, far: false, pendingDt: 0 };
       } else {
         const placeholder = createPlaceholderAvatar();
-        f = { avatar: null, placeholder, group: placeholder.group, spec: a.avatar, drinkT: 0, seen: frame };
+        f = { avatar: null, placeholder, group: placeholder.group, spec: a.avatar, drinkT: 0, seen: frame, slot: slots++, outline: true, far: false, pendingDt: 0 };
       }
       f.group.name = `crowd.${a.id}`;
       figures.set(a.id, f);
@@ -98,6 +125,30 @@ export function createCrowd(assets: AvatarAssets | null): Crowd {
     figures.delete(id);
   };
   const sweep = () => figures.forEach(sweepOne);
+  const viewOne = (f: Figure) => {
+    const p = f.group.position;
+    const d = Math.hypot(p.x - camPos.x, p.z - camPos.z);
+    const outline = d <= detail.outlineM;
+    if (outline !== f.outline) {
+      f.outline = outline;
+      f.avatar?.setOutline(outline);
+    }
+    sphere.center.set(p.x, DIMS.avatarHeight / 2, p.z);
+    f.far = detail.animEvery > 1 && (d > detail.animFullM || !frustum.intersectsSphere(sphere));
+  };
+  /** 这一帧推不推它的动画、推多少：不减帧 = dt；减帧 = 轮到它的那一帧推攒着的全部，其余帧 0（不推）。 */
+  const animDt = (f: Figure, dt: number): number => {
+    if (!f.far) {
+      const d = dt + f.pendingDt;
+      f.pendingDt = 0;
+      return d;
+    }
+    f.pendingDt += dt;
+    if ((frame + f.slot) % detail.animEvery !== 0) return 0;
+    const d = f.pendingDt;
+    f.pendingDt = 0;
+    return d;
+  };
 
   return {
     group,
@@ -118,7 +169,8 @@ export function createCrowd(assets: AvatarAssets | null): Crowd {
           const c = avatarClip(driveOf(a), choice);
           av.play(c.clip, c);
         }
-        av.update(dt);
+        const step = animDt(f, dt);
+        if (step > 0 || !f.far) av.update(step);
       }
       sweep();
     },
@@ -130,6 +182,7 @@ export function createCrowd(assets: AvatarAssets | null): Crowd {
         const av = f.avatar;
         if (!av) continue;
         f.drinkT = CLIPS.drink.still;
+        f.pendingDt = 0;
         if (a.pose === "drinking") {
           av.still("drink");
           continue;
@@ -157,7 +210,28 @@ export function createCrowd(assets: AvatarAssets | null): Crowd {
         time: f.avatar?.time() ?? 0,
         x: f.group.position.x,
         z: f.group.position.z,
+        outline: f.outline,
+        throttled: f.far,
       })),
+    setDetail(d) {
+      detail = d;
+    },
+    view(camera) {
+      camera.updateMatrixWorld();
+      vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      frustum.setFromProjectionMatrix(vp);
+      camera.getWorldPosition(camPos);
+      figures.forEach(viewOne);
+    },
+    detailInfo() {
+      let outlined = 0;
+      let throttled = 0;
+      for (const f of figures.values()) {
+        if (f.avatar && f.outline) outlined++;
+        if (f.far) throttled++;
+      }
+      return { outlined, throttled, detail };
+    },
     dispose() {
       for (const f of figures.values()) f.avatar?.dispose();
       figures.clear();

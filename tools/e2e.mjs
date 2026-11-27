@@ -16,6 +16,9 @@
 // M5 批次 A："音频"一页：点"进入"之前没有任何音频请求；进入后音乐和海浪在播（读 __audio()，无头浏览器里听不到）、雨声默认不下载；
 // 设置里拖音量滑块 gain 立刻变、音量 0 暂停；坐下 / 起身调了音效、没有音效文件时不发请求；走进休息室、露台海浪的低通和音量跟着变；
 // 曲间交叉和循环接缝（用 __audioSeek 拨到接近结尾）。?audio=fail 一页：音频不可用时照常能专注、恰好一条警告。
+// M5 批次 B："画质"一页：喂假的帧间隔（__qualityFeed）验证掉档、冷却、回升、退避，像素比和 NPC 描边跟着变，冻结时固定 high；
+// "换座位"一页：专注中点别的座位先问"完成了吗"、起身、走过去坐下；"往返缓存"一页（打开 bfcache）：导航走再后退，离开的时间不算专注，
+// 离开时别的页面写了存档 / 另一个标签页写了存档都提示"已在别的标签页打开"。设置、删事项、撕便利贴之后各刷新一次，核对磁盘上的存档。
 import fs from "node:fs";
 import path from "node:path";
 import { ROOT, openPage, serveDist, withPage } from "./lib/harness.mjs";
@@ -27,10 +30,11 @@ import { ROOT, openPage, serveDist, withPage } from "./lib/harness.mjs";
 // 420 s 不变（M4 批次 C）：多了 NPC 一页（约 15 s）。
 // 420 → 540 s（M4 批次 D）：多了主页的三步（含一次刷新）和分享墙 / 茶水台一页（从图书馆走到休息室东墙两次、刷新一次）。
 // 540 → 660 s（M5 批次 A）：多了音频一页（走进休息室和露台、等两次交叉淡化）和 ?audio=fail 一页。
+// 660 → 780 s（M5 批次 B）：多了画质、换座位、往返缓存 / 两个标签页三页，以及设置和便利贴之后各一次刷新。
 setTimeout(() => {
-  console.error("tool timed out after 660 s");
+  console.error("tool timed out after 780 s");
   process.exit(2);
-}, 660_000).unref();
+}, 780_000).unref();
 
 const fails = [];
 const check = (ok, msg) => {
@@ -626,7 +630,18 @@ async function stepSeated(c) {
   await c.page.keyboard.press("KeyV");
   check((await c.state()).mode === "first", "V switches back to first person");
   await c.page.waitForTimeout(400);
-  const findOther = async () => (await c.clickableSeat({ kind: "study", exclude: seat.id })) ?? (await c.clickableSeat({ exclude: seat.id }));
+  // M5 批次 B：坐着点一个空座位现在会起身走过去（和点茶水台一样，见 "Switching seats while focusing" 那一页）；
+  // 这里留下的负例：坐着点别人（NPC）坐着 / 保留着的座位，什么都不做
+  const findOther = async () => {
+    const taken = await c.takenSeats();
+    for (const s of c.world.seats) {
+      if (!taken.has(s.id) || s.id === seat.id) continue;
+      const q = await c.seatScreen(s.id);
+      if (!(await c.reachable(q.x, q.y))) continue;
+      if ((await c.pickAt(q.x, q.y)) === `seat:${s.id}`) return s;
+    }
+    return null;
+  };
   let other = await findOther();
   let switched = false;
   if (!other) {
@@ -636,14 +651,14 @@ async function stepSeated(c) {
     await c.page.waitForTimeout(900);
     other = await findOther();
   }
-  if (!other) note("clicking another seat while seated: no other seat is clickable from the seat");
+  if (!other) note("clicking someone else's seat while seated: no such seat is clickable from the seat");
   else {
     a = await c.state();
     const p = await c.seatScreen(other.id);
     await c.page.mouse.click(p.x, p.y);
     await c.page.waitForTimeout(500);
     s = await c.state();
-    check(s.phase === "seated" && s.seatId === seat.id && dist(a, s) < 0.01, `clicking ${other.id} while seated does nothing (phase ${s.phase}, seat ${s.seatId})`);
+    check(s.phase === "seated" && s.seatId === seat.id && dist(a, s) < 0.01 && (await c.game()).focusing, `clicking ${other.id} (someone else's) while seated does nothing: still seated and focusing (phase ${s.phase}, seat ${s.seatId})`);
   }
   if (switched) {
     await c.page.keyboard.press("KeyV");
@@ -862,6 +877,9 @@ async function stepFocusCard(c) {
   await c.page.waitForTimeout(900);
   const b2 = await c.page.evaluate(() => window.__bubble());
   check(b2?.visible === true && b2.title === sv.profile.name, `third person while focusing: the bubble shows with the saved name (${JSON.stringify(b2)})`);
+  // 专注时 NPC 的气泡全部收起（M5 批次 B 写成明确的规则：水平推回之后贴边的邻座气泡不再"顺带"被藏住）
+  const npcShown = await c.page.evaluate(() => window.__npcs().filter((n) => window.__bubble(n.id)?.visible).length);
+  check(npcShown === 0, `while focusing no NPC bubble is shown (${npcShown} visible)`);
   await c.page.keyboard.press("KeyV");
   await c.page.waitForTimeout(300);
 }
@@ -1218,6 +1236,9 @@ async function stepProfileEdit(c) {
   const a2 = await c.avatar();
   const sv2 = await c.save();
   check(sv2.profile.name === "海边的猫" && JSON.stringify(a2.spec) === JSON.stringify(a.spec), `after a reload the name and the outfit are kept (${sv2.profile.name}, ${JSON.stringify(a2.spec)})`);
+  // M4 合并前审查：删掉的事项真的从磁盘上删了（刷新之后读存档，也直接读 localStorage）
+  const diskTasks = await c.page.evaluate(() => JSON.parse(localStorage.getItem("seaside-study.v1")).tasks.map((t) => t.text));
+  check(!sv2.tasks.some((t) => t.text === "要删掉的事") && !diskTasks.includes("要删掉的事") && diskTasks.includes("线性代数"), `after a reload the deleted task is still gone (on disk: ${diskTasks.join(", ")})`);
   check((await c.page.evaluate(() => window.__bubble()))?.title === "海边的猫", "and the bubble still has the new name");
 }
 
@@ -1246,6 +1267,36 @@ async function stepProfileSettings(c) {
   await c.frames(2);
   const st = (await c.save()).settings;
   check(st.focusFps === 60 && st.pomodoro === "50/10" && Math.abs(st.volumes.music - 0.7) < 1e-9, `frame rate, pomodoro and volume are saved (${JSON.stringify(st)})`);
+  // M5 批次 B：画质（自动 / 高 / 中 / 低）。固定在"低"：马上换档、存进存档；面板上写着现在是哪一档
+  check((await c.save()).settings.quality === "auto" && (await c.page.evaluate(() => document.querySelector('[data-testid="set-quality-auto"]')?.getAttribute("aria-checked"))) === "true", "the graphics setting starts on auto");
+  // 这一页的控制器看的是真实帧间隔（"自动"可能已经换过档）：面板写的必须是现在这一档
+  const tierNow = (await quality(c)).tier;
+  const row0 = await checkQualityRow(c, tierNow);
+  check(row0.ok, `the settings say the current tier is ${tierNow} (${row0.text})`);
+  await c.el("set-quality-low").click();
+  await c.frames(2);
+  const ql = await quality(c);
+  const row1 = await checkQualityRow(c, "low");
+  check((await c.save()).settings.quality === "low" && ql.setting === "low" && ql.tier === "low" && Math.abs(ql.pixelRatio - 0.7) < 1e-9 && row1.ok, `picking "low" switches at once and is saved (tier ${ql.tier}, pixel ratio ${ql.pixelRatio}; ${row1.text})`);
+  // M4 合并前审查：设置真的写到了磁盘——刷新之后再读（也直接读 localStorage）
+  await c.page.reload();
+  await c.page.evaluate(() => window.__ready);
+  await c.el("enter").click();
+  await c.frames(3);
+  const disk = await c.page.evaluate(() => JSON.parse(localStorage.getItem("seaside-study.v1")));
+  const st2 = (await c.save()).settings;
+  const qr = await quality(c);
+  check(
+    disk.settings.focusFps === 60 && disk.settings.pomodoro === "50/10" && Math.abs(disk.settings.volumes.music - 0.7) < 1e-9 && disk.settings.quality === "low" && JSON.stringify(st2) === JSON.stringify(disk.settings),
+    `after a reload the settings come back from disk (${JSON.stringify(disk.settings)})`,
+  );
+  check(disk.profile.lang === other && (await c.game()).lang === other, `and so does the language (${disk.profile.lang})`);
+  check(qr.setting === "low" && qr.tier === "low" && qr.bufferWidth === Math.round(W * 0.7), `the reloaded page starts on the saved quality (tier ${qr.tier}, buffer ${qr.bufferWidth}x${qr.bufferHeight})`);
+  await openProfile(c);
+  await c.el("profile-tab-settings").click();
+  await c.el("set-quality-auto").click();
+  await c.frames(2);
+  check((await c.save()).settings.quality === "auto" && (await quality(c)).setting === "auto", "back to auto");
   await c.el(`set-lang-${g0.lang}`).click();
   await c.el("set-fps-30").click();
   await c.frames(2);
@@ -1381,6 +1432,12 @@ async function stepWall(c) {
   check((await c.save()).wallNotes.length === 0 && (await c.page.evaluate(() => window.__wallNotes())).count === 15, "confirming takes the note down: the save and the 3D board are back to 15");
   await c.el("wall-close").click();
   await c.frames(2);
+  // M4 合并前审查：撕掉的便利贴真的从磁盘上没了
+  await c.page.reload();
+  await c.page.evaluate(() => window.__ready);
+  await c.frames(2);
+  const disk = await c.page.evaluate(() => JSON.parse(localStorage.getItem("seaside-study.v1")).wallNotes.length);
+  check((await c.save()).wallNotes.length === 0 && disk === 0 && (await c.page.evaluate(() => window.__wallNotes())).count === 15, `after a reload the note is still gone (${disk} notes on disk, 15 on the board)`);
 }
 
 // 茶水台：点台子 → 走过去 → 站着喝一口（手里有杯子）→ 回到 idle；状态一直是休息
@@ -1549,6 +1606,255 @@ async function stepAudioSeams(c) {
   check(both.music && a.track !== a0.track && a.played.at(-1) === a.track && a.played.at(-2) === a0.track, `the next track starts before the last one ends and they overlap (${a0.track} -> ${a.track}; both playing: ${both.music})`);
   check(both.waves, "the waves loop: a second element takes over before the end of the file (both playing for a moment)");
   check(playing(a, "music").length === 1 && playing(a, "waves").length === 1, `after the crossfade the old elements are paused (${playing(a, "music").length} music, ${playing(a, "waves").length} waves playing)`);
+}
+
+// ───────────────────────── M5 批次 B：画质自适应、换座位、往返缓存、两个标签页 ─────────────────────────
+// 画质：无头浏览器的真实帧间隔不可控，所以先 __qualityFake(true)（真实的帧间隔不再交给控制器），再用 __qualityFeed 喂假的；
+// 换档照常生效（像素比 → 后备缓冲的尺寸、NPC 的描边距离），这些都从页面上读回来核对。
+
+const quality = (c) => c.page.evaluate(() => window.__quality());
+const feedQ = (c, ms, count, capped = false) => c.page.evaluate(([m, n, k]) => window.__qualityFeed(m, n, k), [ms, count, capped]);
+
+/** 每个 NPC 的描边开着 ⇔ 离镜头不超过 outlineM（米；水平距离，和 crowd.ts 的 view 一样）。 */
+async function outlinesFollowDistance(c, outlineM) {
+  await c.frames(2);
+  const s = await c.state();
+  const figs = await c.page.evaluate(() => window.__crowd());
+  const bad = figs.filter((f) => f.real && f.outline !== Math.hypot(f.x - s.cam.x, f.z - s.cam.z) <= outlineM);
+  return { ok: figs.length > 0 && bad.length === 0, figs, bad };
+}
+
+async function stepQuality(c) {
+  const q0 = await quality(c);
+  check(q0.setting === "auto" && q0.tier === "high" && q0.pixelRatio === 1 && q0.bufferWidth === W && q0.bufferHeight === H, `a new save starts on auto / high: pixel ratio ${q0.pixelRatio}, buffer ${q0.bufferWidth}x${q0.bufferHeight}`);
+  check(q0.crowd?.outlined === 6 && q0.crowd.throttled === 0, `on high every NPC has its outline and full-rate animation (${JSON.stringify(q0.crowd)})`);
+  await c.page.evaluate(() => window.__qualityFake(true));
+  // 60 fps 稳定：不换
+  check((await feedQ(c, 16.7, 600)).length === 0, "10 s at a steady 60 fps: no change");
+  // 25 ms 的帧不算"比 25 ms 慢"、单帧卡顿不算
+  check((await feedQ(c, 25, 400)).length === 0, "10 s of 25 ms frames: no change (the limit is slower than 25 ms)");
+  await feedQ(c, 16.7, 60);
+  const hitch = await c.page.evaluate(() => [...window.__qualityFeed(400, 1), ...window.__qualityFeed(16.7, 120)]);
+  check(hitch.length === 0, "one 400 ms hitch (and the giant first frame after a background tab) does not count");
+  await feedQ(c, 16.7, 60);
+  // 卡：40 ms 一帧，连续 3 s → 中
+  const d1 = await feedQ(c, 40, 100);
+  const t1 = d1[0] ? d1[0].frame * 40 : null;
+  check(d1.length === 1 && d1[0].to === "medium" && t1 >= 3000 && t1 < 3600, `40 ms frames: drops to medium after ${t1} ms of stutter (needs 3 s)`);
+  const q1 = await quality(c);
+  check(q1.tier === "medium" && Math.abs(q1.pixelRatio - 0.85) < 1e-9 && q1.bufferWidth === Math.round(W * 0.85) && q1.bufferHeight === Math.round(H * 0.85), `medium: pixel ratio ${q1.pixelRatio}, buffer ${q1.bufferWidth}x${q1.bufferHeight}`);
+  const o1 = await outlinesFollowDistance(c, 10);
+  check(q1.crowd.detail.outlineM === 10 && q1.crowd.detail.animEvery === 3 && o1.ok, `medium: NPCs beyond 10 m lose their outline, the rest keep it (${o1.figs.map((f) => `${f.id} ${f.outline ? "outline" : "none"}`).join(", ")})`);
+  // 冷却：还在卡，但换档后 5 s 内不再换；5 s 一到 → 低
+  const d2 = await feedQ(c, 40, 200);
+  const t2 = d2[0] ? 4000 + d2[0].frame * 40 : null;
+  check(d2.length === 1 && d2[0].to === "low" && t2 - t1 >= 5000 && t2 - t1 < 5200, `still stuttering: the next drop (to low) waits for the 5 s cooldown (${t2 - t1} ms after the first)`);
+  const q2 = await quality(c);
+  check(q2.tier === "low" && Math.abs(q2.pixelRatio - 0.7) < 1e-9 && q2.bufferWidth === Math.round(W * 0.7), `low: pixel ratio ${q2.pixelRatio}, buffer ${q2.bufferWidth}x${q2.bufferHeight}`);
+  check((await feedQ(c, 40, 200)).length === 0 && (await quality(c)).tier === "low", "stuttering on low stays on low (nothing below it)");
+  // 入座专注的 30 fps 限帧不算卡顿
+  check((await feedQ(c, 33.3, 300, true)).length === 0, "10 s at the 30 fps focus cap: no change (the cap is not stutter)");
+  // 回升：按时到的帧连续 20 s → 升一档；从 high 掉下来过一次，再升回 high 也是 20 s
+  const u1 = await feedQ(c, 16.7, 1500);
+  const tu1 = u1[0] ? u1[0].frame * 16.7 : null;
+  check(u1.length === 1 && u1[0].to === "medium" && tu1 >= 20000 && tu1 < 21500, `20 s on time: back up to medium (after ${Math.round(tu1)} ms)`);
+  const u2 = await feedQ(c, 16.7, 1500);
+  check(u2.length === 1 && u2[0].to === "high", `another 20 s: back to high (${JSON.stringify(u2)})`);
+  const q3 = await quality(c);
+  check(q3.tier === "high" && q3.pixelRatio === 1 && q3.bufferWidth === W, `high again: buffer ${q3.bufferWidth}x${q3.bufferHeight}`);
+  // 退避：回到 high 又卡 → 中；这次再升回 high 要 40 s
+  await feedQ(c, 40, 100);
+  check((await quality(c)).tier === "medium", "stuttering again on high drops to medium again");
+  const back = await feedQ(c, 16.7, 1500);
+  const q4 = await quality(c);
+  check(back.length === 0 && q4.controller.needRiseMs === 40000, `the second try at high waits twice as long (20 s on time: ${back.length} changes, needs ${q4.controller.needRiseMs} ms)`);
+  const back2 = await feedQ(c, 16.7, 1300);
+  check(back2.length === 1 && back2[0].to === "high", "after 40 s on time it goes back to high");
+  await c.page.evaluate(() => window.__qualityFake(false));
+  // 冻结（截图 / gate）固定在 high
+  const frozen = await c.page.evaluate(() => {
+    window.__qualityFake(true);
+    window.__qualityFeed(40, 100);
+    const before = window.__quality().tier;
+    window.__shot("library-overview");
+    const q = window.__quality();
+    return { before, tier: q.tier, ratio: q.pixelRatio, outlined: q.crowd?.outlined };
+  });
+  check(frozen.before === "medium" && frozen.tier === "high" && frozen.ratio === 1 && frozen.outlined === 6, `a frozen shot is always drawn on high (${frozen.before} before the freeze -> ${frozen.tier}, pixel ratio ${frozen.ratio}, ${frozen.outlined} outlines)`);
+}
+
+// 设置页的画质（固定档 + 自动）在 stepProfileSettings 里；这里核对面板上显示的"现在"
+async function checkQualityRow(c, want) {
+  const text = await c.page.evaluate(() => document.querySelector('[data-testid="quality-now"]')?.textContent ?? null);
+  const label = await c.uiText({ high: "qualityHigh", medium: "qualityMedium", low: "qualityLow" }[want]);
+  return { ok: text !== null && text.includes(label), text };
+}
+
+// 专注中点别的座位（M4 合并前审查）：和点茶水台一样，先走"休息"（完成询问 → 起身），再走过去坐下
+async function stepSwitchSeat(c) {
+  const a = await sitAtStudySeat(c, "switch seats");
+  await startFromCard(c, "换座位");
+  await c.advance(2 * MIN);
+  // 第三人称看得到更多座位
+  await c.page.keyboard.press("KeyV");
+  await c.page.waitForTimeout(900);
+  const b = await c.withRotation(() => c.clickableSeat({ kind: "study", exclude: a.id }), `no other study seat is clickable while seated at ${a.id}`);
+  const p = await c.seatScreen(b.id);
+  await c.page.mouse.click(p.x, p.y);
+  await c.frames(3);
+  check(await c.visible("done-ask"), `focusing at ${a.id}, clicking ${b.id} asks "${await c.uiText("doneTitle")}" first (as the tea counter does)`);
+  const holds = (await c.page.evaluate(() => window.__seats())).holds;
+  check(holds.some((h) => h.seatId === b.id && h.occupantId === "player" && h.state === "claimed"), `while the question is open ${b.id} is claimed for the player (no NPC takes it)`);
+  check((await c.state()).phase === "seated", "still seated while being asked");
+  await c.el("done-no").click();
+  await c.sampleUntil((x) => x.phase === "seated" && x.seatId === b.id, { limitMs: 25000 });
+  await c.frames(2);
+  const sv = await c.save();
+  const last = sv.sessions.at(-1);
+  check(last?.endReason === "rest" && sv.activeSession === null, `the session at ${a.id} ended with endReason rest (${last?.endReason})`);
+  const card = await c.page.evaluate(() => document.querySelector('[data-testid="focus-input"]')?.value ?? null);
+  check(card === "换座位", `then walks over, sits at ${b.id} and the card offers to continue "换座位" (${JSON.stringify(card)})`);
+  const holds2 = (await c.page.evaluate(() => window.__seats())).holds.filter((h) => h.occupantId === "player");
+  check(holds2.length === 1 && holds2[0].seatId === b.id && holds2[0].state === "seated", `sitting at the other study seat releases ${a.id} (${JSON.stringify(holds2)})`);
+  // 没写内容（卡片里预填着"换座位"：Esc = 跳过，这一段不关联事项）：不问，直接起身走过去
+  await c.page.keyboard.press("Escape");
+  await c.frames(2);
+  check((await c.game()).focusing && (await c.game()).focusText === null, "Esc on the card focuses without a task");
+  await c.advance(MIN);
+  if ((await c.state()).mode === "first") {
+    await c.page.keyboard.press("KeyV");
+    await c.page.waitForTimeout(900);
+  }
+  const cBack = await c.withRotation(() => c.clickableSeat({ kind: "study", exclude: b.id }), `no other study seat is clickable while seated at ${b.id}`);
+  const q = await c.seatScreen(cBack.id);
+  await c.page.mouse.click(q.x, q.y);
+  await c.frames(2);
+  check(!(await c.visible("done-ask")), "without a task there is nothing to ask: it stands up straight away");
+  await c.sampleUntil((x) => x.phase === "seated" && x.seatId === cBack.id, { limitMs: 25000 });
+  check((await c.save()).sessions.at(-1)?.endReason === "rest", `and sits at ${cBack.id}`);
+  // 点自己坐着的座位：什么都不做（不结束专注）
+  await c.page.keyboard.press("Escape");
+  await c.frames(2);
+  const own = await c.seatScreen(cBack.id);
+  if (await c.reachable(own.x, own.y)) {
+    await c.page.mouse.click(own.x, own.y);
+    await c.frames(3);
+    check((await c.game()).focusing && (await c.state()).phase === "seated", "clicking the seat you are sitting on does nothing");
+  }
+}
+
+// 离开去的页面（data: 网址：不向本站要 favicon，不会留下一条 404）
+const AWAY = "data:text/html,<p>away</p>";
+// 往返缓存（bfcache）：导航到别的页面再"后退"，页面从缓存里恢复（pageshow 的 persisted = true）——离开的时间不能算进专注
+/**
+ * 离开到 AWAY、（期间 whileAway()）、再"后退"。返回 restored = 页面是不是从缓存里恢复的（不是 = 重新加载了：Chrome 不保证每次都缓存，
+ * 例如内存紧张时把它赶出去），以及没缓存时 Chrome 给的原因（notRestoredReasons）。
+ */
+async function leaveAndBack(c, whileAway = async () => {}) {
+  await c.page.evaluate(() => {
+    window.__bfMarker = 1;
+    window.__bfShows = [];
+    window.addEventListener("pageshow", (e) => window.__bfShows.push(e.persisted));
+  });
+  await c.page.goto(AWAY);
+  await whileAway();
+  await c.page.goBack({ waitUntil: "commit" }); // 从缓存恢复时没有 load 事件
+  await c.page.waitForFunction(() => (Array.isArray(window.__bfShows) && window.__bfShows.length > 0) || (window.__ready !== undefined && window.__bfMarker === undefined), null, { timeout: 20000 });
+  const r = await c.page.evaluate(() => ({ marker: window.__bfMarker ?? null, shows: window.__bfShows ?? null }));
+  if (r.marker === 1 && r.shows?.at(-1) === true) return { restored: true, shows: r.shows, reasons: null };
+  await c.page.evaluate(() => window.__ready);
+  const reasons = await c.page.evaluate(() => JSON.stringify(performance.getEntriesByType("navigation")[0]?.notRestoredReasons ?? null));
+  return { restored: false, shows: r.shows, reasons };
+}
+
+async function stepBfcache(c, url) {
+  // Chrome 不保证每次都从缓存恢复：最多试 3 次（没缓存时页面是重新加载的，那条路径由 recoverOnLoad 补记，见 "Closing and reopening the page"）
+  let got = null;
+  let leftAt = 0;
+  for (let attempt = 1; attempt <= 3 && !got; attempt++) {
+    if (attempt > 1 && !(await c.visible("hint"))) {
+      await c.el("enter").click().catch(() => {});
+      await c.frames(2);
+    }
+    await sitAtStudySeat(c, "bfcache");
+    await startFromCard(c, "缓存");
+    await c.advance(MIN);
+    leftAt = await c.page.evaluate(() => window.__now());
+    const r = await leaveAndBack(c, () => sleep(3000)); // 离开 3 s（真实时间：游戏时钟跟着墙钟走）
+    if (r.restored) got = r;
+    else {
+      console.log(`  info attempt ${attempt}: going back reloaded the page instead of restoring it (notRestoredReasons ${r.reasons})`);
+      await standIfSeated(c);
+    }
+  }
+  check(got !== null, `going back restores the page from the back/forward cache (pageshow persisted: ${JSON.stringify(got?.shows)})`);
+  if (!got) return;
+  await c.frames(3);
+  const backAt = await c.page.evaluate(() => window.__now());
+  const sv = await c.save();
+  const last = sv.sessions.at(-1);
+  check(sv.activeSession === null && last?.endReason === "close", `the open session is ended on return with endReason close (${last?.endReason})`);
+  check(last && last.endMs - leftAt < 1000 && backAt - last.endMs >= 2500, `it ends at the moment of leaving, not on return: ${last ? last.endMs - leftAt : "?"} ms after leaving, ${last ? backAt - last.endMs : "?"} ms before coming back`);
+  await c.sampleUntil((x) => x.phase === "free", { stepMs: 50, limitMs: 15000 });
+  check(!(await c.visible("focus-hud")) && !(await c.visible("other-tab-notice")), "the player has stood up, no focus timer, no other-tab notice (nobody else wrote the save)");
+  // 离开的时候别的页面写了存档（另一个标签页；缓存里的页面收不到 storage 事件）：回来时提示"已在别的标签页打开"
+  let shown = null;
+  for (let attempt = 1; attempt <= 3 && shown === null; attempt++) {
+    const r = await leaveAndBack(c, async () => {
+      const other = await c.page.context().newPage();
+      try {
+        await other.goto(url + "/assets/models/furniture.manifest.json");
+        await other.evaluate((n) => {
+          const k = "seaside-study.v1";
+          const s = JSON.parse(localStorage.getItem(k));
+          s.settings.pomodoro = n % 2 ? "50/10" : "25/5";
+          localStorage.setItem(k, JSON.stringify(s));
+        }, attempt);
+      } finally {
+        await other.close();
+      }
+    });
+    if (!r.restored) {
+      console.log(`  info attempt ${attempt}: going back reloaded the page instead of restoring it (notRestoredReasons ${r.reasons})`);
+      continue;
+    }
+    await c.frames(3);
+    shown = await c.page.evaluate(() => document.querySelector('[data-testid="other-tab-notice"]')?.textContent ?? "");
+  }
+  const want = await c.uiText("otherTab");
+  check(shown?.includes(want) === true, `the save was written while this page was away: it says ${JSON.stringify(want)} (${JSON.stringify(shown)})`);
+}
+
+// 两个标签页：另一个标签页写了存档 → 这里提示（storage 事件；自己写的不提示）
+async function stepOtherTab(c, url) {
+  // 上一步最后已经亮起了提示：刷新一次，从没有提示的状态开始
+  await c.page.reload();
+  await c.page.evaluate(() => window.__ready);
+  await c.frames(2);
+  await c.page.evaluate(() => window.__tick());
+  await c.frames(2);
+  check(!(await c.visible("other-tab-notice")), "this tab's own writes do not raise the other-tab notice");
+  const second = await c.page.context().newPage();
+  try {
+    await second.goto(url + "/?enter=1");
+    await second.evaluate(() => window.__ready);
+    // 第二个标签页里改一项设置（走它自己的写入器）
+    await second.locator('[data-testid="avatar-btn"]').click();
+    await second.locator('[data-testid="profile-tab-settings"]').click();
+    await second.locator('[data-testid="set-pomo-25/5"]').click();
+    await second.waitForTimeout(800); // 写入器 300 ms 节流
+    await c.frames(3);
+    const text = await c.page.evaluate(() => document.querySelector('[data-testid="other-tab-notice"]')?.textContent ?? null);
+    const want = await c.uiText("otherTab");
+    check(text?.includes(want) === true, `after the second tab saves, the first one says ${JSON.stringify(want)} (${JSON.stringify(text)})`);
+    const style = await c.page.evaluate(() => {
+      const a = document.querySelector('[data-testid="other-tab-notice"]');
+      return a ? a.className : null;
+    });
+    check(style === "notice", `in the same style as the storage notice (class ${style})`);
+  } finally {
+    await second.close();
+  }
 }
 
 // ───────────────────────── 主流程 ─────────────────────────
@@ -1764,6 +2070,35 @@ try {
       await runStep(c, "Share wall: walk there, pin a note, reload, take it down", stepWall);
       await runStep(c, "Tea counter: walk there and drink", stepTea);
     });
+    // M5 批次 B：画质自适应（假的帧间隔：掉档、冷却、回升、退避；冻结时固定 high）
+    // ?qfake=1：从启动起控制器就不看真实帧间隔（无头浏览器加载时的帧间隔可能已经让它换过档），起点确定是 high
+    await withPage(server.url + "/?enter=1&qfake=1", async ({ page, errors }) => {
+      pageErrors = errors;
+      console.log("\nAdaptive quality");
+      const c = makeContext(page, await page.evaluate(() => window.__world()));
+      await runStep(c, "Quality: stutter drops a tier, cooldown, back up after 20 s on time; frozen shots stay on high", stepQuality);
+    });
+    // M5 批次 B：专注中点别的座位
+    await withPage(server.url + `/?enter=1&now=${FOCUS_NOW}`, async ({ page, errors }) => {
+      pageErrors = errors;
+      console.log("\nSwitching seats while focusing");
+      const c = makeContext(page, await page.evaluate(() => window.__world()));
+      await runStep(c, "Clicking another seat while focusing: done? -> stand -> walk -> sit", stepSwitchSeat);
+    });
+    // M5 批次 B：往返缓存和两个标签页（打开往返缓存：Playwright 默认关着它）
+    {
+      console.log("\nBack/forward cache and a second tab");
+      const p = await openPage(server.url + `/?enter=1&now=${FOCUS_NOW}`, { bfcache: true });
+      try {
+        pageErrors = p.errors;
+        const c = makeContext(p.page, await p.page.evaluate(() => window.__world()));
+        await runStep(c, "Back/forward cache: the time away is not counted", (c) => stepBfcache(c, server.url));
+        await runStep(c, "A second tab writes the save: this one says so", (c) => stepOtherTab(c, server.url));
+        check(p.errors.length === 0, `no page errors or console errors/warnings on the bfcache page (${p.errors.join(" | ")})`);
+      } finally {
+        await p.browser.close();
+      }
+    }
     // M5 批次 A：音频（真的点"进入"；进入前没有音频请求；音量、音效、房间、接缝）
     await withPage(server.url + `/?now=${FOCUS_NOW}`, async ({ page, errors, requests }) => {
       pageErrors = errors;

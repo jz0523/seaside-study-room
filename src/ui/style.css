@@ -684,7 +684,8 @@ body {
 .bubble::after {
   content: "";
   position: absolute;
-  left: 50%;
+  /* M5：气泡被水平推回画面里时（Bubbles.tsx 的 dx），尖角反着偏开，仍然指着角色的头 */
+  left: calc(50% + var(--tail-dx, 0px));
   bottom: calc(var(--bubble-tail) * -1 + 2px);
   width: 10px;
   height: 10px;

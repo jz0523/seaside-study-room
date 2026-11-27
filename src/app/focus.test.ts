@@ -397,3 +397,44 @@ describe("focus flow: still there, pomodoro, heartbeat", () => {
     expect(t.w.flushes).toBe(1);
   });
 });
+
+describe("focus flow: the page comes back from the back/forward cache", () => {
+  it("pagehide beats to the moment of leaving; pageshow ends the session there (endReason close), the time away is not counted, the player stands", () => {
+    const t = setup();
+    t.sit("win-8");
+    expect(t.flow.start("背单词")).toBe(true);
+    const start = t.now();
+    t.go(20 * MIN);
+    t.flow.flush(); // pagehide
+    const left = t.now();
+    t.go(2 * 60 * MIN); // 离开两小时，再按"后退"回来
+    expect(t.flow.resumeAfterCache()).toBe(true);
+    const s = t.w.last!;
+    expect(s.activeSession).toBeNull();
+    const last = s.sessions.at(-1)!;
+    expect(last).toMatchObject({ startMs: start, endMs: left, endReason: "close" });
+    expect(s.tasks[0]!.totalSeconds).toBe(20 * 60);
+    expect(s.daily["2026-11-26"]!.focusSeconds).toBe(20 * 60);
+    expect(t.player.state.phase).toBe("standing");
+    expect(t.flow.view().panel).toBeNull();
+    t.finishStand();
+    expect(t.seats.reservedBy(PLAYER_ID, t.now())?.seatId).toBe("win-8"); // 学习座位照常保留
+  });
+
+  it("an open 'still there?' or card is closed; without an open session nothing happens", () => {
+    const t = setup();
+    expect(t.flow.resumeAfterCache()).toBe(false);
+    t.sit("win-8");
+    expect(t.flow.view().panel).toBe("card");
+    expect(t.flow.resumeAfterCache()).toBe(false); // 卡片开着、还没开始专注：没有段要结束，卡片留着
+    t.flow.skip();
+    t.go(3 * 60 * MIN);
+    t.flow.tick();
+    expect(t.flow.view().panel).toBe("stillThere");
+    t.flow.flush();
+    t.go(5 * MIN);
+    expect(t.flow.resumeAfterCache()).toBe(true);
+    expect(t.flow.view().panel).toBeNull();
+    expect(t.w.last!.sessions.at(-1)!.endReason).toBe("close");
+  });
+});

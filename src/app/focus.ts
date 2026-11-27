@@ -384,6 +384,23 @@ export class FocusFlow {
     this.deps.writer.flush();
   }
 
+  /**
+   * 页面从往返缓存（bfcache）里恢复（pageshow 且 persisted；M4 合并前审查）：离开就是"关闭页面"（规格 3.1 第 9 条），
+   * 离开时的 flush 已经把心跳写到了离开的那一刻——以 lastSeenMs 结束进行中的段（endReason "close"，和下次打开时 recoverOnLoad 补记的一样），
+   * 关掉卡片 / 询问 / "还在吗"，起身（学习座位照常保留 15 分钟）。没有进行中的段时什么都不做。返回有没有结束一段。
+   */
+  resumeAfterCache(): boolean {
+    const a = this.save_.activeSession;
+    if (!a) return false;
+    const now = this.deps.now();
+    this.ended(endFocus(this.save_, a.lastSeenMs, "close", this.deps.cal), now);
+    this.panel = null;
+    this.doneTaskId = null;
+    this.deps.player.stand();
+    this.emit();
+    return true;
+  }
+
   /** "还在吗"超时：以弹窗时刻结束这一段，起身，提示。 */
   private endAfk(now: number, askMs: number): void {
     const r = endIfAfk(this.save_, now, this.ackMs, this.deps.cal)!;

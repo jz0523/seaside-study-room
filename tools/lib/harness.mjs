@@ -126,14 +126,17 @@ const GPU_ARGS = process.env.GATE_GPU === "default" ? [] : ["--force_low_power_g
  * width / height 是视口（CSS 像素）；deviceScaleFactor 是设备像素比（默认 1；灯光门的高分辨率帧代价检查用 1.5，让页面走真实的像素比路径）。
  * init：在页面自己的脚本之前运行的脚本（page.addInitScript 的参数：函数或 { content }），每次导航（含刷新）都会再运行一次。
  * M4 的端到端测试用它在启动前注入存档（损坏的存档、localStorage 不可用）。
+ * bfcache：true = 打开往返缓存（Playwright 默认用 --disable-back-forward-cache 把它关了；M5 批次 B 的端到端测试要真的从缓存里恢复页面）。
  */
-export async function openPage(url, { width = 1280, height = 720, deviceScaleFactor = 1, init = null } = {}) {
+export async function openPage(url, { width = 1280, height = 720, deviceScaleFactor = 1, init = null, bfcache = false } = {}) {
   const browser = await chromium.launch({
     channel: "chrome",
     headless: true,
     args: ["--use-angle=default", "--enable-gpu", "--ignore-gpu-blocklist", "--force-color-profile=srgb", ...GPU_ARGS],
+    ...(bfcache ? { ignoreDefaultArgs: ["--disable-back-forward-cache"] } : {}),
   });
-  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor });
+  // bfcache 的那一页还要在同一个上下文里开第二个标签页（同一份 localStorage）：browser.newPage() 的上下文不让再开页，所以显式建上下文
+  const page = bfcache ? await (await browser.newContext({ viewport: { width, height }, deviceScaleFactor })).newPage() : await browser.newPage({ viewport: { width, height }, deviceScaleFactor });
   if (init) await page.addInitScript(init);
   const errors = [];
   // 页面发过的全部请求的 URL（M5 批次 A：点"进入"之前不许有音频请求；音效缺文件时不许反复请求）。和 pageerror 一样在 goto 之前挂

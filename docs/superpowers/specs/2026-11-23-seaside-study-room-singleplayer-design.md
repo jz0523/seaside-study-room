@@ -9,6 +9,7 @@
 - 修订：2026-11-26 M2c 收尾：椰子树和小帆船按项目所有者的决定用 Blender 脚本建（不用 Tripo）；露台盆栽做成不高于 0.9 m 的绣球花箱（不挡 3 号吧台凳看海）；阳伞立在 1、2 号躺椅之间的小圆桌上，`lounger-1` 的入座点改到西侧；远处的小岛和灯塔没有做。
 - 修订：2026-11-26 M3 收尾：角色全部用 Blender 脚本做（不用 Tripo）；底模选 3 头身并补肉感；绑定姿势是 A-pose；五官是贴在脸上的小片几何并进身体网格（不用贴图）；角色不接收阴影贴图、只分两档明暗；角色有自己的 `avatar.glb`。
 - 修订：2026-11-26 M4 收尾：NPC 6 个、用完整角色，预算上限按实测提到 108 次绘制调用 / 35 万三角面（项目所有者的决定）；"还在吗"超时的结束时间取应该弹窗的时刻；"还在吗"超时后玩家起身、座位进入保留；已完成的事项不能删；玩家便利贴最多 50 张；开局 NPC 避开第一人称演示座位。
+- 修订：2026-11-27 M5 批次 B：§7.3 设置加 `quality`（画质：自动 / 高 / 中 / 低，默认自动）；§10 的降档按平滑后的帧间隔判断（专注限帧时按 30 fps 的目标间隔），另加"连续 20 s 每帧按时到则回升一档"、换档后 5 s 冷却、同一档掉下来过就加倍回升所需时间；4× MSAA 三档都开着（关掉要重建 WebGL 上下文）。从往返缓存恢复的页面以 `lastSeenMs` 结束进行中的段；另一个标签页写了存档时提示"已在别的标签页打开"；专注中点别的座位和点茶水台一样先走"休息"。
 - 读者：项目所有者、执行实现的 agent、critic agent
 - 前身：`C:\dev\cyber-study-room\docs\superpowers\specs\2026-11-17-cyber-study-room-design.md`（联机版设计）。本文档只参考它的玩法和美术部分，**代码完全重写，不复用旧仓库**。
 
@@ -336,7 +337,8 @@ type Save = {
   schemaVersion: 1;
   profile: { name: string; avatar: Avatar; lang: "zh" | "en" };
   settings: { pomodoro: "off" | "25/5" | "50/10"; focusFps: 30 | 60;
-              volumes: { music: number; waves: number; rain: number } };
+              volumes: { music: number; waves: number; rain: number };
+              quality: "auto" | "high" | "medium" | "low" /* M5 加的；旧存档缺它时补 "auto"，不算损坏 */ };
   tasks: Array<{ id: string; text: string; createdMs: number;
                  doneMs: number | null; totalSeconds: number }>;
   sessions: Array<{ id: string; taskId: string | null;

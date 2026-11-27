@@ -13,7 +13,7 @@ function fullSave(): Save {
   return {
     schemaVersion: 1,
     profile: { name: "困困松果", avatar: { hair: 2, hairColor: 5, skin: 1, top: 3, bottom: 2, acc: ["glasses", "beanie"] }, lang: "zh" },
-    settings: { pomodoro: "25/5", focusFps: 60, volumes: { music: 0.3, waves: 1, rain: 0.2 } },
+    settings: { pomodoro: "25/5", focusFps: 60, volumes: { music: 0.3, waves: 1, rain: 0.2 }, quality: "medium" },
     tasks: [
       { id: "t-1", text: "线性代数", createdMs: NOW - 9e6, doneMs: null, totalSeconds: 1800 },
       { id: "t-2", text: "背单词", createdMs: NOW - 8e6, doneMs: NOW - 7e6, totalSeconds: 600 },
@@ -116,12 +116,33 @@ describe("loadSave", () => {
     expect(r.save.profile.lang).toBe("en");
     expect(r.save.profile.name).toMatch(/^[A-Z][a-z]+ [A-Z][a-z]+$/);
     expect(r.save.profile.avatar).toEqual({ ...save.profile.avatar, hair: 0, top: 0 });
-    expect(r.save.settings).toEqual({ pomodoro: "off", focusFps: 30, volumes: { music: 1, waves: 0, rain: 0 } });
+    expect(r.save.settings).toEqual({ pomodoro: "off", focusFps: 30, volumes: { music: 1, waves: 0, rain: 0 }, quality: "auto" });
     expect(r.save.tasks[0]).toEqual({ ...save.tasks[0], text: "长".repeat(40), totalSeconds: 0 });
     expect(r.save.sessions.at(-1)!.taskId).toBeNull();
     expect(r.save.daily).toEqual({ ...save.daily, "2026-11-20": { focusSeconds: 90000, checkedIn: true } });
     expect(r.save.wallNotes[0]).toMatchObject({ color: 0, text: "字".repeat(100) });
     expect(r.save.activeSession).toEqual({ taskId: null, startMs: NOW, lastSeenMs: NOW });
+  });
+
+  it("an M4 save (settings without the M5 quality field) loads as is with quality auto: no repair, no backup, no write", () => {
+    const old = fullSave() as unknown as { settings: Record<string, unknown> };
+    delete old.settings.quality;
+    const s = memStorage({ [SAVE_KEY]: raw(old) });
+    const r = loadSave(s, opts());
+    expect(r).toMatchObject({ status: "loaded", backupKey: null, problems: [] });
+    expect(r.save.settings).toEqual({ ...fullSave().settings, quality: "auto" });
+    expect(s.writes).toBe(0);
+    expect(backups(s)).toEqual([]);
+  });
+
+  it("an unknown quality value is repaired to auto (and the raw text backed up)", () => {
+    const bad = { ...fullSave(), settings: { ...fullSave().settings, quality: "ultra" } };
+    const s = memStorage({ [SAVE_KEY]: raw(bad) });
+    const r = loadSave(s, opts());
+    expect(r.status).toBe("repaired");
+    expect(r.problems).toContain("settings.quality");
+    expect(r.save.settings.quality).toBe("auto");
+    expect(backups(s).length).toBe(1);
   });
 
   it("missing sections are rebuilt instead of throwing the whole save away; extra unknown fields are ignored silently", () => {

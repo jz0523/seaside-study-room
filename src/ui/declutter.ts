@@ -1,5 +1,5 @@
 /**
- * 头顶气泡的去重叠（M4 批次 D；界面 critic 第 1 轮之后加了画面边界、HUD 和最近距离）：纯函数，每帧调，不分配
+ * 头顶气泡的去重叠（M4 批次 D；界面 critic 第 1 轮之后加了画面边界、HUD 和最近距离；M5 批次 B 加了水平推回和多挪两档）：纯函数，每帧调，不分配
  * （输入、输出、排序用的数组都是调用方预先开好、每帧复用的）。
  *
  * 规则：
@@ -10,8 +10,12 @@
  *        别的气泡  四周外扩 gap 像素，碰到一点就算叠住（角叠也不行）；
  *        HUD       调用方给的屏幕矩形（计时条、头像按钮、"回到座位"、提示条、视角按钮），同样外扩 gap、碰到就算；
  *        头        重叠超过自己面积的 overlap 才算（头是个粗略的方块，擦边不算）。
- *      叠住了 → 往上挪，挪到刚好让开所有叠住的那几块；要挪的距离超过 1 个气泡高 + gap → 隐藏。挪完再查一遍，还有叠住的 → 隐藏（远的让近的）。
- *   4. 给了画面矩形（view）时：尖角不在画面里、或者气泡（挪完之后）有任何一部分离画面边缘不到 edge 像素 → 隐藏，不夹到边上。
+ *      叠住了 → 往上挪，挪到刚好让开所有叠住的那几块；挪完再查一遍，还叠住（挪上去又碰到了别的）就从那里再挪一次，
+ *      最多挪 1 + extraSteps 次、总共不超过 (1 + extraSteps) 个"气泡高 + gap"（M4 critic：只试一次时走动画面里 4 个在学的人只显示 2–3 个气泡）；
+ *      还不行 → 隐藏（远的让近的）。
+ *   4. 给了画面矩形（view）时：尖角不在画面里 → 隐藏。尖角在画面里、只是气泡居中会超出左右边缘（离边不到 edge）→ 气泡水平推回画面里，
+ *      尖角留在原处（输出 dx：气泡相对尖角往右挪了多少；小尖角跟着在气泡里偏开），推到尖角离气泡的边不到 tailInset 还不够 → 隐藏。
+ *      上下出了画面（挪完之后）→ 隐藏，不夹到边上。
  *   5. 离镜头不到 minDepth 米的不显示（脸贴着镜头的人，头顶的锚点早就出了画面上沿）；但他的头还是占着那块地方，远处的气泡照样要让开。
  *   6. 不可见的（离得太远、在镜头背后、不在画面里）不参与，输出 dy = 0、hidden = false（它们本来就不显示）。
  */
@@ -31,7 +35,8 @@ export type BubbleBox = {
    */
   headPx?: number;
 };
-export type BubbleShift = { dy: number; hidden: boolean };
+/** dx：气泡本身相对尖角水平挪了多少（像素，右为正；尖角不动）；dy：尖角连同气泡往上挪了多少（负数）。 */
+export type BubbleShift = { dx: number; dy: number; hidden: boolean };
 /** 屏幕上的一块矩形（CSS 像素，页面坐标）。 */
 export type ScreenRect = { x0: number; y0: number; x1: number; y1: number };
 /**
@@ -52,6 +57,10 @@ export const DECLUTTER = {
   edge: 4,
   /** 离镜头不到这么远（米）的人不显示气泡。 */
   minDepth: 1.5,
+  /** 第一次往上挪之后还叠住时，再从那里往上挪几次（总高度也按 1 + extraSteps 个"气泡高 + gap"封顶）。 */
+  extraSteps: 2,
+  /** 水平推回时，尖角离气泡左右边至少这么多像素（圆角 14 px，小尖角半宽 7 px；= style.css 里 .bubble 的 border-radius）。 */
+  tailInset: 14,
 } as const;
 
 const BUBBLE_RECT = 0;
@@ -86,6 +95,7 @@ const conflict = (ax0: number, ay0: number, ax1: number, ay1: number, limit: num
 export function declutterBubbles(boxes: readonly BubbleBox[], n: number, order: number[], out: BubbleShift[], screen?: DeclutterView): void {
   order.length = 0;
   for (let i = 0; i < n; i++) {
+    out[i]!.dx = 0;
     out[i]!.dy = 0;
     out[i]!.hidden = false;
     if (boxes[i]!.visible) order.push(i);
@@ -145,34 +155,53 @@ export function declutterBubbles(boxes: readonly BubbleBox[], n: number, order: 
       out[i]!.hidden = true;
       continue;
     }
-    const x0 = b.x - b.w / 2;
-    const x1 = b.x + b.w / 2;
+    // 水平：尖角在画面里，气泡居中会出左右边 → 推回来（尖角不动，最多推到尖角离气泡的边 tailInset）
+    let dx = 0;
+    if (view) {
+      const lo = view.x0 + DECLUTTER.edge;
+      const hi = view.x1 - DECLUTTER.edge;
+      if (b.x - b.w / 2 < lo) dx = lo - (b.x - b.w / 2);
+      else if (b.x + b.w / 2 > hi) dx = hi - (b.x + b.w / 2);
+      if (Math.abs(dx) > b.w / 2 - DECLUTTER.tailInset || b.x + dx - b.w / 2 < lo || b.x + dx + b.w / 2 > hi) {
+        out[i]!.hidden = true;
+        continue;
+      }
+    }
+    const x0 = b.x + dx - b.w / 2;
+    const x1 = b.x + dx + b.w / 2;
     let y1 = b.y - DECLUTTER.tail; // 气泡底边
     let y0 = y1 - b.h;
     const limit = Math.max(1, b.w * b.h) * DECLUTTER.overlap;
-    let need = 0;
-    for (let r = 0; r < placed; r++) need = Math.max(need, conflict(x0, y0, x1, y1, limit, r));
+    const maxLift = (1 + DECLUTTER.extraSteps) * (b.h + DECLUTTER.gap);
     let dy = 0;
-    if (need > 0) {
-      if (need > b.h + DECLUTTER.gap) {
-        out[i]!.hidden = true;
-        continue;
+    let clear = false;
+    for (let attempt = 0; attempt <= DECLUTTER.extraSteps; attempt++) {
+      let need = 0;
+      for (let r = 0; r < placed; r++) need = Math.max(need, conflict(x0, y0, x1, y1, limit, r));
+      if (need === 0) {
+        clear = true;
+        break;
       }
-      dy = -need;
-      y0 += dy;
-      y1 += dy;
+      if (-dy + need > maxLift) break;
+      dy -= need;
+      y0 -= need;
+      y1 -= need;
+    }
+    if (!clear) {
+      // 最后一次挪完还没查过：查一遍
       let still = false;
       for (let r = 0; r < placed && !still; r++) if (conflict(x0, y0, x1, y1, limit, r) > 0) still = true;
-      if (still) {
+      if (still || -dy > maxLift) {
         out[i]!.hidden = true;
         continue;
       }
     }
-    // 气泡（挪完之后）必须整个在画面里、离边缘至少 edge：不夹到边上
-    if (view && (x0 < view.x0 + DECLUTTER.edge || x1 > view.x1 - DECLUTTER.edge || y0 < view.y0 + DECLUTTER.edge || y1 > view.y1 - DECLUTTER.edge)) {
+    // 气泡（挪完之后）上下必须整个在画面里、离边缘至少 edge：不夹到边上（左右已经推回来了）
+    if (view && (y0 < view.y0 + DECLUTTER.edge || y1 > view.y1 - DECLUTTER.edge)) {
       out[i]!.hidden = true;
       continue;
     }
+    out[i]!.dx = dx;
     out[i]!.dy = dy;
     rx0[placed] = x0;
     ry0[placed] = y0;

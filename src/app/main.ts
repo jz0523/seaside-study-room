@@ -12,7 +12,6 @@ import { mountUi, unmountUi } from "../ui/mount";
 import { type UiActions } from "../ui/App";
 import { installHooks, type Sim } from "./hooks";
 import { installGameHooks } from "./gameHooks";
-import { pixelRatio } from "../env/renderer";
 import { setPaint } from "../env/cel";
 import { setOutlineAspect } from "../env/outline";
 import { buildScene, type LoadKind } from "./scene";
@@ -34,7 +33,9 @@ import { createNpcSim, type NpcSim } from "../actors/npc";
 import { wallBetween } from "../actors/sight";
 import { generateNpcProfiles } from "../game/npcs";
 import { localCalendar } from "../game/calendar";
-import { createSaveWriter, loadSave, type StorageLike } from "../game/save";
+import { SAVE_KEY, createSaveWriter, loadSave, type StorageLike } from "../game/save";
+import { QUALITY, createQualityController, tierPixelRatio, type QualityTier } from "./quality";
+import { installQualityHooks } from "./qualityHooks";
 import { recoverOnLoad } from "../game/timer";
 import { isUiShotName, uiShotSpec } from "./uiShots";
 import { isPoseShot, isShotName } from "./shots";
@@ -127,6 +128,9 @@ async function boot(): Promise<App> {
     overlaySeq: 0,
     profileTab: "records",
     save: save0,
+    qualityTier: "high",
+    renderScale: 1,
+    otherTab: false,
     ...EMPTY_VIEW,
   });
   // 语言变了（批次 D 的设置）：NPC 的名字和专注内容跟着变。场景建好之前是空实现
@@ -267,8 +271,28 @@ async function boot(): Promise<App> {
     renderer.render(scene, camera);
     renders++;
   };
+  // ── 画质自适应（M5 批次 B，app/quality.ts）：控制器只在设置为"自动"时换档；截图 / gate 冻结时固定在 high（帧哈希不变）。
+  // 换档 = 改像素比（resize 里的 setPixelRatio；描边宽度按画面高度的比例定义，只依赖宽高比，像素比变了 setOutlineAspect 照旧）
+  // + NPC 的描边距离和动画频率（crowd.setDetail；view 每帧按镜头开关）。
+  const quality = createQualityController(save0.settings.quality);
+  /** 测试钩子：喂假帧间隔时真实的不再交给控制器（?qfake=1 从启动起就这样：端到端测试要一个确定的起点）；量帧代价时强制某一档。 */
+  let qualityFake = params.get("qfake") === "1";
+  let forcedTier: QualityTier | null = null;
+  const currentTier = (): QualityTier => forcedTier ?? (sim.frozen ? "high" : quality.tier);
+  let appliedTier: QualityTier | null = null;
+  const applyQuality = () => {
+    const tier = currentTier();
+    const q = QUALITY[tier];
+    crowd?.setDetail({ outlineM: q.npcOutlineM, animFullM: q.npcAnimFullM, animEvery: q.npcAnimEvery });
+    if (tier !== appliedTier) {
+      appliedTier = tier;
+      resize();
+    }
+    crowd?.view(camera);
+    if (!uiShotMode) store.set({ qualityTier: tier, renderScale: tierPixelRatio(tier, window.devicePixelRatio) / (window.devicePixelRatio || 1) });
+  };
   const resize = () => {
-    renderer.setPixelRatio(pixelRatio()); // 窗口拖到另一块屏幕时 devicePixelRatio 会变
+    renderer.setPixelRatio(tierPixelRatio(currentTier(), window.devicePixelRatio)); // 窗口拖到另一块屏幕时 devicePixelRatio 会变
     renderer.setSize(window.innerWidth, window.innerHeight, false);
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
@@ -301,6 +325,11 @@ async function boot(): Promise<App> {
     // 点了的座位"前往中"（claim）：走过去的路上 NPC 不会再选它；到了 → 坐下（流程里 seats.sit），放弃 → 释放（step 里）
     if (p.kind === "seat") {
       const now = clock.now();
+      // 坐着（专注中或休息位上）点了别的座位（M4 合并前审查）：和点茶水台一样先走"休息"的流程（完成询问 → 起身），再走过去坐下
+      if (player.state.phase === "seated") {
+        if (p.seatId !== player.state.seatId && seats.canTake(p.seatId, PLAYER_ID, now)) goToSeat(p.seatId);
+        return;
+      }
       if (seats.canTake(p.seatId, PLAYER_ID, now) && player.sitAt(p.seatId)) {
         playerClaim = seats.claim(p.seatId, PLAYER_ID, now, PLAYER_CLAIM_MS);
         playerClaimSeat = p.seatId;
@@ -318,16 +347,30 @@ async function boot(): Promise<App> {
 
   // ── 茶水台和分享墙（M4 批次 D；规格 3.1 第 7 条）：点了 → （坐着的话先起身：专注中走"休息"的流程，会问完成了吗）→ 走到站位点 →
   // 面朝它 → 茶水台播一遍喝茶、分享墙打开便利贴面板。状态一直是休息（只有学习座位上才有专注）。茶水台不登记：可以和喝茶的 NPC 站在一起。
-  /** 正要去的站位点；walking = 已经在路上（之前是在等起身 / 等完成询问答完）。 */
-  let goal: { id: SpotId; walking: boolean } | null = null;
+  /**
+   * 正要去的站位点（walking = 已经在路上；之前是在等起身 / 等完成询问答完），或者坐着时点了的另一个座位（kind "seat"：等起身完，
+   * 再交给 sitAt 和上面"前往中"的那套；等的时候这个座位一直 claim 着，NPC 不会抢先坐下）。
+   */
+  let goal: { kind: "spot"; id: SpotId; walking: boolean } | { kind: "seat"; seatId: string } | null = null;
   const spotById = (id: SpotId) => LAYOUT.spots.find((s) => s.id === id)!;
   const ARRIVE_M = 0.3;
   const goToSpot = (id: SpotId) => {
     seats.unclaim(PLAYER_ID);
     playerClaim = false;
-    goal = { id, walking: false };
-    if (flow.focusing) flow.rest(); // 结束这段专注：写了内容先问"完成了吗"，答完起身；没写直接起身
+    goal = { kind: "spot", id, walking: false };
+    leaveSeatForGoal();
+    stepGoal();
+  };
+  /** 去茶水台 / 分享墙 / 别的座位之前：专注中走"休息"（写了内容先问"完成了吗"，答完起身；没写直接起身），休息位上直接起身。 */
+  const leaveSeatForGoal = () => {
+    if (flow.focusing) flow.rest();
     else if (player.state.phase === "seated") player.stand();
+  };
+  const goToSeat = (seatId: string) => {
+    if (!seats.claim(seatId, PLAYER_ID, clock.now(), PLAYER_CLAIM_MS)) return;
+    playerClaim = false;
+    goal = { kind: "seat", seatId };
+    leaveSeatForGoal();
     stepGoal();
   };
   const arrive = (id: SpotId) => {
@@ -341,6 +384,22 @@ async function boot(): Promise<App> {
   const stepGoal = () => {
     if (!goal) return;
     const { phase, pos } = player.state;
+    if (goal.kind === "seat") {
+      const id = goal.seatId;
+      const now = clock.now();
+      const waiting = store.get().panel !== null; // 完成询问还没答
+      if (!waiting && (phase === "free" || phase === "path")) {
+        goal = null;
+        if (seats.canTake(id, PLAYER_ID, now) && player.sitAt(id)) {
+          playerClaim = seats.claim(id, PLAYER_ID, now, PLAYER_CLAIM_MS);
+          playerClaimSeat = id;
+        } else seats.unclaim(PLAYER_ID);
+      } else if (!waiting && phase !== "standing" && phase !== "seated") {
+        goal = null;
+        seats.unclaim(PLAYER_ID);
+      } else seats.claim(id, PLAYER_ID, now, PLAYER_CLAIM_MS); // 还在等完成询问 / 起身：续上"前往中"
+      return;
+    }
     const spot = spotById(goal.id);
     if (!goal.walking) {
       if (store.get().panel !== null) return; // 完成询问还没答
@@ -432,7 +491,7 @@ async function boot(): Promise<App> {
   // 头的屏幕高度：把锚点往下挪到下巴（锚点在头顶上方 BUBBLE.lift；3 头身的角色头高约 0.5 m）再投影一次
   const CHIN_DROP = BUBBLE.lift + 0.5;
   const chinPlace = { visible: false, x: 0, y: 0 };
-  const bubbleShifts: BubbleShift[] = bubbleIds.map(() => ({ dy: 0, hidden: false }));
+  const bubbleShifts: BubbleShift[] = bubbleIds.map(() => ({ dx: 0, dy: 0, hidden: false }));
   const bubbleOrder: number[] = [];
   // 画面和 HUD（界面 critic 第 1 轮）：气泡不许出画面、不许压在计时条 / 头像按钮 / "回到座位" / 提示条 / 视角按钮上（declutter 的 screen）。
   // HUD 的矩形不每帧量：界面状态变了（store）、窗口缩放时标脏，下一次摆气泡时量一次；另外每 HUD_REMEASURE 帧补量一次（淡入动画、文字变长）。
@@ -474,11 +533,14 @@ async function boot(): Promise<App> {
     screen.view.x1 = rect.right;
     screen.view.y1 = rect.bottom;
     const hideAll = panelOpen();
+    // 专注时 NPC 的气泡全部收起（规格 3.1 第 4 条"其余界面全部收起"；M4 界面 critic 定稿的"专注画面只有左上一条计时条、没有气泡"）。
+    // M4 时这是贴边隐藏顺带做到的；M5 批次 B 的水平推回会让贴边的邻座气泡露出来，所以写成明确的规则。玩家自己的气泡照旧（第三人称看得到）
+    const hideNpc = store.get().focusing;
     cullNpcBubbles();
     for (let i = 0; i < bubbleIds.length; i++) {
       const b = bubbleBoxes[i]!;
       const size = bubbles.size(bubbleIds[i]!);
-      const at = size && !hideAll ? bubbleAnchors[i]!(anchorAt) : null;
+      const at = size && !hideAll && !(hideNpc && bubbleIds[i] !== PLAYER_ID) ? bubbleAnchors[i]!(anchorAt) : null;
       b.visible = false;
       if (!at || !size) continue;
       placeBubble(at, viewProjection.elements, camera.position, rect, BUBBLE.maxDistance, bubblePlace);
@@ -499,7 +561,7 @@ async function boot(): Promise<App> {
       bubblePlace.x = b.x;
       bubblePlace.y = bubblePlace.visible ? Math.round((b.y + bubbleShifts[i]!.dy) * 10) / 10 : 0;
       if (!bubblePlace.visible) bubblePlace.x = 0;
-      bubbles.place(bubbleIds[i]!, bubblePlace);
+      bubbles.place(bubbleIds[i]!, bubblePlace, bubblePlace.visible ? Math.round(bubbleShifts[i]!.dx * 10) / 10 : 0);
     }
   };
   /** 给一个角色挂上 / 换掉 / 拿掉（null）头顶的气泡。 */
@@ -585,6 +647,12 @@ async function boot(): Promise<App> {
     if (!sim.frozen) updateNpcBubbles();
   };
   const offFlow = flow.onChange(sync);
+  // 设置里的画质（自动 / 高 / 中 / 低）：存档变了就交给控制器（没变什么都不做）
+  const offQuality = flow.onChange(() => {
+    if (flow.save.settings.quality === quality.setting) return;
+    quality.setSetting(flow.save.settings.quality);
+    applyQuality();
+  });
   const tick = () => {
     if (sim.frozen || uiShotMode) return;
     // NPC 先按新的"现在"结算（钩子快进了时钟时它们先回到座位、续上保留），再让流程 tick（其中有占座到期的清理）
@@ -596,10 +664,35 @@ async function boot(): Promise<App> {
   // 关页面 / 切到后台：心跳一次并立刻写盘（规格 6.1；下次打开时 recoverOnLoad 以它补记）。切回来立刻 tick 一次（后台的定时器会被浏览器放慢）
   const onPageHide = () => flow.flush();
   const onVisibility = () => {
+    lastFrameAt = null; // 回来的第一帧不算帧间隔（画质控制器也会跳过特别长的间隔，这里先挡掉）
     if (document.hidden) flow.flush();
     else tick();
   };
+  // 从往返缓存（bfcache）恢复（M4 合并前审查；规格 3.1 第 9 条"关闭页面即结束"）：离开时 pagehide 已经心跳写到了离开的那一刻，
+  // 回来时以 lastSeenMs 结束这一段（endReason "close"，玩家起身）——离开的时间不算专注。离开期间别的页面写过存档（同一个标签页里又开了一次、
+  // 或者别的标签页：缓存里的页面收不到 storage 事件）→ 提示"已在别的标签页打开"。
+  const onPageShow = (e: PageTransitionEvent) => {
+    if (!e.persisted) return;
+    lastFrameAt = null;
+    if (storage) {
+      try {
+        const disk = storage.getItem(SAVE_KEY);
+        if (disk !== null && disk !== JSON.stringify(flow.save)) store.set({ otherTab: true });
+      } catch {
+        /* 读不了就不提示 */
+      }
+    }
+    flow.resumeAfterCache();
+    tick();
+  };
+  // 两个标签页（M4 合并前审查）：存档不会写坏，但"最后写的赢"——另一个标签页写了存档，这里提示一句（不强制，规格不要求多标签支持）。
+  // storage 事件只在别的页面写的时候来（自己写的不来）；key 为 null = 别的页面 clear() 了整个存储
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === SAVE_KEY || e.key === null) store.set({ otherTab: true });
+  };
   window.addEventListener("pagehide", onPageHide);
+  window.addEventListener("pageshow", onPageShow);
+  window.addEventListener("storage", onStorage);
   document.addEventListener("visibilitychange", onVisibility);
 
   const enter = () => {
@@ -751,6 +844,7 @@ async function boot(): Promise<App> {
     const y = eyeY();
     const cam = rig.update(dt, { pos: player.state.pos, eyeY: y }, wallNav);
     applyPose(cam.pose);
+    crowd?.view(camera); // 画质档：按这一帧的镜头开关远处 NPC 的描边、记下谁的动画减帧
     avatar.update(player.state, y, !cam.hideAvatar, dt);
     placeBubbles();
     store.set({ mode: rig.mode, phase });
@@ -816,9 +910,39 @@ async function boot(): Promise<App> {
         crowd.freeze(npcs.actors);
         updateNpcBubbles();
       }
+      applyQuality(); // 冻结 = high（像素比、NPC 描边全画）
     },
   });
   const removeAudioHooks = installAudioHooks(audio);
+  const removeQualityHooks = installQualityHooks({
+    view: () => {
+      const gl = renderer.getContext();
+      return {
+        setting: quality.setting,
+        tier: currentTier(),
+        spec: QUALITY[currentTier()],
+        pixelRatio: renderer.getPixelRatio(),
+        bufferWidth: gl.drawingBufferWidth,
+        bufferHeight: gl.drawingBufferHeight,
+        fake: qualityFake,
+        forced: forcedTier,
+        controller: quality.info(),
+        crowd: crowd?.detailInfo() ?? null,
+      };
+    },
+    setFake: (on) => {
+      qualityFake = on;
+    },
+    feed: (ms, capped) => {
+      const to = quality.observe(ms, capped);
+      if (to) applyQuality();
+      return to;
+    },
+    force: (tier) => {
+      forcedTier = tier;
+      applyQuality();
+    },
+  });
   const removeGameHooks = installGameHooks({
     flow,
     store,
@@ -843,7 +967,7 @@ async function boot(): Promise<App> {
   });
 
   // ── 主循环 ──
-  resize();
+  applyQuality(); // 按设置定档（里面会 resize 一次）
   window.addEventListener("resize", resize);
   step(0);
   render();
@@ -852,6 +976,8 @@ async function boot(): Promise<App> {
   sync();
   let last = performance.now();
   let lastRender = -Infinity;
+  /** 上一次真的渲染（没被限帧跳过）的 rAF 时刻：帧间隔 = 两次渲染之间的时间差，交给画质控制器。null = 下一帧不算（刚回到前台）。 */
+  let lastFrameAt: number | null = null;
   let raf = 0;
   // 环境时间：只在未冻结时累计；__shot 把环境冻结在 STILL_T（见 hooks.ts），所以冻结后这里不能再动云
   let envTime = 0;
@@ -864,10 +990,14 @@ async function boot(): Promise<App> {
       last = now;
       return;
     }
-    if (focusCapped() && now - lastRender < FOCUS_FRAME_MS) return;
+    const capped = focusCapped();
+    if (capped && now - lastRender < FOCUS_FRAME_MS) return;
     const dt = Math.min((now - last) / 1000, 0.1);
     last = now;
     lastRender = now;
+    // 画质：真实的帧间隔（限帧时按 30 fps 的目标判断，不把限帧当卡顿）。冻结时不判断（固定 high）
+    if (lastFrameAt !== null && !sim.frozen && !qualityFake && quality.observe(now - lastFrameAt, capped)) applyQuality();
+    lastFrameAt = now;
     if (!sim.frozen) {
       step(dt);
       envTime += dt;
@@ -886,6 +1016,8 @@ async function boot(): Promise<App> {
       window.removeEventListener("resize", resize);
       window.removeEventListener("keydown", onEscape);
       window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
+      window.removeEventListener("storage", onStorage);
       document.removeEventListener("visibilitychange", onVisibility);
       input.dispose();
       canvas.removeEventListener("webglcontextrestored", onContextRestored);
@@ -895,6 +1027,8 @@ async function boot(): Promise<App> {
       removeHooks();
       removeGameHooks();
       removeAudioHooks();
+      removeQualityHooks();
+      offQuality();
       offAudioEnter();
       offAudioVolumes();
       audio.dispose();
