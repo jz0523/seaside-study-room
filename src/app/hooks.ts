@@ -53,8 +53,8 @@ declare global {
       avatarVisible: boolean;
     };
     /** 玩家的小人：real = 真角色（false = 模型没加载出来，是占位小人）；clip / time = 正在播的片段和它的时刻；look = 外观（占位小人为 null）。 */
-    /** spec = 外观数据（发型、色板索引、配饰）；cup = 手里的茶杯现在是否显示（只在 drink 片段里）。 */
-    __avatar(): { real: boolean; clip: RuntimeClip | null; time: number; look: AvatarLook | null; spec: AvatarSpec | null; cup: boolean };
+    /** spec = 外观数据（发型、色板索引、配饰）；cup = 手里的茶杯现在是否显示（只在 drink 片段里）；drinking = 在茶水台喝茶（M4 批次 D）。 */
+    __avatar(): { real: boolean; clip: RuntimeClip | null; time: number; look: AvatarLook | null; spec: AvatarSpec | null; cup: boolean; drinking: boolean };
     /** 头顶气泡（M3 批次 C）：某个角色（缺省 = 玩家 "player"）现在挂着的文字、是否显示、尖角在页面上的坐标；没挂 = null。 */
     __bubble(avatarId?: string): { text: string; title: string | null; visible: boolean; x: number; y: number } | null;
     /** 给一个角色挂上 / 换掉 / 拿掉（null）头顶气泡：应用层 setBubble(avatarId, text | null) 的调试入口。 */
@@ -74,7 +74,7 @@ declare global {
     __seaProbes(): Record<string, Point>;
     /** 座位（椅面中心）在页面上的坐标（CSS 像素），给端到端测试点击用。 */
     __seatScreen(seatId: string): { x: number; y: number };
-    /** 页面坐标处会拾取到什么："seat:<id>" / "floor" / "none"。 */
+    /** 页面坐标处会拾取到什么："seat:<id>" / "floor" / "spot:<tea|wall>"（M4 批次 D）/ "none"。 */
     __pickAt(x: number, y: number): string;
     /** 静态布局事实（只读，给测试用）。 */
     __world(): {
@@ -326,7 +326,7 @@ export function installHooks(ctx: HookContext): () => void {
   };
   window.__pickAt = (x, y) => {
     const p = ctx.pickAt(x, y);
-    return !p ? "none" : p.kind === "seat" ? `seat:${p.seatId}` : "floor";
+    return !p ? "none" : p.kind === "seat" ? `seat:${p.seatId}` : p.kind === "spot" ? `spot:${p.spotId}` : "floor";
   };
   window.__world = () => ({
     spawn: { x: LAYOUT.spawn.pos.x, z: LAYOUT.spawn.pos.z, yaw: LAYOUT.spawn.yaw },

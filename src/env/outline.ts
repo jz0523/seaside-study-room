@@ -31,6 +31,23 @@ export function setOutlineAspect(aspect: number): void {
 }
 
 /**
+ * 在另一块画布上画一次（M4 批次 D：主页里的 3D 预览，独立的小渲染器）：临时换上那块画布的宽高比和描边宽度（NDC，屏幕高度方向），
+ * draw 画完立刻换回主画面的值。uniform 是所有描边材质共享的同一组对象，渲染时才上传：同步地换、画、换回，主画面不受影响。
+ */
+export function withOutlineView<T>(aspect: number, ndc: number, draw: () => T): T {
+  const a = uniforms.uOutlineAspect.value;
+  const n = uniforms.uOutlineNdc.value;
+  uniforms.uOutlineAspect.value = aspect;
+  uniforms.uOutlineNdc.value = ndc;
+  try {
+    return draw();
+  } finally {
+    uniforms.uOutlineAspect.value = a;
+    uniforms.uOutlineNdc.value = n;
+  }
+}
+
+/**
  * 复制一份几何体并加上 outlineNormal 属性：同一位置的所有顶点取它们面法线的平均。
  * 硬边模型（方盒、倒角）的顶点法线在棱上是分开的，直接沿它外扩，外壳会在每条棱上裂开。
  * keep：除 position 之外还要留下的属性（蒙皮的外壳要 skinIndex / skinWeight；缺省只留 position）。

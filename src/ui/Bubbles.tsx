@@ -14,6 +14,8 @@ export type BubbleLayer = {
   place(avatarId: string, where: BubblePlace): void;
   ids(): string[];
   state(avatarId: string): { text: string; title: string | null; visible: boolean; x: number; y: number } | null;
+  /** 气泡本身的宽、高（CSS 像素，不含尖角；M4 批次 D 的去重叠用）。文字变了才重新量一次（setBubble 里），每帧读的是缓存的同一个对象。没有气泡 = null。 */
+  size(avatarId: string): { w: number; h: number } | null;
   dispose(): void;
 };
 
@@ -71,6 +73,7 @@ export function mountBubbles(root: HTMLElement): BubbleLayer {
     // 元素的左上角在 (0, 0)；平移到锚点，再让"底边中点下面的尖角"对准它（--bubble-tail 是尖角伸出底边的长度，见 style.css）
     el.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, calc(-100% - var(--bubble-tail)))`;
   };
+  const sizes = new Map<string, { w: number; h: number }>();
   draw();
   return {
     setBubble(id, text, title = null) {
@@ -80,12 +83,21 @@ export function mountBubbles(root: HTMLElement): BubbleLayer {
       if (shown === "") {
         texts.delete(id);
         places.delete(id);
+        sizes.delete(id);
       } else {
         texts.set(id, { text: shown, title: title ? clipBubbleText(title) || null : null });
       }
       draw();
       apply(id);
+      const el = shown === "" ? null : element(id);
+      if (el) {
+        const s = sizes.get(id) ?? { w: 0, h: 0 };
+        s.w = el.offsetWidth;
+        s.h = el.offsetHeight;
+        sizes.set(id, s);
+      }
     },
+    size: (id) => sizes.get(id) ?? null,
     place(id, where) {
       if (!texts.has(id)) return;
       // 拷值存下（调用方每帧复用同一个对象）

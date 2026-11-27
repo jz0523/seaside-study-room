@@ -5,10 +5,28 @@
  */
 import { type Lang } from "../i18n/strings";
 import { PLAYER_HOLD_MS } from "../actors/seats";
+import { localCalendar } from "../game/calendar";
+import { CHECKIN_SECONDS } from "../game/checkin";
+import { createSave, type DayRecord, type Save, type Task, type WallNote } from "../game/save";
 import { type ShotName } from "./shots";
 import { type UiState } from "./store";
 
-export const UI_SHOT_NAMES = ["ui-entry", "ui-focus-card", "ui-focus-hud", "ui-done-ask", "ui-still-there", "ui-stamp", "ui-return-seat", "ui-toast", "ui-storage-notice", "ui-props-reading"] as const;
+export const UI_SHOT_NAMES = [
+  "ui-entry",
+  "ui-focus-card",
+  "ui-focus-hud",
+  "ui-done-ask",
+  "ui-still-there",
+  "ui-stamp",
+  "ui-return-seat",
+  "ui-toast",
+  "ui-storage-notice",
+  "ui-props-reading",
+  // M4 批次 D：我的主页（"记录"页 + 左栏的换装；"设置"页）、便利贴面板
+  "ui-profile",
+  "ui-profile-settings",
+  "ui-wall",
+] as const;
 export type UiShotName = (typeof UI_SHOT_NAMES)[number];
 export const isUiShotName = (s: string): s is UiShotName => (UI_SHOT_NAMES as readonly string[]).includes(s);
 
@@ -42,7 +60,79 @@ const quiet: Partial<UiState> = {
   toastKey: null,
   cardPrefill: "",
   nowMs: UI_SHOT_NOW,
+  hoverSpot: null,
+  overlay: null,
+  profileTab: "records",
 };
+
+const DAY = 86_400_000;
+const DEMO_TASKS: Record<Lang, { done: Array<[string, number, number]>; progress: Array<[string, number]> }> = {
+  // [文字, 用时（秒）, 几天前完成]
+  zh: {
+    done: [
+      ["线性代数 第三章", 5400, 0],
+      ["雅思听力 Section 2", 1860, 0],
+      ["读完《海边的卡夫卡》", 7320, 1],
+      ["整理错题本", 2700, 3],
+    ],
+    progress: [
+      ["论文初稿 · 引言", 3060],
+      ["日语五十音", 1260],
+    ],
+  },
+  en: {
+    done: [
+      ["Linear algebra, ch. 3", 5400, 0],
+      ["IELTS listening, part 2", 1860, 0],
+      ["Finish 'Kafka on the Shore'", 7320, 1],
+      ["Tidy up my mistakes notebook", 2700, 3],
+    ],
+    progress: [
+      ["Thesis draft: introduction", 3060],
+      ["Japanese kana", 1260],
+    ],
+  },
+};
+const DEMO_NOTES: Record<Lang, Array<[string, number]>> = {
+  zh: [
+    ["第一次在这里学到天黑，窗外的晚霞好好看。", 3],
+    ["明天考试，大家祝我好运！", 1],
+  ],
+  en: [
+    ["Stayed until dark for the first time. The sunset over the sea was lovely.", 3],
+    ["Exam tomorrow, wish me luck!", 1],
+  ],
+};
+
+/**
+ * 主页 / 便利贴面板截图用的假存档（确定的：同样的语言、同一个时区给出同样的存档）：近 5 个月零零散散的专注记录（最近 6 天每天都打了卡），
+ * 今天完成了两件、之前完成了两件、两件进行中，墙上有两张自己贴的便利贴。日期按浏览器本地时区算（和主页一样）。
+ */
+export function demoSave(lang: Lang): Save {
+  const cal = localCalendar();
+  const base = createSave({ random: () => 0.37, lang });
+  const daily: Record<string, DayRecord> = {};
+  for (let k = 0; k < 150; k++) {
+    // 0–5 天前：每天都过了打卡线；更早的按一个固定的序列，有空着的日子、有长有短
+    const r = (k * 7919 + 104729) % 97;
+    const seconds = k <= 5 ? [7260, 4500, 2100, 6600, 3000, 1800][k]! : r < 40 ? 0 : r < 55 ? 900 + r * 10 : r < 75 ? 1800 + r * 25 : r < 90 ? 3600 + r * 60 : 3 * 3600 + r * 40;
+    if (seconds > 0) daily[cal.dayKey(UI_SHOT_NOW - k * DAY)] = { focusSeconds: seconds, checkedIn: seconds >= CHECKIN_SECONDS };
+  }
+  const t = DEMO_TASKS[lang];
+  const tasks: Task[] = [
+    ...t.done.map(([text, sec, ago], i): Task => ({ id: `t-demo-d${i}`, text, createdMs: UI_SHOT_NOW - (ago + 2) * DAY, doneMs: UI_SHOT_NOW - ago * DAY - (i + 1) * 3_600_000, totalSeconds: sec })),
+    ...t.progress.map(([text, sec], i): Task => ({ id: `t-demo-p${i}`, text, createdMs: UI_SHOT_NOW - (i + 1) * DAY, doneMs: null, totalSeconds: sec })),
+  ];
+  const wallNotes: WallNote[] = DEMO_NOTES[lang].map(([text, color], i) => ({ id: `n-demo-${i}`, text, color, createdMs: UI_SHOT_NOW - (i + 1) * 3_600_000 }));
+  return {
+    ...base,
+    profile: { ...base.profile, name: NAME[lang], avatar: { hair: 5, hairColor: 0, skin: 0, top: 4, bottom: 2, acc: ["headphones"] } },
+    settings: { ...base.settings, pomodoro: "25/5" },
+    daily,
+    tasks,
+    wallNotes,
+  };
+}
 
 export type UiShotSpec = {
   pose: ShotName;
@@ -81,5 +171,15 @@ export function uiShotSpec(name: UiShotName, lang: Lang, seq: number): UiShotSpe
       return { pose: "reading-corner", state: { ...free, reservedSeat: "read-s", reservedUntilMs: UI_SHOT_NOW + PLAYER_HOLD_MS }, bubble: null, reserve: "read-s" };
     case "ui-storage-notice":
       return { pose: "third-person", state: { ...free, volatile: true }, bubble: restBubble, reserve: null };
+    case "ui-profile":
+    case "ui-profile-settings": {
+      const save = demoSave(lang);
+      const tab = name === "ui-profile" ? "records" : "settings";
+      return { pose: "third-person", state: { ...free, save, playerName: save.profile.name, overlay: "profile", overlaySeq: seq, profileTab: tab }, bubble: null, reserve: null };
+    }
+    case "ui-wall": {
+      const save = demoSave(lang);
+      return { pose: "wall", state: { ...free, save, playerName: save.profile.name, overlay: "wall", overlaySeq: seq }, bubble: null, reserve: null };
+    }
   }
 }

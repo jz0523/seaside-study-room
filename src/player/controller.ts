@@ -40,6 +40,7 @@ export class PlayerController {
   private input: Vec2 = { x: 0, z: 0 };
   private t = 0;
   private from: { pos: Vec2; yaw: number };
+  private faceTarget: number | null = null;
 
   constructor(
     private readonly nav: Nav,
@@ -89,6 +90,25 @@ export class PlayerController {
     return true;
   }
 
+  /**
+   * 站着不动时慢慢转向 yaw（M4 批次 D：走到茶水台 / 分享墙之后面朝它）。只在 `free` 阶段生效；之后一有键盘输入或开始走路就作废。
+   */
+  face(yaw: number): boolean {
+    if (this.state.phase !== "free") return false;
+    this.faceTarget = yaw;
+    return true;
+  }
+
+  /** 取消正在走的路（`path` → `free`，不发事件）。M4 批次 D：打开主页时停下来。其他阶段返回 false。 */
+  stop(): boolean {
+    if (this.state.phase !== "path") return false;
+    this.state.phase = "free";
+    this.state.moving = false;
+    this.path = [];
+    this.seat = null;
+    return true;
+  }
+
   /** 只有在 `seated` 阶段才生效，其他阶段返回 false 且不改变状态。 */
   stand(): boolean {
     if (this.state.phase !== "seated") return false;
@@ -114,14 +134,19 @@ export class PlayerController {
       this.seat = null;
     }
 
+    if (s.phase !== "free") this.faceTarget = null;
     if (s.phase === "free") {
       s.moving = false;
       if (mag > 0.01) {
+        this.faceTarget = null;
         const k = (WALK_SPEED * dt) / Math.max(1, mag);
         const next = moveWithSlide(this.nav, s.pos, this.input.x * k, this.input.z * k);
         s.moving = next !== s.pos;
         s.pos = next;
         s.yaw = turnToward(s.yaw, Math.atan2(this.input.x, this.input.z), TURN_RATE * dt);
+      } else if (this.faceTarget !== null) {
+        s.yaw = turnToward(s.yaw, this.faceTarget, TURN_RATE * dt);
+        if (Math.abs(wrap(this.faceTarget - s.yaw)) < 1e-6) this.faceTarget = null;
       }
     } else if (s.phase === "path") {
       s.moving = true;

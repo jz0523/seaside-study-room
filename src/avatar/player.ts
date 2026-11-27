@@ -22,9 +22,13 @@ export type PlayerAvatar = {
   real: boolean;
   update(state: PlayerPose, eyeY: number, visible: boolean, dt: number): void;
   freeze(state: PlayerPose, eyeY: number, visible: boolean): void;
-  info(): { real: boolean; clip: RuntimeClip | null; time: number; look: AvatarLook | null; spec: AvatarSpec | null; cup: boolean };
+  info(): { real: boolean; clip: RuntimeClip | null; time: number; look: AvatarLook | null; spec: AvatarSpec | null; cup: boolean; drinking: boolean };
   /** 头顶上方 lift 米的世界坐标（头顶气泡的锚点）；占位小人按固定身高给。 */
   headTop(lift: number, out?: THREE.Vector3): THREE.Vector3;
+  /** 换装（M4 批次 D：主页里改了外观）。占位小人没有外观，什么都不做。 */
+  dress(spec: AvatarSpec): void;
+  /** 站着喝一口茶（M4 批次 D：走到茶水台）：播一遍 drink（手里有杯子），播完回到 idle。一走动、一离开 free 就作罢。占位小人什么都不做。 */
+  drink(): void;
 };
 
 /**
@@ -39,8 +43,10 @@ export function createPlayerAvatar(assets: AvatarAssets | null, opts: { pose?: C
       real: false,
       update: (state, eyeY, visible) => p.update(state, eyeY, visible),
       freeze: (state, eyeY, visible) => p.update(state, eyeY, visible),
-      info: () => ({ real: false, clip: null, time: 0, look: null, spec: null, cup: false }),
+      info: () => ({ real: false, clip: null, time: 0, look: null, spec: null, cup: false, drinking: false }),
       headTop: (lift, out = new THREE.Vector3()) => out.set(p.group.position.x, p.group.position.y + DIMS.avatarHeight + lift, p.group.position.z),
+      dress: () => {},
+      drink: () => {},
     };
   }
   const avatar = createAvatar(assets, undefined, { spec: opts.spec ?? DEFAULT_AVATAR });
@@ -51,6 +57,9 @@ export function createPlayerAvatar(assets: AvatarAssets | null, opts: { pose?: C
   let lastX = NaN;
   let lastZ = NaN;
   let forcedAge = 0;
+  /** 喝茶还剩多少秒（≤ 0 = 不在喝）；drinkFresh = 下一帧从头播 drink。 */
+  let drinkLeft = 0;
+  let drinkFresh = false;
 
   const place = (state: PlayerPose, visible: boolean) => {
     group.visible = visible;
@@ -88,7 +97,12 @@ export function createPlayerAvatar(assets: AvatarAssets | null, opts: { pose?: C
         avatar.play(forced, { restart: again });
       } else {
         const c = choose(state, dt > 0 ? moved / dt : 0);
-        avatar.play(c.clip, c);
+        if (drinkLeft > 0 && (state.phase !== "free" || c.clip !== "idle")) drinkLeft = 0; // 走动了 / 坐下了：不喝了
+        if (drinkLeft > 0) {
+          avatar.play("drink", { restart: drinkFresh });
+          drinkFresh = false;
+          drinkLeft -= dt;
+        } else avatar.play(c.clip, c);
       }
       avatar.update(dt);
     },
@@ -101,8 +115,13 @@ export function createPlayerAvatar(assets: AvatarAssets | null, opts: { pose?: C
       const c = choose(state, 0); // 冻结的画面里不算"在走"：站着就是 idle 的代表帧
       avatar.still(c.clip, c.at ?? CLIPS[c.clip].still);
     },
-    info: () => ({ real: true, clip: avatar.clip(), time: avatar.time(), look: avatar.look(), spec: avatar.spec(), cup: avatar.handMount.children.some((c) => c.visible) }),
+    info: () => ({ real: true, clip: avatar.clip(), time: avatar.time(), look: avatar.look(), spec: avatar.spec(), cup: avatar.handMount.children.some((c) => c.visible), drinking: drinkLeft > 0 }),
     headTop: (lift, out) => avatar.headTop(lift, out),
+    dress: (spec) => avatar.dress(spec),
+    drink() {
+      drinkLeft = CLIPS.drink.duration;
+      drinkFresh = true;
+    },
   };
 }
 

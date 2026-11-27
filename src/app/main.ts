@@ -35,6 +35,15 @@ import { createSaveWriter, loadSave, type StorageLike } from "../game/save";
 import { recoverOnLoad } from "../game/timer";
 import { isUiShotName, uiShotSpec } from "./uiShots";
 import { isPoseShot, isShotName } from "./shots";
+import { type UiServices } from "../ui/App";
+import { escapeTop } from "../ui/common";
+import { declutterBubbles, type BubbleBox, type BubbleShift } from "../ui/declutter";
+import { createAvatarPreview } from "../avatar/preview";
+import { setLang, setLook, setName, setSettings } from "../game/profile";
+import { completeTask, deleteTask } from "../game/tasks";
+import { addWallNote, deleteWallNote, wallItems } from "../game/wall";
+import { createWallNotes } from "../world/wallNotes";
+import { spotRects, type SpotId } from "../world/picking";
 
 let resolveReady!: () => void;
 let rejectReady!: (e: unknown) => void;
@@ -109,6 +118,11 @@ async function boot(): Promise<App> {
     playerName: save0.profile.name,
     still: false,
     hoverTaken: false,
+    hoverSpot: null,
+    overlay: null,
+    overlaySeq: 0,
+    profileTab: "records",
+    save: save0,
     ...EMPTY_VIEW,
   });
   // 语言变了（批次 D 的设置）：NPC 的名字和专注内容跟着变。场景建好之前是空实现
@@ -136,15 +150,27 @@ async function boot(): Promise<App> {
     onDone: (d) => act?.onDone(d),
     onStillHere: () => act?.onStillHere(),
     onReturn: () => act?.onReturn(),
+    onOpenProfile: () => act?.onOpenProfile(),
+    onCloseOverlay: () => act?.onCloseOverlay(),
+    onRename: (name) => act?.onRename(name) ?? null,
+    onLook: (spec) => act?.onLook(spec),
+    onLang: (lang) => act?.onLang(lang),
+    onSettings: (patch) => act?.onSettings(patch),
+    onCompleteTask: (id) => act?.onCompleteTask(id),
+    onDeleteTask: (id) => act?.onDeleteTask(id),
+    onPost: (text, color) => act?.onPost(text, color) ?? null,
+    onDeleteNote: (id) => act?.onDeleteNote(id),
   };
-  mountUi(uiRoot, store, actions);
+  // 主页的 3D 预览要角色的 GLB：场景建好之后才填上（主页只能在进入之后打开，那时一定已经填好）
+  const services: UiServices = { preview: null };
+  mountUi(uiRoot, store, actions, services);
   if (refMode) uiRoot.style.display = "none";
 
   // ?assets=fail：强制家具和小人加载失败；?avatar=fail：只有小人失败——只供降级路径的端到端测试。?pose=<片段名>：玩家的小人原地循环播这个片段（调试 / 截图）
   // ?look=<发型>.<发色>.<肤色>.<上衣>.<裤子>[.<配饰首字母>]：玩家的外观（调试；不给就用存档里的）。?bubble=<文字>：给玩家头顶挂一个固定的气泡（调试；这时玩法不再改玩家的气泡）
   const pose = params.get("pose");
   const progress: Record<LoadKind, number> = { furniture: 0, avatar: 0 };
-  const { renderer, scene, camera, lights, shell, architecture, graybox, avatar, stage, crowd, ring, ref, outdoor, batch, assetsLoaded, library, assetIds, coveredIds, grayboxIds } = await buildScene(canvas, {
+  const { renderer, scene, camera, lights, shell, architecture, graybox, avatar, stage, crowd, avatarAssets, ring, ref, outdoor, batch, assetsLoaded, library, assetIds, coveredIds, grayboxIds } = await buildScene(canvas, {
     refMode,
     forceAssetFail: params.get("assets") === "fail",
     forceAvatarFail: params.get("avatar") === "fail",
@@ -176,8 +202,15 @@ async function boot(): Promise<App> {
     ? createNpcSim({ profiles: generateNpcProfiles(), layout: LAYOUT, seats, path: (a, b) => findPath(nav, a, b), now: clock.now(), lang: store.get().lang })
     : null;
 
+  services.preview = avatarAssets ? (el, spec) => createAvatarPreview(avatarAssets, el, spec) : null;
+  // 分享墙的贴片（M4 批次 D）：软木板上一个网格、一次绘制调用；存档里玩家的便利贴变了就重建（新的在前，最多 20 张）。参考模式没有
+  const wallNotes = refMode ? null : createWallNotes(LAYOUT, wallItems(save0, store.get().lang));
+  if (wallNotes) scene.add(wallNotes.mesh);
+  let notesShown = save0.wallNotes;
+
   const input = new Input(window, canvas);
-  input.blocked = () => !store.get().entered || store.get().panel !== null;
+  input.blocked = () => !store.get().entered || store.get().panel !== null || store.get().overlay !== null;
+  const cork = architecture.find((m) => m.name === "arch-cork");
   const picker = new Picker(camera, {
     floors: shell.floors,
     walls: [...shell.walls, shell.ceilings, ...architecture],
@@ -186,7 +219,16 @@ async function boot(): Promise<App> {
     batch: batch?.pick ?? null,
     seatFurniture: seatFurnitureIds(LAYOUT),
     seats: refMode ? [] : LAYOUT.seats,
+    // 茶水台（台面、台上的茶具、上方的搁板）和分享墙（软木板、上面的贴片）
+    spots: refMode
+      ? null
+      : {
+          objects: [...(cork ? [{ object: cork, id: "wall" as const }] : []), ...(wallNotes ? [{ object: wallNotes.mesh, id: "wall" as const }] : [])],
+          rects: spotRects(LAYOUT),
+        },
   });
+  // 画布能拿焦点（不进 Tab 顺序）：关掉主页 / 便利贴面板之后焦点回到这里（D4）
+  canvas.tabIndex = -1;
   // 阴影贴图只在 scene.ts 里手动更新过一次（autoUpdate = false）。WebGL 上下文丢失再恢复后贴图是空的，
   // 不再画一次的话阴影永远消失（three.js 会重建 GL 资源，但不会替我们重画静态阴影）。
   const onContextRestored = () => {
@@ -239,12 +281,60 @@ async function boot(): Promise<App> {
     // 点了的座位"前往中"（claim）：走过去的路上 NPC 不会再选它；到了 → 坐下（流程里 seats.sit），放弃 → 释放（step 里）
     if (p.kind === "seat") {
       const now = clock.now();
-      if (seats.canTake(p.seatId, PLAYER_ID, now) && player.sitAt(p.seatId)) playerClaim = seats.claim(p.seatId, PLAYER_ID, now, PLAYER_CLAIM_MS);
+      if (seats.canTake(p.seatId, PLAYER_ID, now) && player.sitAt(p.seatId)) {
+        playerClaim = seats.claim(p.seatId, PLAYER_ID, now, PLAYER_CLAIM_MS);
+        goal = null;
+      }
+    } else if (p.kind === "spot") {
+      goToSpot(p.spotId);
     } else {
       seats.unclaim(PLAYER_ID);
       playerClaim = false;
+      goal = null;
       player.walkTo(p.point);
     }
+  };
+
+  // ── 茶水台和分享墙（M4 批次 D；规格 3.1 第 7 条）：点了 → （坐着的话先起身：专注中走"休息"的流程，会问完成了吗）→ 走到站位点 →
+  // 面朝它 → 茶水台播一遍喝茶、分享墙打开便利贴面板。状态一直是休息（只有学习座位上才有专注）。茶水台不登记：可以和喝茶的 NPC 站在一起。
+  /** 正要去的站位点；walking = 已经在路上（之前是在等起身 / 等完成询问答完）。 */
+  let goal: { id: SpotId; walking: boolean } | null = null;
+  const spotById = (id: SpotId) => LAYOUT.spots.find((s) => s.id === id)!;
+  const ARRIVE_M = 0.3;
+  const goToSpot = (id: SpotId) => {
+    seats.unclaim(PLAYER_ID);
+    playerClaim = false;
+    goal = { id, walking: false };
+    if (flow.focusing) flow.rest(); // 结束这段专注：写了内容先问"完成了吗"，答完起身；没写直接起身
+    else if (player.state.phase === "seated") player.stand();
+    stepGoal();
+  };
+  const arrive = (id: SpotId) => {
+    player.face(spotById(id).yaw);
+    if (id === "tea") avatar.drink();
+    else openOverlay("wall");
+  };
+  /** 每帧（和点击时）推一下：等到能走了就走；走到了就做那件事；被键盘打断 / 坐下了就作罢。 */
+  const stepGoal = () => {
+    if (!goal) return;
+    const { phase, pos } = player.state;
+    const spot = spotById(goal.id);
+    if (!goal.walking) {
+      if (store.get().panel !== null) return; // 完成询问还没答
+      if (phase === "free" || phase === "path") {
+        if (Math.hypot(pos.x - spot.stand.x, pos.z - spot.stand.z) < ARRIVE_M) {
+          const id = goal.id;
+          goal = null;
+          arrive(id);
+        } else if (player.walkTo(spot.stand)) goal.walking = true;
+        else goal = null;
+      } else if (phase !== "standing" && phase !== "seated") goal = null;
+      return;
+    }
+    if (phase === "path") return;
+    const id = goal.id;
+    goal = null;
+    if (phase === "free" && Math.hypot(pos.x - spot.stand.x, pos.z - spot.stand.z) < ARRIVE_M) arrive(id);
   };
   input.onDrag = (dx, dy) => {
     if (!sim.frozen) rig.drag(dx, dy);
@@ -255,10 +345,10 @@ async function boot(): Promise<App> {
   input.onKey = (code) => {
     if (code === "KeyV" && !sim.frozen) rig.toggle();
   };
-  // Esc 关最上层的面板（卡片 = 跳过，完成询问 = 还没，"还在吗" = 还在）；文本框里按 Esc 也算
+  // Esc 关最上层的面板（卡片 = 跳过，完成询问 = 还没，"还在吗" = 还在；M4 批次 D：面板里的"确定删除？"= 取消，主页 / 便利贴面板 = 关闭）；文本框里按 Esc 也算
   const onEscape = (e: KeyboardEvent) => {
     if (e.key !== "Escape" || sim.frozen || !store.get().entered) return;
-    if (flow.escape()) e.preventDefault();
+    if (flow.escape() || escapeTop()) e.preventDefault();
   };
   window.addEventListener("keydown", onEscape);
 
@@ -311,17 +401,46 @@ async function boot(): Promise<App> {
   };
   const viewProjection = new THREE.Matrix4();
   const bubblePlace = { visible: false, x: 0, y: 0 };
+  // 去重叠（M4 批次 D，ui/declutter.ts）：每帧先算出每个气泡的尖角位置、大小、离镜头多远，近的先放，后放的叠住了就往上挪、挪不开就隐藏。
+  // 数组都在这里开好（角色的名单在启动时就定了），每帧复用，不分配。
+  const bubbleIds = [...anchors.keys()];
+  const bubbleAnchors = bubbleIds.map((id) => anchors.get(id)!);
+  const bubbleBoxes: BubbleBox[] = bubbleIds.map(() => ({ visible: false, x: 0, y: 0, w: 0, h: 0, depth: 0, headPx: 0 }));
+  // 头的屏幕高度：把锚点往下挪到下巴（锚点在头顶上方 BUBBLE.lift；3 头身的角色头高约 0.5 m）再投影一次
+  const CHIN_DROP = BUBBLE.lift + 0.5;
+  const chinPlace = { visible: false, x: 0, y: 0 };
+  const bubbleShifts: BubbleShift[] = bubbleIds.map(() => ({ dy: 0, hidden: false }));
+  const bubbleOrder: number[] = [];
   /** 把每个气泡摆到它的角色头顶（相机和角色这一帧的位置都定了之后调）。没挂气泡的角色 bubbles.place 什么都不做。 */
-  const placeOne = (anchor: (out: THREE.Vector3) => THREE.Vector3 | null, id: string) => {
-    const at = anchor(anchorAt);
-    if (at) placeBubble(at, viewProjection.elements, camera.position, rect, BUBBLE.maxDistance, bubblePlace);
-    else bubblePlace.visible = false;
-    bubbles.place(id, bubblePlace);
-  };
   const placeBubbles = () => {
     viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     cullNpcBubbles();
-    anchors.forEach(placeOne); // forEach + 预先定义的回调：每帧不分配
+    for (let i = 0; i < bubbleIds.length; i++) {
+      const b = bubbleBoxes[i]!;
+      const size = bubbles.size(bubbleIds[i]!);
+      const at = size ? bubbleAnchors[i]!(anchorAt) : null;
+      b.visible = false;
+      if (!at || !size) continue;
+      placeBubble(at, viewProjection.elements, camera.position, rect, BUBBLE.maxDistance, bubblePlace);
+      b.visible = bubblePlace.visible;
+      b.x = bubblePlace.x;
+      b.y = bubblePlace.y;
+      b.w = size.w;
+      b.h = size.h;
+      b.depth = at.distanceTo(camera.position);
+      at.y -= CHIN_DROP;
+      placeBubble(at, viewProjection.elements, camera.position, rect, Infinity, chinPlace);
+      b.headPx = chinPlace.visible ? Math.max(0, chinPlace.y - b.y) : 0;
+    }
+    declutterBubbles(bubbleBoxes, bubbleIds.length, bubbleOrder, bubbleShifts);
+    for (let i = 0; i < bubbleIds.length; i++) {
+      const b = bubbleBoxes[i]!;
+      bubblePlace.visible = b.visible && !bubbleShifts[i]!.hidden;
+      bubblePlace.x = b.x;
+      bubblePlace.y = bubblePlace.visible ? Math.round((b.y + bubbleShifts[i]!.dy) * 10) / 10 : 0;
+      if (!bubblePlace.visible) bubblePlace.x = 0;
+      bubbles.place(bubbleIds[i]!, bubblePlace);
+    }
   };
   /** 给一个角色挂上 / 换掉 / 拿掉（null）头顶的气泡。 */
   const setBubble = (avatarId: string, text: string | null, title?: string | null) => {
@@ -370,7 +489,12 @@ async function boot(): Promise<App> {
   /** 专注流程 → store 和玩家的气泡。流程每次变化、每次 tick 都调。 */
   const sync = () => {
     if (uiShotMode) return;
-    store.set({ ...flow.view(), nowMs: clock.now(), volatile: loaded.volatile || writer.failed, playerName: flow.save.profile.name });
+    // 玩家贴了 / 撕了便利贴：重建墙上的贴片（一个网格；存档不可变，数组换了才是变了）
+    if (wallNotes && flow.save.wallNotes !== notesShown) {
+      notesShown = flow.save.wallNotes;
+      wallNotes.rebuild(wallItems(flow.save, store.get().lang));
+    }
+    store.set({ ...flow.view(), nowMs: clock.now(), volatile: loaded.volatile || writer.failed, playerName: flow.save.profile.name, save: flow.save });
     updatePlayerBubble();
     if (!sim.frozen) updateNpcBubbles();
   };
@@ -406,8 +530,55 @@ async function boot(): Promise<App> {
     onRest: () => flow.rest(),
     onDone: (d) => flow.answerDone(d),
     onStillHere: () => flow.stillHere(),
-    onReturn: () => flow.returnToSeat(),
+    onReturn: () => {
+      goal = null;
+      flow.returnToSeat();
+    },
+    // ── M4 批次 D：主页和便利贴面板。改存档一律走 flow.replaceSave（写盘 + 通知 sync 刷新界面和气泡）──
+    onOpenProfile: () => openOverlay("profile"),
+    onCloseOverlay: () => closeOverlay(),
+    onRename: (name) => {
+      const r = setName(flow.save, name);
+      if (!r.ok) return r.reason;
+      flow.replaceSave(r.save);
+      return null;
+    },
+    onLook: (spec) => {
+      const next = setLook(flow.save, spec);
+      flow.replaceSave(next);
+      avatar.dress(next.profile.avatar); // 场景里的角色马上换（预览由界面跟着存档换）
+    },
+    onLang: (lang) => {
+      flow.replaceSave(setLang(flow.save, lang));
+      store.set({ lang }); // NPC 的名字、专注内容、预置便利贴跟着变（onLangChange）
+    },
+    onSettings: (patch) => flow.replaceSave(setSettings(flow.save, patch)),
+    onCompleteTask: (id) => flow.replaceSave(completeTask(flow.save, id, clock.now())),
+    onDeleteTask: (id) => flow.replaceSave(deleteTask(flow.save, id)),
+    onPost: (text, color) => {
+      const r = addWallNote(flow.save, text, color, clock.now());
+      if (!r.ok) return r.reason;
+      flow.replaceSave(r.save);
+      return null;
+    },
+    onDeleteNote: (id) => flow.replaceSave(deleteWallNote(flow.save, id)),
   };
+  function openOverlay(which: "profile" | "wall") {
+    if (store.get().overlay === which) return;
+    // 正走向某个座位时打开主页：先停下（不然走到了坐下，专注卡片会叠在主页上）
+    if (player.stop()) {
+      seats.unclaim(PLAYER_ID);
+      playerClaim = false;
+    }
+    goal = null;
+    hover.active = false;
+    store.set({ overlay: which, overlaySeq: store.get().overlaySeq + 1, profileTab: "records" });
+  }
+  function closeOverlay() {
+    if (store.get().overlay === null) return;
+    store.set({ overlay: null });
+    canvas.focus({ preventScroll: true });
+  }
 
   const eyeY = () => {
     const s = player.state;
@@ -429,6 +600,7 @@ async function boot(): Promise<App> {
   const HOVER_EVERY = 3;
   let hoverTick = 0;
   let hoverSeat: string | null = null;
+  let hoverSpot: SpotId | null = null;
   const updateHover = () => {
     let overSeat = false;
     let taken = false;
@@ -436,6 +608,7 @@ async function boot(): Promise<App> {
       if (hoverTick++ % HOVER_EVERY === 0) {
         const p = pickAt(hover.x, hover.y);
         hoverSeat = p?.kind === "seat" ? p.seatId : null;
+        hoverSpot = p?.kind === "spot" ? p.spotId : null;
       }
       // 别人坐着、保留着或正走过去的座位：提示"有人"，没有圈、光标不变手型（点了也不入座，见 onClick）
       if (hoverSeat && !seats.canTake(hoverSeat, PLAYER_ID, clock.now())) taken = true;
@@ -447,10 +620,11 @@ async function boot(): Promise<App> {
     } else {
       hoverTick = 0; // 指针重新进来的第一帧立刻拾取
       hoverSeat = null;
+      hoverSpot = null;
     }
     ring.visible = overSeat;
-    canvas.style.cursor = overSeat ? "pointer" : "default";
-    store.set({ hover: overSeat, hoverTaken: taken });
+    canvas.style.cursor = overSeat || hoverSpot ? "pointer" : "default";
+    store.set({ hover: overSeat, hoverTaken: taken, hoverSpot });
   };
 
   let prevPhase: Phase = player.state.phase;
@@ -468,6 +642,7 @@ async function boot(): Promise<App> {
       prevPhase = phase;
     }
     flow.observe(); // 坐下了 → 专注卡片；起身离开学习座位 → 占座（流程变化时它自己通知 sync）
+    stepGoal(); // 正要去茶水台 / 分享墙
     // 点了座位又放弃了（键盘取消了寻路）：放开"前往中"
     if (playerClaim && phase !== "path") {
       playerClaim = false;
@@ -565,6 +740,7 @@ async function boot(): Promise<App> {
     npcs: () => npcs?.info().map((n, i) => ({ ...n, name: npcs.actors[i]!.name, focusText: npcs.actors[i]!.focusText, focusStartMs: npcs.actors[i]!.focusStartMs })) ?? [],
     crowd: () => crowd?.info() ?? [],
     uiShot,
+    wallNotes: () => ({ count: wallNotes?.count() ?? 0, triangles: (wallNotes?.mesh.geometry.getAttribute("position")?.count ?? 0) / 3, meshes: wallNotes ? 1 : 0 }),
   });
 
   // ── 主循环 ──

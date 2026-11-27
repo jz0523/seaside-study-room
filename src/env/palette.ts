@@ -206,3 +206,15 @@ export const AVATAR_PALETTE = {
   /** 鞋固定白色（= woodWhite 的两带）。 */
   shoes: two(0xf8f1e2, 0xe6dfd6),
 } as const;
+
+/**
+ * M4 批次 D：分享墙的便利贴（规格 6.4）。notes 的 5 个颜色按存档里的颜色索引（0..4）取：柔和的黄、粉、薄荷、天蓝、杏色。
+ * 3D 墙上的贴片（world/wallNotes.ts，不受光的平涂）和 2D 便利贴面板（ui/WallPanel.tsx）都从这里取，颜色只在一处。
+ * 贴片挂在休息室东墙的软木板上，那面墙常年背光（墙的 shade 带 #f1d5ac）：颜色定在和背光的墙差不多亮，不会在墙上发光。
+ * ink = 贴片上几道"字迹"横线往这个暖棕混（混 35 %，每张的线跟着纸色走）；pins = 图钉（珊瑚、海青轮流）。所有通道 ≤ 250。
+ */
+export const NOTE_PALETTE = {
+  notes: [0xf6e29e, 0xf3c6c4, 0xc6e3c6, 0xbfd9ee, 0xf5cc9e],
+  ink: 0x8a6a4e,
+  pins: [0xe0806a, 0x3f918e],
+} as const;

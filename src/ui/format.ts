@@ -17,3 +17,15 @@ export function fill(template: string, vars: Record<string, string | number>): s
 
 /** 整分钟数（向下取整，至少 1）：完成询问里"这段专注了 26 分钟"用。 */
 export const wholeMinutes = (seconds: number): number => Math.max(1, Math.floor(Math.max(0, seconds) / 60));
+
+/**
+ * 时长的写法（M4 批次 D 的主页统计、日历提示、完成记录）：不到 1 小时 `{m} 分钟`；整小时 `{h} 小时`；其余 `{h} 小时 {m} 分`。
+ * 分钟向下取整（不到 1 分钟写 0 分钟）。模板由调用方按语言给（i18n 的 durM / durH / durHM）。
+ */
+export function durationText(seconds: number, tpl: { m: string; h: string; hm: string }): string {
+  const total = Math.max(0, Math.floor((Number.isFinite(seconds) ? seconds : 0) / 60));
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  if (h === 0) return fill(tpl.m, { m });
+  return m === 0 ? fill(tpl.h, { h }) : fill(tpl.hm, { h, m });
+}

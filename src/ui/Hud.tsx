@@ -2,6 +2,7 @@ import { type ComponentChildren } from "preact";
 import { type Lang, type StringKey } from "../i18n/strings";
 import { type CamMode } from "../camera/rig";
 import { press, translator } from "./common";
+import { PersonIcon } from "./icons";
 
 /** 视角按钮（右上角）。专注时和面板打开时不显示。 */
 export function ViewButton({ lang, mode, onToggle }: { lang: Lang; mode: CamMode; onToggle(): void }) {
@@ -17,6 +18,17 @@ export function StandButton({ lang, onStand }: { lang: Lang; onStand(): void }) 
   return (
     <button class="btn stand" data-testid="stand" onClick={press(onStand)}>
       {translator(lang)("stand")}
+    </button>
+  );
+}
+
+/** 左上角自己的头像（M4 批次 D）：小圆形，里面是名字的第一个字（空白时是小人剪影）；点开我的主页。 */
+export function AvatarButton({ lang, name, onOpen }: { lang: Lang; name: string; onOpen(): void }) {
+  const first = Array.from(name.trim())[0] ?? "";
+  const label = translator(lang)("profileOpen");
+  return (
+    <button class="avatar-btn" data-testid="avatar-btn" aria-label={label} title={label} onClick={press(onOpen)}>
+      {first ? <span class="avatar-initial">{first.toUpperCase()}</span> : <PersonIcon />}
     </button>
   );
 }

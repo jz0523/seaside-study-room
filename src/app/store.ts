@@ -1,4 +1,5 @@
 import { type CamMode } from "../camera/rig";
+import { type Save } from "../game/save";
 import { type Lang } from "../i18n/strings";
 import { type Phase } from "../player/controller";
 import { type FlowView } from "./focus";
@@ -52,4 +53,13 @@ export type UiState = {
   still: boolean;
   /** 指针停在一个别人坐着 / 保留着 / 正走过去的座位上（提示"有人"；M4 批次 C）。 */
   hoverTaken: boolean;
+  /** 指针停在茶水台 / 分享墙上（提示"去喝杯茶" / "看看分享墙"；M4 批次 D）。 */
+  hoverSpot: "tea" | "wall" | null;
+  /** 盖在 3D 画面上的大面板（M4 批次 D）：我的主页、便利贴面板；没有 = null。overlaySeq 每打开一次加 1（面板据此重新挂载）。 */
+  overlay: "profile" | "wall" | null;
+  overlaySeq: number;
+  /** 主页打开时先显示哪个标签页（界面截图机位用；平时是"记录"）。 */
+  profileTab: "records" | "settings";
+  /** 当前存档（主页、便利贴面板读它；存档是不可变的，换了就是新对象）。 */
+  save: Save;
 } & FlowView;

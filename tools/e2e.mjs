@@ -11,6 +11,8 @@
 // M4 批次 C：场景里有 6 个 NPC，和玩家共用座位表。挑座位的地方一律跳过别人（NPC）坐着 / 保留着 / 正走过去的座位（c.takenSeats）；
 // 占座道具和保留的检查只看玩家自己的座位（NPC 离座时他们的座位上也摆道具）。"NPC" 一页：6 个人、约 4 个在专注、点 NPC 的座位不入座、
 // 悬停提示"有人"、快进后有人换了状态走到别处、离座的 NPC 座位上有占座道具、头顶气泡。
+// M4 批次 D：专注流程那一页最后打开主页（完成记录、时长、日历、标完成 / 删除、改名、换装、刷新后保留、切换语言、设置）；
+// "分享墙和茶水台"一页：点软木板走过去开便利贴面板、贴一张（3D 墙上多一张、刷新后还在、能撕掉）、点茶水台走过去喝茶。面板里的键盘和焦点（D4）跟着检查。
 import fs from "node:fs";
 import path from "node:path";
 import { ROOT, openPage, serveDist, withPage } from "./lib/harness.mjs";
@@ -20,10 +22,11 @@ import { ROOT, openPage, serveDist, withPage } from "./lib/harness.mjs";
 // 180 → 240 s（M2c 批次 B）：多了走上露台、在躺椅上坐两次、再走回茶水台的一段。
 // 240 → 420 s（M4 批次 B）：多了专注流程、番茄钟、存档损坏、存储不可用四个页面，以及两个降级页上的专注。
 // 420 s 不变（M4 批次 C）：多了 NPC 一页（约 15 s）。
+// 420 → 540 s（M4 批次 D）：多了主页的三步（含一次刷新）和分享墙 / 茶水台一页（从图书馆走到休息室东墙两次、刷新一次）。
 setTimeout(() => {
-  console.error("tool timed out after 420 s");
+  console.error("tool timed out after 540 s");
   process.exit(2);
-}, 420_000).unref();
+}, 540_000).unref();
 
 const fails = [];
 const check = (ok, msg) => {
@@ -1082,6 +1085,263 @@ async function stepNpcs(c) {
   check(late.every((n) => seats2.holds.filter((h) => h.occupantId === n.id && c.world.seats.find((s) => s.id === h.seatId)?.kind === "study").map((h) => h.seatId).join() === n.home), "each NPC still holds exactly its own study seat");
 }
 
+// ───────────────────────── M4 批次 D：主页、分享墙、茶水台 ─────────────────────────
+
+const inside = (c, testid) => c.page.evaluate((id) => !!document.querySelector(`[data-testid="${id}"]`)?.contains(document.activeElement), testid);
+const activeId = (c) => c.page.evaluate(() => document.activeElement?.id || document.activeElement?.dataset?.testid || document.activeElement?.tagName);
+const fillTpl = (tpl, vars) => tpl.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
+async function durText(c, seconds) {
+  const m = Math.floor(seconds / 60);
+  const [dm, dh, dhm] = [await c.uiText("durM"), await c.uiText("durH"), await c.uiText("durHM")];
+  const h = Math.floor(m / 60);
+  return h === 0 ? fillTpl(dm, { m }) : m % 60 === 0 ? fillTpl(dh, { h }) : fillTpl(dhm, { h, m: m % 60 });
+}
+async function openProfile(c) {
+  await standIfSeated(c);
+  await c.el("avatar-btn").click();
+  await c.frames(2);
+  if (!(await c.visible("profile"))) throw new Abort("the avatar button did not open the profile");
+}
+async function closeByEsc(c, testid) {
+  await c.page.keyboard.press("Escape");
+  await c.frames(2);
+  return !(await c.visible(testid));
+}
+
+// 打开主页能看到批次 B 那一页里记下的事项和时长、日历上今天有颜色；进行中的可以标完成 / 删除（二次确认）；面板打开时 WASD / V 不动、Tab 不跑出面板；Esc 关闭后焦点回到画布
+async function stepProfileRecords(c) {
+  await openProfile(c);
+  const sv = await c.save();
+  check((await c.page.evaluate(() => document.elementFromPoint(640, 700)?.dataset?.testid)) === "backdrop" || (await c.page.evaluate(() => !!document.elementFromPoint(640, 700)?.closest('[data-testid="profile"]'))), "the profile covers the 3D view (a click cannot reach the canvas)");
+  check(await inside(c, "profile"), `opening the profile moves the keyboard focus into it (active: ${await activeId(c)})`);
+  const s0 = await c.state();
+  await c.hold("KeyW", 400);
+  await c.page.keyboard.press("KeyV");
+  await c.frames(3);
+  const s1 = await c.state();
+  check(dist(s0, s1) < 0.01 && s1.mode === s0.mode, `with the profile open WASD and V do nothing (moved ${f2(dist(s0, s1))} m, mode ${s0.mode} -> ${s1.mode})`);
+  // 完成记录：批次 B 的"线性代数"和它的时长
+  const done = sv.tasks.find((t) => t.text === "线性代数");
+  const want = await durText(c, done.totalSeconds);
+  const row = await c.page.evaluate(() => [...document.querySelectorAll('[data-testid="tasks-done"] .task')].map((li) => ({ text: li.dataset.task, time: li.querySelector(".task-time")?.textContent })));
+  check(row.some((r) => r.text === "线性代数" && r.time === want), `the completed list shows 线性代数 with ${want} (${JSON.stringify(row)})`);
+  const stats = await c.page.evaluate(() => document.querySelector('[data-testid="stat-today"] .stat-value')?.textContent);
+  const today = await durText(c, sv.daily[FOCUS_DAY].focusSeconds);
+  check(stats === today, `"today" reads ${today} (${stats})`);
+  const cell = await c.page.evaluate((d) => document.querySelector(`[data-day="${d}"]`)?.dataset.level, FOCUS_DAY);
+  check(Number(cell) >= 2, `the calendar cell for ${FOCUS_DAY} is coloured (level ${cell})`);
+  // 悬停一格：提示里有日期和时长
+  const box = await c.page.locator(`[data-day="${FOCUS_DAY}"]`).boundingBox();
+  await c.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await c.frames(2);
+  const tip = await c.page.evaluate(() => document.querySelector('[data-testid="heatmap-tip"]')?.textContent ?? null);
+  check(tip !== null && tip.includes("26") && tip.includes(today), `hovering the cell shows its date and time (${tip})`);
+  // 进行中："关页面"标完成 → 进完成记录
+  const prog = sv.tasks.find((t) => t.text === "关页面" && t.doneMs === null);
+  check(!!prog, "the save has 关页面 in progress");
+  await c.page.locator('[data-testid="tasks-progress"] .task[data-task="关页面"] [data-testid="task-done"]').click();
+  await c.frames(2);
+  const sv2 = await c.save();
+  const moved = await c.page.evaluate(() => [...document.querySelectorAll('[data-testid="tasks-done"] .task')].map((li) => li.dataset.task));
+  check(sv2.tasks.find((t) => t.id === prog.id)?.doneMs !== null && moved.includes("关页面"), `marking 关页面 done moves it to the completed list (${moved.join(", ")})`);
+  // Tab 在面板里循环
+  for (let i = 0; i < 45; i++) await c.page.keyboard.press("Tab");
+  check(await inside(c, "profile"), `45 Tabs later the focus is still inside the profile (active: ${await activeId(c)})`);
+  check(await closeByEsc(c, "profile"), "Esc closes the profile");
+  check((await activeId(c)) === "scene", `after closing, the focus is back on the canvas (active: ${await activeId(c)})`);
+  const w = await c.holdUntilMoved("KeyS", (yaw) => ({ x: -Math.sin(yaw), z: -Math.cos(yaw) }), 0.3);
+  check(w.proj > 0.3, `after closing the profile the keyboard moves the player again (${f2(w.proj)} m)`);
+}
+
+// 改名字（空 / 超长不保存，有提示）和外观：场景里的角色和头顶气泡跟着变，刷新后还在。删除进行中的事项要二次确认
+async function stepProfileEdit(c) {
+  // 先造一个进行中的事项来删：坐下写一个，休息时答"还没"
+  await sitAtStudySeat(c, "a task to delete");
+  await startFromCard(c, "要删掉的事");
+  await c.advance(MIN);
+  await standIfSeated(c);
+  await openProfile(c);
+  const sel = '[data-testid="tasks-progress"] .task[data-task="要删掉的事"]';
+  await c.page.locator(`${sel} [data-testid="task-delete"]`).click();
+  await c.frames(2);
+  check(await c.page.locator(`${sel} [data-testid="task-delete-yes"]`).isVisible(), "delete asks to confirm first");
+  check(await closeByEsc(c, "task-delete-yes") && (await c.visible("profile")), "Esc cancels the confirmation, not the whole profile");
+  await c.page.locator(`${sel} [data-testid="task-delete"]`).click();
+  await c.page.locator(`${sel} [data-testid="task-delete-yes"]`).click();
+  await c.frames(2);
+  check(!(await c.save()).tasks.some((t) => t.text === "要删掉的事") && (await c.page.locator(sel).count()) === 0, "confirming deletes the in-progress task");
+
+  const before = (await c.save()).profile.name;
+  const name = c.el("profile-name");
+  await name.fill("");
+  await name.press("Enter");
+  await c.frames(2);
+  const empty = await c.page.evaluate(() => document.querySelector('[data-testid="profile-name-note"]')?.textContent);
+  check((await c.save()).profile.name === before && empty === (await c.uiText("nameEmpty")), `an empty name is not saved and says so (${empty})`);
+  await name.fill("一二三四五六七八九十一二三四五六七");
+  await name.press("Enter");
+  await c.frames(2);
+  const long = await c.page.evaluate(() => document.querySelector('[data-testid="profile-name-note"]')?.textContent);
+  check((await c.save()).profile.name === before && long === (await c.uiText("nameTooLong")), `a 17-character name is not saved and says so (${long})`);
+  await name.fill("海边的猫");
+  await name.press("Enter");
+  await c.frames(2);
+  check((await c.save()).profile.name === "海边的猫", "a good name is saved on Enter");
+  // 换装：发型 2、上衣 5、戴眼镜
+  await c.el("look-hair-2").click();
+  await c.el("look-top-5").click();
+  await c.el("look-acc-glasses").click();
+  await c.frames(2);
+  const a = await c.avatar();
+  const sv = await c.save();
+  check(a.spec.hair === 2 && a.spec.top === 5 && a.spec.acc.includes("glasses"), `the player's avatar in the scene is re-dressed at once (${JSON.stringify(a.spec)})`);
+  check(JSON.stringify(sv.profile.avatar) === JSON.stringify(a.spec), `and the outfit is saved (${JSON.stringify(sv.profile.avatar)})`);
+  check(await c.visible("profile-preview"), "the profile shows the 3D preview");
+  // 拖拽预览：转的是预览，不是场景的镜头
+  const cam0 = (await c.state()).camYaw;
+  const pb = await c.el("profile-preview").boundingBox();
+  await c.drag(pb.x + pb.width * 0.3, pb.y + pb.height / 2, pb.x + pb.width * 0.8, pb.y + pb.height / 2);
+  await c.frames(2);
+  check(Math.abs(adiff((await c.state()).camYaw, cam0)) < 1e-6 && (await c.visible("profile")), "dragging the preview does not turn the scene camera");
+  await c.el("profile-close").click();
+  await c.frames(3);
+  const bub = await c.page.evaluate(() => window.__bubble());
+  check(bub?.title === "海边的猫", `the head bubble shows the new name (${JSON.stringify(bub)})`);
+  await c.page.reload();
+  await c.page.evaluate(() => window.__ready);
+  await c.el("enter").click();
+  await c.frames(3);
+  const a2 = await c.avatar();
+  const sv2 = await c.save();
+  check(sv2.profile.name === "海边的猫" && JSON.stringify(a2.spec) === JSON.stringify(a.spec), `after a reload the name and the outfit are kept (${sv2.profile.name}, ${JSON.stringify(a2.spec)})`);
+  check((await c.page.evaluate(() => window.__bubble()))?.title === "海边的猫", "and the bubble still has the new name");
+}
+
+// 设置：语言切换后界面和 NPC 的文字都变；帧率、番茄钟、音量存进存档
+async function stepProfileSettings(c) {
+  await openProfile(c);
+  await c.el("profile-tab-settings").click();
+  await c.frames(2);
+  const g0 = await c.game();
+  const other = g0.lang === "zh" ? "en" : "zh";
+  const npcs0 = await c.page.evaluate(() => window.__npcs());
+  const tab0 = await c.page.evaluate(() => document.querySelector('[data-testid="profile-tab-records"]')?.textContent);
+  await c.el(`set-lang-${other}`).click();
+  await c.frames(3);
+  const npcs1 = await c.page.evaluate(() => window.__npcs());
+  const tab1 = await c.page.evaluate(() => document.querySelector('[data-testid="profile-tab-records"]')?.textContent);
+  const b = await c.page.evaluate((id) => window.__bubble(id), npcs1[0].id);
+  check((await c.game()).lang === other && (await c.save()).profile.lang === other, `the language switches to ${other} and is saved`);
+  check(tab0 !== tab1 && tab1 === (await c.uiText("tabRecords")), `the profile text changes language (${tab0} -> ${tab1})`);
+  check(npcs1.every((n, i) => n.name !== npcs0[i].name) && b?.title === npcs1[0].name, `the NPC names change language (${npcs0[0].name} -> ${npcs1[0].name}; bubble ${b?.title})`);
+  const focusChanged = npcs1.filter((n, i) => n.focusText && npcs0[i].focusText && n.focusText !== npcs0[i].focusText).length;
+  check(focusChanged >= 1, `the NPCs' focus texts change language (${focusChanged} changed)`);
+  await c.el("set-fps-60").click();
+  await c.el("set-pomo-50/10").click();
+  await c.el("set-vol-music").fill("70");
+  await c.frames(2);
+  const st = (await c.save()).settings;
+  check(st.focusFps === 60 && st.pomodoro === "50/10" && Math.abs(st.volumes.music - 0.7) < 1e-9, `frame rate, pomodoro and volume are saved (${JSON.stringify(st)})`);
+  await c.el(`set-lang-${g0.lang}`).click();
+  await c.el("set-fps-30").click();
+  await c.frames(2);
+  check(await closeByEsc(c, "profile"), "Esc closes the profile");
+}
+
+// 分享墙：点软木板 → 走过去 → 便利贴面板；贴一张，3D 墙上多一张、刷新后还在、能删（二次确认）
+async function clickSpot(c, spotId, worldPoint) {
+  const spot = c.world.spots.find((x) => x.id === spotId);
+  const s0 = await standIfSeated(c);
+  if (s0.phase !== "free") throw new Abort(`clicking the ${spotId} spot needs a free player (phase ${s0.phase})`);
+  await walkNear(c, spot.stand, 3.5, `the ${spotId} spot`);
+  const find = async () => {
+    const q = await c.project(worldPoint);
+    if (!q.onScreen || !(await c.reachable(q.x, q.y))) return null;
+    return (await c.pickAt(q.x, q.y)) === `spot:${spotId}` ? q : null;
+  };
+  const q = await c.withRotation(find, `the ${spotId} spot is never clickable from nearby`);
+  await c.page.mouse.move(q.x, q.y, { steps: 4 });
+  await c.frames(HOVER_FRAMES);
+  const want = await c.uiText(spotId === "tea" ? "hintTea" : "hintWall");
+  check((await c.hintText()) === want && (await c.cursor()) === "pointer", `hovering the ${spotId} spot says ${JSON.stringify(want)} with a pointer (hint ${JSON.stringify(await c.hintText())}, cursor ${await c.cursor()})`);
+  await c.page.mouse.click(q.x, q.y);
+  return spot;
+}
+
+async function stepWall(c) {
+  const board = await c.page.evaluate(() => window.__wallNotes());
+  check(board.count === 15 && board.meshes === 1, `the cork board shows the 15 preset notes as one mesh (${JSON.stringify(board)})`);
+  const wallSpot = c.world.spots.find((x) => x.id === "wall");
+  const boardPoint = [wallSpot.stand.x + 0.55, 1.62, wallSpot.stand.z + 0.05]; // 软木板中间（板面在站位点东边约 0.57 m）
+  const spot = await clickSpot(c, "wall", boardPoint);
+  const t0 = Date.now();
+  while (!(await c.visible("wall")) && Date.now() - t0 < 15000) await sleep(100);
+  const s = await c.state();
+  check(await c.visible("wall"), "clicking the cork board walks there and opens the note panel");
+  check(dist(s, spot.stand) < 0.35, `the player stands at the wall spot (${f2(dist(s, spot.stand))} m away)`);
+  const notes0 = await c.page.evaluate(() => [...document.querySelectorAll('[data-testid="wall-notes"] .note')].map((n) => ({ by: n.querySelector(".note-by")?.textContent, mine: n.classList.contains("mine") })));
+  const npcNames = (await c.page.evaluate(() => window.__npcs())).map((n) => n.name);
+  check(notes0.length === 15 && notes0.every((n) => !n.mine && npcNames.some((name) => n.by.includes(name))), `the panel shows the 15 preset notes signed by the NPCs (${notes0.length}; ${notes0.slice(0, 3).map((n) => n.by).join(", ")})`);
+  check((await activeId(c)) === "wall-input", `the text box has the focus (${await activeId(c)})`);
+  const p0 = await c.state();
+  await c.page.keyboard.type("wasd v ");
+  await c.frames(3);
+  const p1 = await c.state();
+  check(dist(p0, p1) < 0.01 && p1.mode === p0.mode, "typing w, a, s, d and v into the note does not move the player or switch the view");
+  await c.el("wall-input").fill("e2e：今天背完了 50 个单词");
+  await c.el("wall-color-2").click();
+  await c.el("wall-post").click();
+  await c.frames(3);
+  const notes1 = await c.page.evaluate(() => [...document.querySelectorAll('[data-testid="wall-notes"] .note')].map((n) => ({ text: n.querySelector(".note-text")?.textContent, mine: n.classList.contains("mine") })));
+  const sv = await c.save();
+  const board1 = await c.page.evaluate(() => window.__wallNotes());
+  check(notes1.length === 16 && notes1[0].mine && notes1[0].text === "e2e：今天背完了 50 个单词", `the new note is first in the panel (${notes1.length} notes)`);
+  check(sv.wallNotes.length === 1 && sv.wallNotes[0].color === 2, `the note is saved with its colour (${JSON.stringify(sv.wallNotes)})`);
+  check(board1.count === 16 && board1.triangles > board.triangles, `the 3D board shows one more note at once (${board.count} -> ${board1.count})`);
+  check(await closeByEsc(c, "wall"), "Esc closes the note panel");
+  check((await activeId(c)) === "scene", "and the focus goes back to the canvas");
+  await c.page.reload();
+  await c.page.evaluate(() => window.__ready);
+  await c.frames(2); // 这一页带 ?enter=1：刷新后直接进，没有"进入"按钮
+  check((await c.save()).wallNotes.length === 1 && (await c.page.evaluate(() => window.__wallNotes())).count === 16, "after a reload the note is still on the wall");
+  await clickSpot(c, "wall", boardPoint);
+  const t1 = Date.now();
+  while (!(await c.visible("wall")) && Date.now() - t1 < 15000) await sleep(100);
+  check(await c.visible("wall"), "the note panel opens again");
+  await c.el("note-delete").click();
+  await c.frames(2);
+  check(await closeByEsc(c, "note-delete-yes") && (await c.visible("wall")), "Esc cancels the delete confirmation, the panel stays open");
+  await c.el("note-delete").click();
+  await c.el("note-delete-yes").click();
+  await c.frames(3);
+  check((await c.save()).wallNotes.length === 0 && (await c.page.evaluate(() => window.__wallNotes())).count === 15, "confirming takes the note down: the save and the 3D board are back to 15");
+  await c.el("wall-close").click();
+  await c.frames(2);
+}
+
+// 茶水台：点台子 → 走过去 → 站着喝一口（手里有杯子）→ 回到 idle；状态一直是休息
+async function stepTea(c) {
+  const tea = c.world.spots.find((x) => x.id === "tea");
+  const point = [tea.stand.x + 0.3, 0.89, tea.stand.z - 0.8]; // 台面上（站位点北边 0.8 m，茶具和点心盘之间）
+  const spot = await clickSpot(c, "tea", point);
+  const t0 = Date.now();
+  let a = await c.avatar();
+  while (!a.drinking && Date.now() - t0 < 15000) {
+    await sleep(80);
+    a = await c.avatar();
+  }
+  await c.frames(2);
+  a = await c.avatar();
+  const s = await c.state();
+  check(a.drinking && a.clip === "drink" && a.cup === true, `clicking the tea counter walks there and drinks with a cup in hand (clip ${a.clip}, cup ${a.cup})`);
+  check(dist(s, spot.stand) < 0.35 && s.phase === "free", `standing at the tea spot (${f2(dist(s, spot.stand))} m away, phase ${s.phase})`);
+  check((await c.game()).status === "rest", "the status stays 'rest'");
+  await c.page.waitForTimeout(3200);
+  const after = await c.avatar();
+  check(!after.drinking && after.clip === "idle" && after.cup === false, `after the sip the avatar is back in idle (clip ${after.clip})`);
+  check(Math.abs(adiff((await c.state()).yaw, spot.yaw)) < 0.1, "and faces the tea counter");
+}
+
 // 降级页上照样能专注：坐下之后卡片回车开始，角落计时器出现
 async function checkFocusWorks(c, what) {
   if (!(await c.visible("focus-card"))) await sitAtStudySeat(c, what);
@@ -1289,6 +1549,18 @@ try {
       await runStep(c, "The hold expires after 15 minutes", stepHoldExpires);
       await runStep(c, "Still there? (3 h, then 10 min without an answer)", stepStillThere);
       await runStep(c, "Closing and reopening the page records the open session", stepReload);
+      // M4 批次 D：主页接着这一页的存档（上面记下的"线性代数"、今天的时长和打卡）
+      await runStep(c, "Profile: records, calendar, keyboard and focus", stepProfileRecords);
+      await runStep(c, "Profile: delete a task, rename, re-dress, reload", stepProfileEdit);
+      await runStep(c, "Profile: settings (language, frame rate, pomodoro, volume)", stepProfileSettings);
+    });
+    // M4 批次 D：分享墙和茶水台（新页面：存档里没有玩家自己的便利贴）
+    await withPage(server.url + `/?enter=1&now=${FOCUS_NOW}`, async ({ page, errors }) => {
+      pageErrors = errors;
+      console.log("\nShare wall and tea counter");
+      const c = makeContext(page, await page.evaluate(() => window.__world()));
+      await runStep(c, "Share wall: walk there, pin a note, reload, take it down", stepWall);
+      await runStep(c, "Tea counter: walk there and drink", stepTea);
     });
     // 番茄钟 25/5：存档里改设置后刷新（设置面板是批次 D）；到点只是一条柔和的提示，不切换状态
     await withPage(server.url + `/?enter=1&now=${FOCUS_NOW}`, async ({ page, errors }) => {

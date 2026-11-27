@@ -1,0 +1,33 @@
+import { describe, expect, test } from "vitest";
+import { localCalendar } from "../game/calendar";
+import { focusStats, heatmap } from "../game/checkin";
+import { validateSave } from "../game/save";
+import { completedByDay, inProgressTasks } from "../game/tasks";
+import { UI_SHOT_NAMES, UI_SHOT_NOW, demoSave, isUiShotName, uiShotSpec } from "./uiShots";
+
+describe("UI shots (M4 batch D additions)", () => {
+  test("the profile and wall shots are in the list and open their panel", () => {
+    for (const n of ["ui-profile", "ui-profile-settings", "ui-wall"]) expect(isUiShotName(n)).toBe(true);
+    expect(uiShotSpec("ui-profile", "zh", 1).state).toMatchObject({ overlay: "profile", profileTab: "records" });
+    expect(uiShotSpec("ui-profile-settings", "en", 2).state).toMatchObject({ overlay: "profile", profileTab: "settings" });
+    expect(uiShotSpec("ui-wall", "zh", 3).state).toMatchObject({ overlay: "wall" });
+    // 其余的机位不开大面板
+    for (const n of UI_SHOT_NAMES.filter((x) => !x.startsWith("ui-profile") && x !== "ui-wall")) expect(uiShotSpec(n, "zh", 4).state.overlay ?? null).toBeNull();
+  });
+
+  test("the demo save is a valid save with a few days of records, done and in-progress tasks and own notes", () => {
+    const cal = localCalendar();
+    for (const lang of ["zh", "en"] as const) {
+      const s = demoSave(lang);
+      expect(validateSave(JSON.parse(JSON.stringify(s)), { random: () => 0 }).problems).toEqual([]);
+      expect(demoSave(lang)).toEqual(s); // 确定的
+      const stats = focusStats(s, UI_SHOT_NOW, cal);
+      expect(stats.streak).toBeGreaterThanOrEqual(6);
+      expect(stats.todaySeconds).toBeGreaterThan(0);
+      expect(new Set(heatmap(s, UI_SHOT_NOW, cal).map((d) => d.level)).size).toBe(5);
+      expect(completedByDay(s, cal).length).toBeGreaterThanOrEqual(2);
+      expect(inProgressTasks(s)).toHaveLength(2);
+      expect(s.wallNotes).toHaveLength(2);
+    }
+  });
+});

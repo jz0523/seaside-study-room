@@ -41,6 +41,8 @@ export type SceneHandles = {
   stage: PoseStage | null;
   /** NPC 们的角色池（M4 批次 C）：真角色，模型没加载出来时是淡紫色的占位小人；参考模式下为 null。 */
   crowd: Crowd | null;
+  /** 角色的 GLB（骨架、片段、挂件）；没加载出来（或参考模式）时为 null。主页的 3D 预览用它另建一个角色（M4 批次 D）。 */
+  avatarAssets: AvatarAssets | null;
   ring: THREE.Mesh;
   ref: RefPlacement;
   /** 天空、云、沙滩和海，加上会动的小帆船和海鸥（update(t) 一起走）；参考模式下是空环境。 */
@@ -186,5 +188,5 @@ export async function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boo
   const assetIds = lib ? [...lib.keys()].sort() : [];
   const coveredIds = batch ? [...batch.covered].sort() : [];
   const grayboxIds = built ? [...built.ids].sort() : [];
-  return { renderer, scene, camera, lights, shell, architecture, graybox, avatar, stage, crowd, ring, ref, outdoor, batch, assetsLoaded: lib !== null, library: lib, assetIds, coveredIds, grayboxIds };
+  return { renderer, scene, camera, lights, shell, architecture, graybox, avatar, stage, crowd, avatarAssets, ring, ref, outdoor, batch, assetsLoaded: lib !== null, library: lib, assetIds, coveredIds, grayboxIds };
 }

@@ -36,6 +36,8 @@ declare global {
     __crowd(): CrowdFigureInfo[];
     /** 界面截图机位：3D 冻在固定机位，界面用固定的假数据（见 uiShots.ts）。返回 false = 名字不认识。 */
     __uiShot(name: string, lang?: Lang): boolean;
+    /** 分享墙（M4 批次 D）：软木板上现在贴着几张贴片、贴片网格有几个三角形、是不是一个网格（一次绘制调用）。 */
+    __wallNotes(): { count: number; triangles: number; meshes: number };
   }
 }
 
@@ -53,9 +55,10 @@ export type GameHookContext = {
   npcs(): NpcView[];
   crowd(): CrowdFigureInfo[];
   uiShot(name: string, lang: Lang): boolean;
+  wallNotes(): { count: number; triangles: number; meshes: number };
 };
 
-const NAMES = ["__game", "__save", "__now", "__advanceClock", "__tick", "__perf", "__seats", "__uiShotNames", "__uiShot", "__npcs", "__crowd"] as const;
+const NAMES = ["__game", "__save", "__now", "__advanceClock", "__tick", "__perf", "__seats", "__uiShotNames", "__uiShot", "__npcs", "__crowd", "__wallNotes"] as const;
 
 export function installGameHooks(ctx: GameHookContext): () => void {
   window.__game = () => ({ ...ctx.store.get(), status: ctx.flow.status(), load: { ...ctx.load, writeFailed: ctx.writeFailed() } });
@@ -72,6 +75,7 @@ export function installGameHooks(ctx: GameHookContext): () => void {
   window.__uiShot = (name, lang = "zh") => ctx.uiShot(name, lang);
   window.__npcs = () => ctx.npcs();
   window.__crowd = () => ctx.crowd();
+  window.__wallNotes = () => ctx.wallNotes();
   return () => {
     for (const n of NAMES) delete (window as unknown as Record<string, unknown>)[n];
   };

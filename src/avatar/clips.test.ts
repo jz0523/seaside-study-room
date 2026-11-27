@@ -597,9 +597,25 @@ describe("the player's avatar follows the real PlayerController", () => {
     expect(fallback.real).toBe(false);
     fallback.update(p.state, DIMS.eyeStand, true, DT);
     expect(fallback.group.position.x).toBe(p.state.pos.x);
-    expect(fallback.info()).toEqual({ real: false, clip: null, time: 0, look: null, spec: null, cup: false });
+    expect(fallback.info()).toEqual({ real: false, clip: null, time: 0, look: null, spec: null, cup: false, drinking: false });
     fallback.freeze(p.state, DIMS.eyeStand, false);
     expect(fallback.group.visible).toBe(false);
+  });
+
+  it("drink() at the tea counter plays drink once with the cup, then goes back to idle; walking away stops it (M4 batch D)", () => {
+    const t = make();
+    t.tick(5);
+    t.avatar.drink();
+    t.tick(1);
+    expect(t.avatar.info()).toMatchObject({ clip: "drink", cup: true, drinking: true });
+    t.tick(Math.ceil(CLIPS.drink.duration / DT) + 30);
+    expect(t.avatar.info()).toMatchObject({ clip: "idle", drinking: false, cup: false });
+    t.avatar.drink();
+    t.tick(10);
+    t.player.setMoveInput(0, 1);
+    t.tick(10);
+    expect(t.avatar.info().drinking).toBe(false);
+    expect(t.avatar.info().clip).toBe("walk");
   });
 });
 

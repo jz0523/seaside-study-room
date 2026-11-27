@@ -265,4 +265,30 @@ describe("PlayerController", () => {
       expect(p.state.phase, seat.id).toBe("seated");
     }
   });
+
+  test("face turns a standing player in place; keyboard input cancels it (M4 batch D)", () => {
+    const p = make();
+    const target = LAYOUT.spawn.yaw + 2;
+    expect(p.face(target)).toBe(true);
+    run(p, () => false, 1);
+    expect(Math.atan2(Math.sin(p.state.yaw - target), Math.cos(p.state.yaw - target))).toBeCloseTo(0, 6);
+    expect(p.state.pos).toEqual(LAYOUT.spawn.pos);
+    p.face(target + 1.5);
+    p.setMoveInput(0, 1);
+    for (let i = 0; i < 30; i++) p.update(1 / 60);
+    p.setMoveInput(0, 0);
+    run(p, () => false, 1);
+    expect(p.state.yaw).toBeCloseTo(0, 1); // 朝着走过的方向，没再转回 face 的目标
+  });
+
+  test("stop cancels a walk without an event; it does nothing in other phases", () => {
+    const p = make();
+    expect(p.stop()).toBe(false);
+    p.sitAt(LAYOUT.seats[0]!.id);
+    p.update(1 / 60);
+    expect(p.stop()).toBe(true);
+    expect(p.state.phase).toBe("free");
+    expect(run(p, () => false, 0.5)).toEqual([]);
+    expect(p.state.seatId).toBeNull();
+  });
 });

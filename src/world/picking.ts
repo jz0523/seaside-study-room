@@ -1,9 +1,26 @@
 import * as THREE from "three";
-import { type Layout, type Seat, type Vec2 } from "../layout";
+import { type Layout, type Rect, type Seat, type Spot, type Vec2 } from "../layout";
 import { FIXTURES } from "./fixtures";
 import { pickFurniture, type PickIndex } from "./pick";
 
-export type Pick = { kind: "seat"; seatId: string } | { kind: "floor"; point: Vec2 } | null;
+export type SpotId = Spot["id"];
+export type Pick = { kind: "seat"; seatId: string } | { kind: "floor"; point: Vec2 } | { kind: "spot"; spotId: SpotId } | null;
+
+/**
+ * 能点的站位点（M4 批次 D）：茶水台（spot "tea"）和分享墙（spot "wall"）。
+ *   objects  射线打到这些对象（软木板、墙上的便利贴贴片）= 点了这个站位点（它们本来在 walls 里，这里的登记优先）。
+ *   rects    射线打到的家具（批次或灰盒）的落点在这个地面矩形里 = 点了这个站位点（茶水台本身、台上的茶具和点心、上方的搁板）。
+ */
+export type SpotTargets = { objects: Array<{ object: THREE.Object3D; id: SpotId }>; rects: Array<{ rect: Rect; id: SpotId }> };
+
+/** 茶水台：台面矩形外扩一圈（台上的摆件和北墙上的搁板都落在里面）。 */
+export const TEA_PICK_GROW = 0.15;
+export function spotRects(layout: Layout): SpotTargets["rects"] {
+  const tea = layout.obstacles.find((o) => o.id === "tea-counter");
+  if (!tea) return [];
+  const g = TEA_PICK_GROW;
+  return [{ id: "tea", rect: { x0: tea.rect.x0 - g, z0: tea.rect.z0 - g, x1: tea.rect.x1 + g, z1: tea.rect.z1 + g } }];
+}
 
 export type PickTargets = {
   /** 点击这些地面就走过去。 */
@@ -23,6 +40,8 @@ export type PickTargets = {
    */
   seatFurniture?: ReadonlySet<string> | null;
   seats: Seat[];
+  /** 茶水台和分享墙（M4 批次 D）；不给 = 没有站位点可点。 */
+  spots?: SpotTargets | null;
 };
 
 /** 能坐的家具：每个座位自己的椅子（replaces = 座位 id），加上座位就在本体上的沙发和躺椅（replaces = 障碍物 id）。 */
@@ -42,15 +61,18 @@ export class Picker {
   private readonly targets: THREE.Object3D[];
   /** 根对象 → 类别。家具可以是一组子网格（GLB 的 Group），命中子网格后沿 parent 找到登记过的根。 */
   private readonly roles = new Map<THREE.Object3D, Role>();
+  private readonly spotOf = new Map<THREE.Object3D, SpotId>();
 
   constructor(
     private readonly camera: THREE.Camera,
     private readonly t: PickTargets,
   ) {
-    this.targets = [...t.floors, ...t.walls, ...t.furniture];
+    const spotObjects = (t.spots?.objects ?? []).map((s) => s.object).filter((o) => ![...t.floors, ...t.walls, ...t.furniture].includes(o));
+    this.targets = [...t.floors, ...t.walls, ...t.furniture, ...spotObjects];
     for (const o of t.walls) this.roles.set(o, "wall");
     for (const o of t.furniture) this.roles.set(o, "furniture");
     for (const o of t.floors) this.roles.set(o, "floor");
+    for (const s of t.spots?.objects ?? []) this.spotOf.set(s.object, s.id);
   }
 
   private roleOf(obj: THREE.Object3D): Role | null {
@@ -58,6 +80,20 @@ export class Picker {
       const r = this.roles.get(o);
       if (r) return r;
     }
+    return null;
+  }
+
+  private spotObject(obj: THREE.Object3D): SpotId | null {
+    for (let o: THREE.Object3D | null = obj; o; o = o.parent) {
+      const s = this.spotOf.get(o);
+      if (s) return s;
+    }
+    return null;
+  }
+
+  /** 家具上的落点在哪个站位点的矩形里（茶水台）。 */
+  private spotAt(p: { x: number; z: number }): SpotId | null {
+    for (const s of this.t.spots?.rects ?? []) if (p.x >= s.rect.x0 && p.x <= s.rect.x1 && p.z >= s.rect.z0 && p.z <= s.rect.z1) return s.id;
     return null;
   }
 
@@ -71,15 +107,21 @@ export class Picker {
     const hit = this.t.batch ? pickFurniture(this.t.batch, this.ray.ray.origin, this.ray.ray.direction) : null;
     let point: { x: number; z: number };
     if (hit && (!first || hit.distance < first.distance)) {
+      const spot = this.spotAt(hit.point);
+      if (spot) return { kind: "spot", spotId: spot };
       const id = this.t.batch!.replaces[hit.placementIndex] ?? null;
       if (this.t.seatFurniture && (id === null || !this.t.seatFurniture.has(id))) return null;
       point = hit.point;
     }
     else {
       if (!first) return null;
+      const spot = this.spotObject(first.object);
+      if (spot) return { kind: "spot", spotId: spot };
       const role = this.roleOf(first.object);
       if (role === "floor") return { kind: "floor", point: { x: first.point.x, z: first.point.z } };
       if (role !== "furniture") return null;
+      const near = this.spotAt(first.point);
+      if (near) return { kind: "spot", spotId: near };
       point = first.point;
     }
     let best: Seat | null = null;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BUBBLE, clipBubbleText, focusLine, restLine, textWidth } from "./bubble";
-import { clockText, fill, wholeMinutes } from "./format";
+import { clockText, durationText, fill, wholeMinutes } from "./format";
 
 describe("timer text", () => {
   it("m:ss under an hour, h:mm:ss from an hour; negative and NaN read 0:00", () => {
@@ -19,6 +19,17 @@ describe("timer text", () => {
     expect(fill("a {x} {y}", { x: 1 })).toBe("a 1 {y}");
     expect(wholeMinutes(26 * 60 + 59)).toBe(26);
     expect(wholeMinutes(12)).toBe(1);
+  });
+
+  it("durations: minutes under an hour, whole hours, hours and minutes (M4 batch D)", () => {
+    const zh = { m: "{m} 分钟", h: "{h} 小时", hm: "{h} 小时 {m} 分" };
+    expect(durationText(0, zh)).toBe("0 分钟");
+    expect(durationText(59, zh)).toBe("0 分钟");
+    expect(durationText(26 * 60 + 59, zh)).toBe("26 分钟");
+    expect(durationText(3600, zh)).toBe("1 小时");
+    expect(durationText(3 * 3600 + 5 * 60, zh)).toBe("3 小时 5 分");
+    expect(durationText(-10, zh)).toBe("0 分钟");
+    expect(durationText(Number.NaN, { m: "{m} min", h: "{h} h", hm: "{h} h {m} min" })).toBe("0 min");
   });
 });
 
