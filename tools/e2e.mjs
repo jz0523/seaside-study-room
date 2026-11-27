@@ -1025,6 +1025,43 @@ function nearSeat(c, seat, placements) {
   return placements.filter((p) => Math.hypot(p.x - seat.pos.x, p.z - seat.pos.z) < 0.8);
 }
 
+// ───────────────────────── M5 最终验收：贴着镜头的 NPC 整个不画 ─────────────────────────
+
+/**
+ * 镜头放到懒人沙发 2 号上那人（开局在休息）的脸前、离头的包围球约 0.15 m：他整个不画、没有气泡；
+ * 沙发 A 上那人（远处、在画面里）照常画、照常有气泡。镜头退开以后他回来。
+ */
+async function stepNpcNearCamera(c) {
+  const npcs = await c.page.evaluate(() => window.__npcs());
+  const bean = npcs.find((n) => n.seatId === "bean-2");
+  const sofa = npcs.find((n) => n.seatId === "sofaA-1");
+  check(bean && sofa, `the opening has someone on beanbag 2 and on sofa A (${npcs.map((n) => `${n.id} ${n.seatId}`).join(", ")})`);
+  const head = (await c.page.evaluate(() => window.__crowd())).find((f) => f.id === bean.id).head;
+  // 脸朝 +z（海）：镜头在脸前 0.45 m、高 0.1 m，朝他的头看（远处的沙发 A 在画面右上方）
+  const near = await c.page.evaluate(([h]) => {
+    window.__shotAt([h.x, h.y + 0.1, h.z + 0.45], [h.x, h.y, h.z]);
+    return { crowd: window.__crowd(), cam: window.__state().cam };
+  }, [head]);
+  const gap = Math.hypot(near.cam.x - head.x, near.cam.y - head.y, near.cam.z - head.z) - 0.3;
+  const me = near.crowd.find((f) => f.id === bean.id);
+  check(me.near === true && me.visible === false, `the NPC whose head is ${f2(gap)} m from the lens is not drawn (near ${me.near}, visible ${me.visible})`);
+  const others = near.crowd.filter((f) => f.id !== bean.id);
+  check(others.every((f) => f.visible && !f.near), `everyone else is drawn as usual (${others.map((f) => `${f.id} ${f.visible ? "drawn" : "hidden"}`).join(", ")})`);
+  const b = await c.page.evaluate(([a, s]) => [window.__bubble(a), window.__bubble(s)], [bean.id, sofa.id]);
+  const p = await c.page.evaluate((h) => window.__project([h.x, h.y, h.z]), others.find((f) => f.id === sofa.id).head);
+  check(b[0]?.visible === false, `the hidden NPC has no head bubble (${JSON.stringify(b[0])})`);
+  check(p.onScreen && b[1]?.visible === true, `the NPC on sofa A, in frame behind, keeps its bubble (head on screen ${p.onScreen}, bubble ${JSON.stringify(b[1])})`);
+  // 退开：离头 1.5 m 外，他回来了，气泡也回来
+  const back = await c.page.evaluate(([h]) => {
+    window.__shotAt([h.x, h.y + 0.6, h.z + 1.6], [h.x, h.y, h.z]);
+    return { crowd: window.__crowd() };
+  }, [head]);
+  const me2 = back.crowd.find((f) => f.id === bean.id);
+  const b2 = await c.page.evaluate((id) => window.__bubble(id), bean.id);
+  check(me2.visible === true && me2.near === false && back.crowd.every((f) => f.visible), `with the lens 1.6 m away it is drawn again (near ${me2.near}, visible ${me2.visible})`);
+  check(b2?.visible === true, `and its bubble is back (${JSON.stringify(b2)})`);
+}
+
 // ───────────────────────── M4 批次 C：NPC ─────────────────────────
 
 async function stepNpcs(c) {
@@ -1920,9 +1957,13 @@ const WEBGL_TEXT = {
 /** WebGL 说明页：文案（按语言）、画风（进入画面的奶油卡片、海青色按钮）、不建场景、不下载模型。 */
 async function checkWebglNotice(p, lang, what) {
   const page = p.page;
-  // 卡片有 0.4 s 的弹出动画；字体是 swap：等动画放完、字体加载完再读样式和截图
-  await page.waitForTimeout(600);
+  // 卡片有 0.4 s 的弹出动画；字体是 swap：等字体加载完、动画放完再读样式和截图。
+  // M5 最终验收：原来固定等 600 ms——动画要等页面第一次绘制才开始走，--disable-webgl 启动的 Chrome 上开始得晚（实测约 0.8 s 后才开始），
+  // webgl-notice-en.png 截在了淡入的半路上（整张卡片发白，按钮 rgb(103,166,159)）。现在等每个动画真的放完
   await page.evaluate(() => document.fonts.ready);
+  await page.waitForSelector('[data-testid="webgl-notice"] .entry-card');
+  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   const r = await page.evaluate(() => {
     const q = (s) => document.querySelector(s);
     const css = (s) => (q(s) ? getComputedStyle(q(s)) : null);
@@ -1935,6 +1976,8 @@ async function checkWebglNotice(p, lang, what) {
       htmlLang: document.documentElement.lang,
       canvas: getComputedStyle(document.getElementById("scene")).display,
       card: card && { bg: card.backgroundColor, radius: card.borderRadius, color: getComputedStyle(q('[data-testid="webgl-notice"] h1')).color },
+      opacity: card ? Number(card.opacity) : null,
+      running: document.getAnimations().filter((a) => a.playState === "running").length,
       btn: btn && { bg: btn.backgroundColor, color: btn.color, radius: btn.borderRadius },
       focused: document.activeElement?.dataset?.testid ?? null,
       font: getComputedStyle(document.body).fontFamily,
@@ -1950,6 +1993,7 @@ async function checkWebglNotice(p, lang, what) {
   check(r.canvas === "none" && r.hooks === "undefined" && countReq(p.requests, /\/assets\/(models|audio)\//) === 0, `${what}: no 3D scene, no game hooks, nothing downloaded (canvas ${r.canvas}, __state ${r.hooks}, ${countReq(p.requests, /\/assets\/(models|audio)\//)} model/audio requests)`);
   if (lang === "en") check(/^"?Nunito"?,/.test(r.font) && r.nunito, `${what}: the English page uses the self-hosted Nunito (${r.font.slice(0, 40)}, loaded ${r.nunito})`);
   else check(!/Nunito/.test(r.font), `${what}: the Chinese page keeps the system font stack (${r.font.slice(0, 40)})`);
+  check(r.opacity === 1 && r.running === 0, `${what}: the card has finished fading in before it is read and captured (opacity ${r.opacity}, ${r.running} animations running)`);
   const file = path.join(ROOT, "shots", `webgl-notice${lang === "en" ? "-en" : ""}.png`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   await page.screenshot({ path: file });
@@ -2449,6 +2493,12 @@ try {
       pageErrors = errors;
       const c = makeContext(page, await page.evaluate(() => window.__world()));
       await runStep(c, "NPCs", stepNpcs);
+    });
+    // M5 最终验收：镜头贴着 NPC 的头时那个 NPC 整个不画（冻结的机位：开局状态是确定的）
+    await withPage(server.url + `/?enter=1&now=${FOCUS_NOW}`, async ({ page, errors }) => {
+      pageErrors = errors;
+      const c = makeContext(page, await page.evaluate(() => window.__world()));
+      await runStep(c, "An NPC right at the lens is not drawn; the others are", stepNpcNearCamera);
     });
     // 存档损坏：启动前往存档键里写一段不是 JSON 的东西（只写一次：刷新时不再写）。页面照常进、原始字符串在备份键里、能专注
     await withPage(

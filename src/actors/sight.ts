@@ -8,6 +8,23 @@
  */
 import { type Vec2, type Wall } from "../layout";
 
+/**
+ * 贴着镜头的 NPC 整个不画（M5 最终验收：lounge-tea 截图里镜头离懒人沙发上那人的脸约 0.3 m，半个画面是一张大脸）。
+ * 按头部包围球算：球心 = 头的中心（头顶往下半个头高），半径 headRadius（头高 0.47 m、头宽约同，算上头发留一点余量）；
+ * 镜头（眼点）到球面不到 hideM 米 → 隐藏（连描边：描边外壳是角色组的子物体）；隐藏之后要退到 showM 米以外才重新显示（回差，免得在边界上一闪一闪）。
+ * 用到眼点的直线距离而不是到近平面的距离：头在镜头侧面时也可能出现在画面边上，按直线距离判断更保守。
+ * 隐藏的人也不挂气泡、不占气泡的"头"那块地方（他不在画面里）。不加绘制调用：只是把角色组的 visible 关掉。
+ */
+export const NEAR_HIDE = { headRadius: 0.3, hideM: 0.5, showM: 0.6 } as const;
+
+type V3 = { x: number; y: number; z: number };
+
+/** 这一帧这个 NPC 该不该因为贴着镜头而隐藏。eye = 镜头位置；head = 头的中心；wasHidden = 上一帧是不是已经隐藏着（回差）。 */
+export function tooNearCamera(eye: V3, head: V3, wasHidden: boolean): boolean {
+  const gap = Math.hypot(head.x - eye.x, head.y - eye.y, head.z - eye.z) - NEAR_HIDE.headRadius;
+  return gap < (wasHidden ? NEAR_HIDE.showM : NEAR_HIDE.hideM);
+}
+
 /** 高于这个的墙才挡视线（栏杆 0.6 m 不挡）。 */
 export const FULL_WALL = 2;
 

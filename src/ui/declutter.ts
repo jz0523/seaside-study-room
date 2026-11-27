@@ -17,6 +17,8 @@
  *      尖角留在原处（输出 dx：气泡相对尖角往右挪了多少；小尖角跟着在气泡里偏开），推到尖角离气泡的边不到 tailInset 还不够 → 隐藏。
  *      上下出了画面（挪完之后）→ 隐藏，不夹到边上。
  *   5. 离镜头不到 minDepth 米的不显示（脸贴着镜头的人，头顶的锚点早就出了画面上沿）；但他的头还是占着那块地方，远处的气泡照样要让开。
+ *      这块"头"从他的头顶算起（headGap），不从锚点算：他没有气泡，头顶上方那段是空的（M5 最终验收）。
+ *      再近（头离镜头不到 0.5 m）的人整个不画，也就不进这里（avatar/crowd.ts、actors/sight.ts 的 tooNearCamera）。
  *   6. 不可见的（离得太远、在镜头背后、不在画面里）不参与，输出 dy = 0、hidden = false（它们本来就不显示）。
  */
 export type BubbleBox = {
@@ -34,6 +36,12 @@ export type BubbleBox = {
    * 近处的人头比气泡大得多，远处的气泡要躲开的是整颗头。
    */
   headPx?: number;
+  /**
+   * 尖角往下多少像素是头顶（锚点在头顶上方 BUBBLE.lift 米）；0 / 不给 = 当作就在尖角处。
+   * 只用在不显示气泡的近处的人身上（规则 5）：他没有气泡，头顶上方那 lift 米是空的——人离镜头 1 m 时这段空气投影出来有一百多像素，
+   * 不该挡住后面的人的气泡（M5 最终验收：lounge-tea 里扶手椅上那人的气泡被近处那张脸上方的空白挡掉了）。
+   */
+  headGap?: number;
 };
 /** dx：气泡本身相对尖角水平挪了多少（像素，右为正；尖角不动）；dy：尖角连同气泡往上挪了多少（负数）。 */
 export type BubbleShift = { dx: number; dy: number; hidden: boolean };
@@ -132,13 +140,14 @@ export function declutterBubbles(boxes: readonly BubbleBox[], n: number, order: 
     placed++;
   }
   const view = screen?.view ?? null;
-  const addHead = (b: BubbleBox) => {
-    // 尖角下面"头"的那一块（按没挪过的尖角算：头不会跟着气泡往上挪）
-    const hs = Math.max(b.h * DECLUTTER.head, b.headPx ?? 0);
+  const addHead = (b: BubbleBox, fromCrown: boolean) => {
+    // 尖角下面"头"的那一块（按没挪过的尖角算：头不会跟着气泡往上挪）。fromCrown：从头顶算起（没有气泡的人，见 headGap）
+    const gap = fromCrown ? Math.max(0, b.headGap ?? 0) : 0;
+    const hs = Math.max(b.h * DECLUTTER.head, (b.headPx ?? 0) - gap);
     rx0[placed] = b.x - hs / 2;
     rx1[placed] = b.x + hs / 2;
-    ry0[placed] = b.y;
-    ry1[placed] = b.y + hs;
+    ry0[placed] = b.y + gap;
+    ry1[placed] = b.y + gap + hs;
     rk[placed] = HEAD_RECT;
     placed++;
   };
@@ -148,7 +157,7 @@ export function declutterBubbles(boxes: readonly BubbleBox[], n: number, order: 
     // 脸贴着镜头的人：不显示气泡，但他的头照样挡着后面的人
     if (b.depth < DECLUTTER.minDepth) {
       out[i]!.hidden = true;
-      addHead(b);
+      addHead(b, true);
       continue;
     }
     if (view && (b.x < view.x0 || b.x > view.x1 || b.y < view.y0 || b.y > view.y1)) {
@@ -209,6 +218,6 @@ export function declutterBubbles(boxes: readonly BubbleBox[], n: number, order: 
     ry1[placed] = y1;
     rk[placed] = BUBBLE_RECT;
     placed++;
-    addHead(b);
+    addHead(b, false);
   }
 }

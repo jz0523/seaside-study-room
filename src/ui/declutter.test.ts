@@ -215,6 +215,30 @@ describe("declutterBubbles", () => {
       // 同一个人在 minDepth 之外：气泡照常显示
       expect(runOn([box(640, 300, DECLUTTER.minDepth + 0.1)])[0]).toEqual({ dx: 0, dy: 0, hidden: false });
     });
+
+    test("a near person with no bubble blocks from the crown down (headGap), not from the empty air above it (M5 final: lounge-tea)", () => {
+      // 近处那人：锚点在 y 100，头顶在 y 260（中间 160 px 是头顶上方 lift 米的空气），下巴在 y 700
+      const near = { ...box(1000, 100, 1.0), headPx: 600, headGap: 160 };
+      // 后面那人的气泡：尖角在 (860, 250)，气泡在 y 203–243，落在近处那人头顶上方的空白里、和他的头的方块横向有交叠
+      const far = box(860, 250, 4.3, 130, 40);
+      const out = runOn([near, far]);
+      expect(out[0]!.hidden).toBe(true);
+      expect(out[1]).toEqual({ dx: 0, dy: 0, hidden: false });
+      // 同一个气泡要是压在他的头上（尖角在头顶以下）：照样让开或隐藏
+      const low = runOn([near, box(860, 360, 4.3, 130, 40)]);
+      expect(low[1]!.hidden || low[1]!.dy < 0).toBe(true);
+      // 不给 headGap（旧的算法：从锚点算起）时，同一个气泡被挡掉——这就是 lounge-tea 里扶手椅上那人没有气泡的原因
+      expect(runOn([{ ...near, headGap: 0 }, far])[1]!.hidden).toBe(true);
+    });
+
+    test("headGap only applies to people whose own bubble is hidden: a shown bubble's head block still starts at its tail", () => {
+      const shown = { ...box(640, 300, 3), headPx: 200, headGap: 60 };
+      // 远处的气泡在 y 310–350：在 shown 的气泡下面（不碰它），落在尖角和头顶之间那 60 px 里
+      const far = box(640, 357, 6);
+      const out = runOn([shown, far]);
+      expect(out[0]).toEqual({ dx: 0, dy: 0, hidden: false });
+      expect(out[1]!.hidden || out[1]!.dy < 0).toBe(true);
+    });
   });
 
   test("the same input gives the same output (deterministic) and reuses the arrays it is given", () => {

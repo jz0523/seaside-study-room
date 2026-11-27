@@ -31,6 +31,8 @@ declare global {
     __webgl?: () => { available: boolean; forced: boolean; lang: string };
     /** 切到命名机位并冻结模拟。返回 false 表示机位名无效。 */
     __shot(name: string): boolean;
+    /** 和 __shot 一样冻结（NPC 回到开局、定在代表帧），但相机放在给定的位置、看向给定的点（M5 最终验收：测"镜头贴着 NPC 的头"）。 */
+    __shotAt(pos: Point, target: Point): void;
     /** 在当前机位渲染一帧，读取各世界点投影处半径 radius 像素圆盘内的平均颜色。 */
     __measure(points: Record<string, Point>, radius?: number): Record<string, Sample>;
     /** 场景背景色（画布上没画东西的地方显示的清屏色），sRGB 字节 0–255。 */
@@ -156,6 +158,7 @@ export type HookContext = {
 
 const HOOK_NAMES = [
   "__shot",
+  "__shotAt",
   "__measure",
   "__background",
   "__frameStats",
@@ -207,6 +210,13 @@ export function installHooks(ctx: HookContext): () => void {
   window.__shot = (name) => {
     const pose = name === "ref" && ctx.refMode ? ctx.ref.camera : isShotName(name) ? shotPose(name, LAYOUT, ctx.wallNav) : null;
     if (!pose) return false;
+    freezeAt(name, pose);
+    return true;
+  };
+  window.__shotAt = (pos, target) => {
+    freezeAt("custom", { pos: { x: pos[0], y: pos[1], z: pos[2] }, target: { x: target[0], y: target[1], z: target[2] } });
+  };
+  const freezeAt = (name: string, pose: Pose) => {
     sim.frozen = true;
     ctx.uiRoot.style.display = "none";
     ctx.ring.visible = false;
@@ -220,7 +230,6 @@ export function installHooks(ctx: HookContext): () => void {
     ctx.onFreeze?.(name);
     ctx.render();
     ctx.bubbles.place(); // 气泡（DOM）跟着冻结后的相机和小人摆一次：位置只由它们决定
-    return true;
   };
   window.__measure = (points, radius = 3) => {
     const { buf, w, h } = readFrame();

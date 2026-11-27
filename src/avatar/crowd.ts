@@ -1,6 +1,7 @@
 import * as THREE from "three";
-import { DIMS, seatById } from "../layout";
+import { AVATAR_BASE, DIMS, seatById } from "../layout";
 import { type Actor } from "../actors/actor";
+import { tooNearCamera } from "../actors/sight";
 import { type AvatarAssets, type RuntimeClip } from "./assets";
 import { createAvatar, type Avatar } from "./avatar";
 import { CLIPS, avatarClip, seatPlacementById, seatWeight, type AvatarDrive, type ClipChoice } from "./clips";
@@ -17,10 +18,13 @@ import { createPlaceholderAvatar, type PlaceholderAvatar } from "./placeholder";
  * 每帧不分配：驱动用的两个对象是池子共用的，角色按 id 存在 Map 里。
  * 画质（M5 批次 B，app/quality.ts）：setDetail 给出描边和动画的距离；view(camera) 每帧在相机定了之后调——离镜头超过 outlineM 的不画描边，
  * 超过 animFullM 或不在画面里的，下一帧起动画每 animEvery 帧才推一次（攒着的 dt 一起推，动作不变慢；各人错开帧，不在同一帧扎堆）。
+ * 贴着镜头（M5 最终验收，actors/sight.ts 的 tooNearCamera）：view 里头的包围球离眼点不到 0.5 m 的角色整个不画（连描边），退到 0.6 m 外恢复；
+ * 这样的角色 headTop 返回 null（不挂气泡，也不占气泡的"头"那块地方）。在所有画质档、所有视角下都生效（截图冻结时也是：freeze 之后 view 照样跑）。
  */
 export type CrowdDetail = { outlineM: number; animFullM: number; animEvery: number };
 export const FULL_DETAIL: CrowdDetail = Object.freeze({ outlineM: Infinity, animFullM: Infinity, animEvery: 1 });
-export type CrowdFigureInfo = { id: string; real: boolean; visible: boolean; clip: RuntimeClip | null; time: number; x: number; z: number; outline: boolean; throttled: boolean };
+/** near：因为贴着镜头而隐藏着（这时 visible 也是 false）；head：头的中心（世界坐标，贴镜头的判断用的那个点）。 */
+export type CrowdFigureInfo = { id: string; real: boolean; visible: boolean; near: boolean; head: { x: number; y: number; z: number }; clip: RuntimeClip | null; time: number; x: number; z: number; outline: boolean; throttled: boolean };
 export type Crowd = {
   group: THREE.Group;
   sync(actors: readonly Actor[], dt: number): void;
@@ -50,7 +54,12 @@ type Figure = {
   outline: boolean;
   far: boolean;
   pendingDt: number;
+  /** 贴着镜头、不画（view 每帧定）。 */
+  near: boolean;
 };
+
+/** 角色的根离镜头（水平）超过这么远就不用再算头的位置：头离根最多约半米（坐着往前探），隐藏的门槛是头的球心离眼点 0.9 m 以内。 */
+const NEAR_PREFILTER_M = 2;
 
 const drive: AvatarDrive = { phase: "free", seatId: null, moving: false, speed: 0, sit: 0 };
 const choice: ClipChoice = { clip: "idle", rate: 1, at: null };
@@ -81,10 +90,10 @@ export function createCrowd(assets: AvatarAssets | null): Crowd {
     if (!f) {
       if (assets) {
         const avatar = createAvatar(assets, undefined, { spec: a.avatar });
-        f = { avatar, placeholder: null, group: avatar.group, spec: a.avatar, drinkT: 0, seen: frame, slot: slots++, outline: true, far: false, pendingDt: 0 };
+        f = { avatar, placeholder: null, group: avatar.group, spec: a.avatar, drinkT: 0, seen: frame, slot: slots++, outline: true, far: false, pendingDt: 0, near: false };
       } else {
         const placeholder = createPlaceholderAvatar();
-        f = { avatar: null, placeholder, group: placeholder.group, spec: a.avatar, drinkT: 0, seen: frame, slot: slots++, outline: true, far: false, pendingDt: 0 };
+        f = { avatar: null, placeholder, group: placeholder.group, spec: a.avatar, drinkT: 0, seen: frame, slot: slots++, outline: true, far: false, pendingDt: 0, near: false };
       }
       f.group.name = `crowd.${a.id}`;
       figures.set(a.id, f);
@@ -135,6 +144,18 @@ export function createCrowd(assets: AvatarAssets | null): Crowd {
     }
     sphere.center.set(p.x, DIMS.avatarHeight / 2, p.z);
     f.far = detail.animEvery > 1 && (d > detail.animFullM || !frustum.intersectsSphere(sphere));
+    // 贴着镜头：整个不画（place 每帧把它设回可见，这里在相机定了之后再关；离得远的不用算头在哪）
+    let near = false;
+    if (d < NEAR_PREFILTER_M) near = tooNearCamera(camPos, headCenter(f, head), f.near);
+    f.near = near;
+    f.group.visible = !near;
+  };
+  /** 头的中心（世界坐标）：头顶往下半个头高。真角色跟着头的姿势走；占位小人按它的头球摆的高度。 */
+  const head = new THREE.Vector3();
+  const headCenter = (f: Figure, out: THREE.Vector3): THREE.Vector3 => {
+    if (f.avatar) return f.avatar.headTop(-AVATAR_BASE.headHeight / 2, out);
+    const p = f.group.position;
+    return out.set(p.x, p.y + DIMS.avatarHeight - 0.3, p.z);
   };
   /** 这一帧推不推它的动画、推多少：不减帧 = dt；减帧 = 轮到它的那一帧推攒着的全部，其余帧 0（不推）。 */
   const animDt = (f: Figure, dt: number): number => {
@@ -196,7 +217,7 @@ export function createCrowd(assets: AvatarAssets | null): Crowd {
     },
     headTop(id, lift, out) {
       const f = figures.get(id);
-      if (!f) return null;
+      if (!f || f.near) return null;
       if (f.avatar) return f.avatar.headTop(lift, out);
       const p = f.group.position;
       return out.set(p.x, p.y + DIMS.avatarHeight + lift, p.z);
@@ -206,6 +227,8 @@ export function createCrowd(assets: AvatarAssets | null): Crowd {
         id,
         real: f.avatar !== null,
         visible: f.group.visible && group.visible,
+        near: f.near,
+        head: ((v) => ({ x: v.x, y: v.y, z: v.z }))(headCenter(f, new THREE.Vector3())),
         clip: f.avatar?.clip() ?? null,
         time: f.avatar?.time() ?? 0,
         x: f.group.position.x,

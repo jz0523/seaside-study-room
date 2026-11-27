@@ -519,7 +519,7 @@ async function boot(): Promise<App> {
   // 数组都在这里开好（角色的名单在启动时就定了），每帧复用，不分配。
   const bubbleIds = [...anchors.keys()];
   const bubbleAnchors = bubbleIds.map((id) => anchors.get(id)!);
-  const bubbleBoxes: BubbleBox[] = bubbleIds.map(() => ({ visible: false, x: 0, y: 0, w: 0, h: 0, depth: 0, headPx: 0 }));
+  const bubbleBoxes: BubbleBox[] = bubbleIds.map(() => ({ visible: false, x: 0, y: 0, w: 0, h: 0, depth: 0, headPx: 0, headGap: 0 }));
   // 头的屏幕高度：把锚点往下挪到下巴（锚点在头顶上方 BUBBLE.lift；3 头身的角色头高约 0.5 m）再投影一次
   const CHIN_DROP = BUBBLE.lift + 0.5;
   const chinPlace = { visible: false, x: 0, y: 0 };
@@ -582,7 +582,10 @@ async function boot(): Promise<App> {
       b.w = size.w;
       b.h = size.h;
       b.depth = at.distanceTo(camera.position);
-      at.y -= CHIN_DROP;
+      at.y -= BUBBLE.lift;
+      placeBubble(at, viewProjection.elements, camera.position, rect, Infinity, chinPlace);
+      b.headGap = chinPlace.visible ? Math.max(0, chinPlace.y - b.y) : 0; // 尖角到头顶（declutter 规则 5：没有气泡的近处的人从头顶算起）
+      at.y -= CHIN_DROP - BUBBLE.lift;
       placeBubble(at, viewProjection.elements, camera.position, rect, Infinity, chinPlace);
       b.headPx = chinPlace.visible ? Math.max(0, chinPlace.y - b.y) : 0;
     }
