@@ -14,6 +14,7 @@
 | `npm run e2e` | 先构建，再用本机 Chrome 跑端到端流程测试 |
 | `npm run stats` | 整幅统计（均值亮度、sd、R−B 等）：参考图和 `shots/` 下的截图并排对比 |
 | `node tools/patch.mjs <图> x y [边长]` | 量一块像素的颜色；`--split x y [48]` 给均值 / 细 sd / 粗 sd；`--crop x y w h out.png [倍数]` 放大裁切 |
+| `npm run audio` | 把 `bgm/`、`sound/`、`sfx/` 的音频复制到 `public/assets/audio/` 并写清单（见下文"音频"；`dev` / `build` 前自动跑） |
 | `npm run exports` | 由 `palette.ts` / `layout.ts` 重写 `blender/palette.json`、`blender/layout.json` |
 | `npm run assets` | 用 Blender 5.2 无界面模式重建 `public/assets/models/furniture.glb` 和清单（细节见 `blender/README.md`） |
 
@@ -24,6 +25,7 @@ URL 参数：
 - `?ref=1`：灯光参考场景（中灰球和棋盘格方块），水彩层关闭、颜色是纯平的调色板色；`shots` 和 `gate` 用它确认"颜色原样到屏"。
 - `?lineup=1`：全部 Blender 资产排排站，检查尺寸、朝向、描边。
 - `?assets=fail`：模拟资产加载失败，走灰盒占位的降级路径（端到端测试用）。
+- `?audio=fail`：模拟音频不可用（静默，其余照常；端到端测试用）。
 
 两个代价读数（页面上的测量钩子，`gate` 读它们；说明在 `src/app/hooks.ts`，阈值和实测值在 `tools/gate.json` 的 `changelog`）：
 
@@ -62,4 +64,11 @@ URL 参数：
 
 ## 音频
 
-`bgm/` 和 `sound/` 存放音频源文件，目前尚未接入游戏。
+源文件在仓库根目录（都不入库，`.gitignore` 里有）：
+
+- `bgm/`：7 首音乐 MP3；`sound/`：`海浪.mp3`、`下雨声-淅沥淅沥.mp3`（规格附录 A 的文件名）。
+- `sfx/`：一次性音效，文件名 = `src/audio/sfx.ts` 里 `SFX` 表的名字加 `.mp3` 或 `.ogg`：`page-turn`、`footstep`、`sit`、`stand`、`tea-pour`、`gull`、`stamp`、`pomodoro-bell`、`note-pin`。现在一个都没有，所有音效静默；放进去、重新 `npm run dev` / `npm run build` 就生效（坐下、起身、盖章、番茄钟提醒、贴便利贴、茶水台喝茶已经接好；翻书、脚步、海鸥在表里但还没有调用处）。
+
+`npm run audio`（`npm run dev` 和 `npm run build` 之前会自动跑）把它们复制到 `public/assets/audio/`，改成英文文件名（`music-1-deep-focus-tide.mp3` … `music-7-tea-break.mp3`、`ambience-waves.mp3`、`ambience-rain.mp3`、`sfx/<名字>.mp3`），并写 `manifest.json`。大小和修改时间都没变的文件跳过，所以平时只花几毫秒；源目录不存在时打印一行提示、写一份空清单，游戏照常运行（没有声音）。`public/assets/audio/` 不入库；`npm run build` 会把它带进 `dist/`。
+
+运行时（`src/audio/`）：点"进入"之后才创建 `AudioContext`、开始加载（之前不发任何音频请求）。音乐和环境音用 `<audio>` 流式播放；音乐随机顺序、一轮放完再洗牌、曲间 4 秒交叉淡化；海浪和雨声用两个元素在文件末尾前 2 秒交叉，避开循环的接缝。海浪按房间变：图书馆低通 900 Hz、音量 ×0.45，休息室 2.8 kHz、×0.7，露台不滤、×1.0，换房间 1.5 秒过渡。设置里的三项音量实时生效（感知曲线 v²），音量为 0 的层暂停、不加载（雨声默认 0）。音频失败一律静默；`?audio=fail` 模拟音频不可用。测试钩子 `__audio()` 读混音器的状态。

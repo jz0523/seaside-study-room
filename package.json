@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "predev": "node tools/audio.mjs",
     "dev": "vite",
+    "prebuild": "node tools/audio.mjs",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
@@ -13,6 +15,7 @@
     "e2e": "npm run build && node tools/e2e.mjs",
     "stats": "node tools/stats.mjs docs/reference/*.webp shots/*.png",
     "exports": "vitest run src/exports.test.ts -u",
+    "audio": "node tools/audio.mjs",
     "assets": "node tools/assets.mjs",
     "assets:avatar": "node tools/assets.mjs --avatar"
   },

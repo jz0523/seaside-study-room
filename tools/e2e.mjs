@@ -13,6 +13,9 @@
 // 悬停提示"有人"、快进后有人换了状态走到别处、离座的 NPC 座位上有占座道具、头顶气泡。
 // M4 批次 D：专注流程那一页最后打开主页（完成记录、时长、日历、标完成 / 删除、改名、换装、刷新后保留、切换语言、设置）；
 // "分享墙和茶水台"一页：点软木板走过去开便利贴面板、贴一张（3D 墙上多一张、刷新后还在、能撕掉）、点茶水台走过去喝茶。面板里的键盘和焦点（D4）跟着检查。
+// M5 批次 A："音频"一页：点"进入"之前没有任何音频请求；进入后音乐和海浪在播（读 __audio()，无头浏览器里听不到）、雨声默认不下载；
+// 设置里拖音量滑块 gain 立刻变、音量 0 暂停；坐下 / 起身调了音效、没有音效文件时不发请求；走进休息室、露台海浪的低通和音量跟着变；
+// 曲间交叉和循环接缝（用 __audioSeek 拨到接近结尾）。?audio=fail 一页：音频不可用时照常能专注、恰好一条警告。
 import fs from "node:fs";
 import path from "node:path";
 import { ROOT, openPage, serveDist, withPage } from "./lib/harness.mjs";
@@ -23,10 +26,11 @@ import { ROOT, openPage, serveDist, withPage } from "./lib/harness.mjs";
 // 240 → 420 s（M4 批次 B）：多了专注流程、番茄钟、存档损坏、存储不可用四个页面，以及两个降级页上的专注。
 // 420 s 不变（M4 批次 C）：多了 NPC 一页（约 15 s）。
 // 420 → 540 s（M4 批次 D）：多了主页的三步（含一次刷新）和分享墙 / 茶水台一页（从图书馆走到休息室东墙两次、刷新一次）。
+// 540 → 660 s（M5 批次 A）：多了音频一页（走进休息室和露台、等两次交叉淡化）和 ?audio=fail 一页。
 setTimeout(() => {
-  console.error("tool timed out after 540 s");
+  console.error("tool timed out after 660 s");
   process.exit(2);
-}, 540_000).unref();
+}, 660_000).unref();
 
 const fails = [];
 const check = (ok, msg) => {
@@ -1409,6 +1413,144 @@ async function checkFocusWorks(c, what) {
   check(g.focusing === true && (await c.visible("focus-hud")), `${what}: sitting down and starting focus works (focusing ${g.focusing})`);
 }
 
+// ───────────────────────── M5 批次 A：音频 ─────────────────────────
+// 无头 Chrome 里听不到声音：读 __audio()（混音器的状态：阶段、各 gain、海浪低通、每个 <audio> 元素在不在播、音效表的调用和请求）。
+// 这一页不带 ?enter=1：真的点一次"进入"（用户手势）。仓库里没有音频文件（别人的克隆）时，元素那几条跳过并打印说明。
+
+const AUDIO_PATH = "/assets/audio/";
+const audioReqs = (requests) => requests.filter((u) => new URL(u).pathname.includes(AUDIO_PATH)).map((u) => new URL(u).pathname.split(AUDIO_PATH)[1]);
+const audioInfo = (c) => c.page.evaluate(() => window.__audio());
+const sq = (v) => v * v;
+async function audioUntil(c, pred, limitMs = 10000) {
+  const t0 = Date.now();
+  let a = await audioInfo(c);
+  while (!pred(a) && Date.now() - t0 < limitMs) {
+    await sleep(100);
+    a = await audioInfo(c);
+  }
+  return a;
+}
+const playing = (a, layer) => a.elements.filter((e) => e.layer === layer && !e.paused);
+
+async function stepAudioEnter(c) {
+  await c.page.waitForTimeout(1500); // 加载完、进入画面上停一会儿：这段时间里也不许有音频请求
+  const a0 = await audioInfo(c);
+  const before = audioReqs(c.requests);
+  check(a0.state === "idle" && a0.context === null && before.length === 0, `before "Enter" there is no AudioContext and no audio request (state ${a0.state}, ${before.length} requests: ${before.join(", ")})`);
+  await c.el("enter").click();
+  const a = await audioUntil(c, (x) => x.state === "running" && (x.available.music === 0 || playing(x, "music").length > 0) && (!x.available.waves || playing(x, "waves").length > 0));
+  check(a.state === "running" && a.context === "running", `clicking "Enter" starts the mixer (state ${a.state}, AudioContext ${a.context})`);
+  const reqs = audioReqs(c.requests);
+  check(reqs[0] === "manifest.json", `the first audio request after "Enter" is the manifest (${reqs.slice(0, 3).join(", ")})`);
+  const sv = (await c.save()).settings.volumes;
+  check(Math.abs(a.gains.music - sq(sv.music)) < 1e-9 && Math.abs(a.gains.waves - sq(sv.waves)) < 1e-9 && a.gains.rain === 0, `the saved volumes go through v² (music ${sv.music} -> ${a.gains.music}, waves ${sv.waves} -> ${a.gains.waves}, rain ${sv.rain} -> ${a.gains.rain})`);
+  check(a.room === "library" && a.filterHz === 900 && Math.abs(a.gains.wavesRoom - 0.45) < 1e-9, `in the library the waves are low-passed at 900 Hz and x0.45 (room ${a.room}, ${a.filterHz} Hz, x${a.gains.wavesRoom})`);
+  if (a.available.music === 0 || !a.available.waves) {
+    note(`no audio files in this checkout (music ${a.available.music}, waves ${a.available.waves}): bgm/ and sound/ are not here, so the <audio> element checks are skipped`);
+    c.audioFiles = false;
+    return;
+  }
+  c.audioFiles = true;
+  const m = playing(a, "music");
+  const w = playing(a, "waves");
+  check(m.length === 1 && /^music-\d-[a-z0-9-]+\.mp3$/.test(m[0].src) && m[0].src === `${a.track}.mp3`, `one music <audio> is playing, from the copied file (${m.map((e) => e.src).join(", ")}; track ${a.track})`);
+  check(w.length === 1 && w[0].src === "ambience-waves.mp3", `one waves <audio> is playing (${w.map((e) => e.src).join(", ")})`);
+  check(a.elements.filter((e) => e.layer === "rain").every((e) => e.src === null && e.paused) && !reqs.includes("ambience-rain.mp3"), "rain is at 0 by default: its elements have no source and the rain file is never requested");
+  // 媒体请求的事件比元素开始播放晚一点才到 Node 这边：等它出现
+  const t0 = Date.now();
+  let music = [];
+  while (Date.now() - t0 < 5000) {
+    music = [...new Set(audioReqs(c.requests).filter((r) => r.startsWith("music-")))];
+    if (music.length) break;
+    await sleep(100);
+  }
+  check(music.length === 1 && music[0] === `${a.track}.mp3`, `only the first track is fetched, not all seven (${music.join(", ")})`);
+}
+
+async function stepAudioVolumes(c) {
+  await openProfile(c);
+  await c.el("profile-tab-settings").click();
+  await c.frames(2);
+  const soon = await c.page.evaluate(() => document.querySelector('[data-testid="profile"] .set-block small')?.textContent ?? null);
+  check(soon === null, `the settings no longer say the sound is coming (${JSON.stringify(soon)})`);
+  for (const [k, v] of [["music", 70], ["waves", 20], ["rain", 40]]) {
+    await c.el(`set-vol-${k}`).fill(String(v));
+    await c.frames(1);
+    const a = await audioInfo(c);
+    check(Math.abs(a.gains[k] - sq(v / 100)) < 1e-9, `dragging the ${k} slider to ${v} sets its gain to ${f2(sq(v / 100))} at once (${a.gains[k]})`);
+  }
+  if (c.audioFiles) {
+    const a = await audioUntil(c, (x) => playing(x, "rain").length === 1);
+    check(playing(a, "rain").length === 1 && playing(a, "rain")[0].src === "ambience-rain.mp3", `turning the rain up loads and plays the rain loop (${a.elements.filter((e) => e.layer === "rain").map((e) => `${e.src}:${e.paused ? "paused" : "playing"}`).join(", ")})`);
+  }
+  await c.el("set-vol-rain").fill("0");
+  await c.frames(1);
+  const a1 = await audioUntil(c, (x) => playing(x, "rain").length === 0, 3000);
+  check(a1.gains.rain === 0 && playing(a1, "rain").length === 0, `rain back at 0: gain 0 and its element is paused (${playing(a1, "rain").length} playing)`);
+  await c.el("set-vol-music").fill("0");
+  await c.frames(1);
+  const a2 = await audioUntil(c, (x) => playing(x, "music").length === 0, 3000);
+  check(a2.gains.music === 0 && playing(a2, "music").length === 0, `music at 0: gain 0 and the music is paused (${playing(a2, "music").length} playing)`);
+  await c.el("set-vol-music").fill("70");
+  await c.frames(1);
+  if (c.audioFiles) {
+    const a3 = await audioUntil(c, (x) => playing(x, "music").length === 1, 5000);
+    check(playing(a3, "music").length === 1, "music back up: it plays again");
+  }
+  const st = (await c.save()).settings.volumes;
+  check(st.music === 0.7 && st.waves === 0.2 && st.rain === 0, `the volumes are saved (${JSON.stringify(st)})`);
+  await c.el("set-vol-waves").fill("60");
+  await c.frames(1);
+  check(await closeByEsc(c, "profile"), "Esc closes the profile");
+}
+
+async function stepAudioSfx(c) {
+  const seat = await sitAtStudySeat(c, "sound effects");
+  console.log(`  info seat: ${seat.id}`);
+  await c.page.keyboard.press("Escape"); // 卡片 = 跳过 → 专注
+  await c.frames(2);
+  await standIfSeated(c);
+  const a = await audioInfo(c);
+  const sfxReqs = audioReqs(c.requests).filter((r) => r.startsWith("sfx/"));
+  check((a.sfx?.calls.sit ?? 0) >= 1 && (a.sfx?.calls.stand ?? 0) >= 1, `sitting down and standing up ask for the "sit" and "stand" sounds (${JSON.stringify(a.sfx?.calls)})`);
+  const listed = Object.entries(a.sfx?.states ?? {}).filter(([, s]) => s !== "absent").map(([n]) => n);
+  check(sfxReqs.length === listed.length && Object.values(a.sfx?.requests ?? {}).every((n) => n === 1), `each sound effect file is requested at most once; with no files nothing is requested (${sfxReqs.length} requests, ${listed.length} listed: ${listed.join(", ") || "none"})`);
+  if (!listed.length) note("there are no sound effect files yet (sfx/ is empty): every effect is silent");
+}
+
+async function stepAudioRooms(c) {
+  for (const [room, target, hz, k] of [
+    ["lounge", { x: 18.5, z: 3.2 }, 2800, 0.7],
+    ["terrace", { x: 18.5, z: 8.3 }, 20000, 1.0],
+  ]) {
+    await walkNear(c, target, 1.2, `the ${room}`);
+    const a = await audioUntil(c, (x) => x.room === room, 3000);
+    check(a.room === room && a.filterHz === hz && Math.abs(a.gains.wavesRoom - k) < 1e-9, `in the ${room} the waves target ${hz} Hz and x${k} (room ${a.room}, ${a.filterHz} Hz, x${a.gains.wavesRoom})`);
+    await c.page.waitForTimeout(1800); // 1.5 s 的过渡走完
+    const b = await audioInfo(c);
+    check(Math.abs(b.filterValue - hz) / hz < 0.08 && Math.abs(b.values.wavesRoom - k) < 0.05, `after 1.8 s the filter and the gain have arrived (${Math.round(b.filterValue)} Hz, x${f2(b.values.wavesRoom)})`);
+  }
+}
+
+async function stepAudioSeams(c) {
+  if (!c.audioFiles) return note("no audio files: crossfades not checked");
+  const a0 = await audioInfo(c);
+  const ok = await c.page.evaluate(() => [window.__audioSeek("music", 6), window.__audioSeek("waves", 3)]);
+  check(ok[0] && ok[1], `the music and the waves can be moved near their ends (${ok})`);
+  let both = { music: false, waves: false };
+  let a = a0;
+  for (let i = 0; i < 40; i++) {
+    await sleep(250);
+    a = await audioInfo(c);
+    if (playing(a, "music").length === 2) both.music = true;
+    if (playing(a, "waves").length === 2) both.waves = true;
+    if (both.music && both.waves && a.track !== a0.track && playing(a, "music").length === 1 && playing(a, "waves").length === 1) break;
+  }
+  check(both.music && a.track !== a0.track && a.played.at(-1) === a.track && a.played.at(-2) === a0.track, `the next track starts before the last one ends and they overlap (${a0.track} -> ${a.track}; both playing: ${both.music})`);
+  check(both.waves, "the waves loop: a second element takes over before the end of the file (both playing for a moment)");
+  check(playing(a, "music").length === 1 && playing(a, "waves").length === 1, `after the crossfade the old elements are paused (${playing(a, "music").length} music, ${playing(a, "waves").length} waves playing)`);
+}
+
 // ───────────────────────── 主流程 ─────────────────────────
 
 let server;
@@ -1622,6 +1764,42 @@ try {
       await runStep(c, "Share wall: walk there, pin a note, reload, take it down", stepWall);
       await runStep(c, "Tea counter: walk there and drink", stepTea);
     });
+    // M5 批次 A：音频（真的点"进入"；进入前没有音频请求；音量、音效、房间、接缝）
+    await withPage(server.url + `/?now=${FOCUS_NOW}`, async ({ page, errors, requests }) => {
+      pageErrors = errors;
+      console.log("\nAudio");
+      const c = makeContext(page, await page.evaluate(() => window.__world()));
+      c.requests = requests;
+      await runStep(c, "Audio: nothing before Enter; music and waves after", stepAudioEnter);
+      await runStep(c, "Audio: the volume sliders work live", stepAudioVolumes);
+      await runStep(c, "Audio: sound effects are silent without files and never re-requested", stepAudioSfx);
+      await runStep(c, "Audio: the waves follow the room", stepAudioRooms);
+      await runStep(c, "Audio: crossfades between tracks and at the loop seam", stepAudioSeams);
+    });
+    // ?audio=fail：音频不可用。页面照常、能专注、不发音频请求，恰好一条说音频的警告（所以不用 withPage）
+    {
+      console.log("\nFallback (?audio=fail)");
+      const p = await openPage(server.url + `/?audio=fail&now=${FOCUS_NOW}`);
+      try {
+        const c = makeContext(p.page, await p.page.evaluate(() => window.__world()));
+        c.requests = p.requests;
+        await runStep(c, "Audio fallback", async (c) => {
+          await c.el("enter").click();
+          await c.frames(2);
+          const a = await audioInfo(c);
+          check(a.state === "failed" && a.context === null && audioReqs(p.requests).length === 0, `?audio=fail: the mixer is off, no AudioContext, no audio request (state ${a.state}, ${audioReqs(p.requests).length} requests)`);
+          check(!(await c.visible("entry")) && (await c.visible("hint")), "the page enters normally");
+          await checkFocusWorks(c, "?audio=fail");
+          await standIfSeated(c);
+          const warns = p.errors.filter((m) => m.startsWith("[console.warning]"));
+          const others = p.errors.filter((m) => !m.startsWith("[console.warning]"));
+          check(warns.length === 1 && /audio/i.test(warns[0]), `exactly one warning, about the audio (${warns.length}: ${warns.map((w) => w.slice(0, 100)).join(" | ")})`);
+          check(others.length === 0, `no errors (${others.join(" | ")})`);
+        });
+      } finally {
+        await p.browser.close();
+      }
+    }
     // 番茄钟 25/5：存档里改设置后刷新（设置面板是批次 D）；到点只是一条柔和的提示，不切换状态
     await withPage(server.url + `/?enter=1&now=${FOCUS_NOW}`, async ({ page, errors }) => {
       pageErrors = errors;

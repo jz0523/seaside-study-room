@@ -1,6 +1,6 @@
 /**
  * 点"进入"的那一下（规格 3.1 第 1 条）。浏览器只在用户手势里允许开始播放声音：M5 的混音器在这里登记，
- * 在 runEnterHooks 里解锁 AudioContext。这批只留钩子，没有登记者。
+ * 在 runEnterHooks 里创建 AudioContext、开始加载（main.ts 登记 audio/mixer.ts 的 start）。?enter=1 的自动进入不是手势：混音器等第一次点击 / 按键。
  */
 const hooks = new Set<() => void>();
 

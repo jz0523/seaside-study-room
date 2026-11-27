@@ -390,10 +390,7 @@ function Settings({ lang, save, onLang, onSettings }: { lang: Lang; save: Save; 
         />
       </div>
       <div class="set-block">
-        <span class="set-label">
-          {tr("setVolume")}
-          <small>{tr("setVolumeSoon")}</small>
-        </span>
+        <span class="set-label">{tr("setVolume")}</span>
         {vols.map(([k, label]) => (
           <label key={k} class="vol">
             <span>{tr(label)}</span>

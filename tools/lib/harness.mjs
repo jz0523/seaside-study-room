@@ -136,6 +136,9 @@ export async function openPage(url, { width = 1280, height = 720, deviceScaleFac
   const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor });
   if (init) await page.addInitScript(init);
   const errors = [];
+  // 页面发过的全部请求的 URL（M5 批次 A：点"进入"之前不许有音频请求；音效缺文件时不许反复请求）。和 pageerror 一样在 goto 之前挂
+  const requests = [];
+  page.on("request", (r) => requests.push(r.url()));
   let fail;
   const failed = new Promise((_, rej) => (fail = rej));
   failed.catch(() => {});
@@ -170,14 +173,14 @@ export async function openPage(url, { width = 1280, height = 720, deviceScaleFac
     const ext = gl?.getExtension("WEBGL_debug_renderer_info");
     return ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : "unknown";
   });
-  return { browser, page, errors, gpu };
+  return { browser, page, errors, gpu, requests };
 }
 
 /** 打开页面、运行 fn，无论成败都关浏览器；fn 之后若页面报过错就抛出收集到的全部消息。 */
 export async function withPage(url, fn, opts) {
   const p = await openPage(url, opts);
   try {
-    const result = await fn({ page: p.page, errors: p.errors, gpu: p.gpu });
+    const result = await fn({ page: p.page, errors: p.errors, gpu: p.gpu, requests: p.requests });
     if (p.errors.length) throw new Error("page reported errors:\n" + p.errors.join("\n"));
     return result;
   } finally {

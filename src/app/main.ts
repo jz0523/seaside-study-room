@@ -24,7 +24,10 @@ import { BUBBLE, bubbleMax, focusLine, placeBubble, restLine } from "../ui/bubbl
 import { mountBubbles } from "../ui/Bubbles";
 import { createStore, type UiState } from "./store";
 import { clock } from "./clock";
-import { runEnterHooks } from "./enter";
+import { onEnter as registerEnter, runEnterHooks } from "./enter";
+import { createMixer } from "../audio/mixer";
+import { roomAt } from "../audio/plan";
+import { installAudioHooks } from "./audioHooks";
 import { FocusFlow, PLAYER_ID, type FlowView } from "./focus";
 import { createSeatTable, PLAYER_CLAIM_MS, PLAYER_HOLD_MS } from "../actors/seats";
 import { createNpcSim, type NpcSim } from "../actors/npc";
@@ -193,6 +196,19 @@ async function boot(): Promise<App> {
   const isStudy = (id: string) => seatById(id).kind === "study";
   const seats = createSeatTable(isStudy);
   const flow = new FocusFlow(save0, { now: clock.now, cal, player, seats, isStudy, writer });
+  // ── 音频（M5 批次 A；src/audio/）：点"进入"之前什么都不做、不发请求；进入时（用户手势）开始。参考场景没有声音。
+  // 设置里的三项音量实时生效（流程每次变化都把存档里的音量交给混音器，没变就什么都不做）。?audio=fail：假装音频不可用（降级路径）
+  const audio = createMixer({
+    base: import.meta.env.BASE_URL + "assets/audio/",
+    rooms: LAYOUT.rooms,
+    inset: DIMS.wallThickness / 2,
+    position: () => player.state.pos,
+    volumes: () => flow.save.settings.volumes,
+    startRoom: roomAt(LAYOUT.rooms, LAYOUT.spawn.pos) ?? "library",
+    fail: params.get("audio") === "fail",
+  });
+  const offAudioEnter = refMode ? () => {} : registerEnter(() => audio.start());
+  const offAudioVolumes = flow.onChange(() => audio.setVolumes(flow.save.settings.volumes));
   // 占座道具：保留着的学习座位面前摆本子和杯子（一个单独的小批次；家具没加载时不摆）
   const props = createSeatProps(library, LAYOUT);
   scene.add(props.group);
@@ -316,8 +332,10 @@ async function boot(): Promise<App> {
   };
   const arrive = (id: SpotId) => {
     player.face(spotById(id).yaw);
-    if (id === "tea") avatar.drink();
-    else openOverlay("wall");
+    if (id === "tea") {
+      avatar.drink();
+      audio.playSfx("tea-pour");
+    } else openOverlay("wall");
   };
   /** 每帧（和点击时）推一下：等到能走了就走；走到了就做那件事；被键盘打断 / 坐下了就作罢。 */
   const stepGoal = () => {
@@ -543,6 +561,7 @@ async function boot(): Promise<App> {
 
   // 界面截图机位（uiShots.ts）：一旦用过，玩法不再往 store 里写（界面停在假数据上）
   let uiShotMode = false;
+  const sfxSeen = { stamp: flow.view().stampSeq, toast: flow.view().toastSeq };
   /** 专注流程 → store 和玩家的气泡。流程每次变化、每次 tick 都调。 */
   const sync = () => {
     if (uiShotMode) return;
@@ -551,7 +570,17 @@ async function boot(): Promise<App> {
       notesShown = flow.save.wallNotes;
       wallNotes.rebuild(wallItems(flow.save, store.get().lang));
     }
-    store.set({ ...flow.view(), nowMs: clock.now(), volatile: loaded.volatile || writer.failed, playerName: flow.save.profile.name, save: flow.save });
+    const view = flow.view();
+    store.set({ ...view, nowMs: clock.now(), volatile: loaded.volatile || writer.failed, playerName: flow.save.profile.name, save: flow.save });
+    // 一次性音效：盖章、番茄钟提醒（流程每出现一次就把序号加 1）
+    if (view.stampSeq !== sfxSeen.stamp) {
+      sfxSeen.stamp = view.stampSeq;
+      audio.playSfx("stamp");
+    }
+    if (view.toastSeq !== sfxSeen.toast) {
+      sfxSeen.toast = view.toastSeq;
+      if (view.toastKey === "pomoBreak" || view.toastKey === "pomoBack") audio.playSfx("pomodoro-bell");
+    }
     updatePlayerBubble();
     if (!sim.frozen) updateNpcBubbles();
   };
@@ -616,6 +645,7 @@ async function boot(): Promise<App> {
       const r = addWallNote(flow.save, text, color, clock.now());
       if (!r.ok) return r.reason;
       flow.replaceSave(r.save);
+      audio.playSfx("note-pin");
       return null;
     },
     onDeleteNote: (id) => flow.replaceSave(deleteWallNote(flow.save, id)),
@@ -694,8 +724,13 @@ async function boot(): Promise<App> {
     // 镜头跟着动作一起走：坐下 / 起身一开始就切视角，不等动作结束。
     const phase = player.state.phase;
     if (phase !== prevPhase) {
-      if (phase === "sitting") rig.enterSeat(seatById(player.state.seatId!).yaw);
-      else if (phase === "standing") rig.leaveSeat();
+      if (phase === "sitting") {
+        rig.enterSeat(seatById(player.state.seatId!).yaw);
+        audio.playSfx("sit");
+      } else if (phase === "standing") {
+        rig.leaveSeat();
+        audio.playSfx("stand");
+      }
       prevPhase = phase;
     }
     flow.observe(); // 坐下了 → 专注卡片；起身离开学习座位 → 占座（流程变化时它自己通知 sync）
@@ -783,6 +818,7 @@ async function boot(): Promise<App> {
       }
     },
   });
+  const removeAudioHooks = installAudioHooks(audio);
   const removeGameHooks = installGameHooks({
     flow,
     store,
@@ -858,6 +894,10 @@ async function boot(): Promise<App> {
       bubbleRoot.remove();
       removeHooks();
       removeGameHooks();
+      removeAudioHooks();
+      offAudioEnter();
+      offAudioVolumes();
+      audio.dispose();
       offLang();
       offHud();
       offFlow();
