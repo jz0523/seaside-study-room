@@ -82,8 +82,10 @@ export function createSeatTable(isStudy: (seatId: string) => boolean): SeatTable
       const cur = live(holds.get(seatId), now);
       if (cur && cur.occupantId !== occupantId) return false;
       for (const [id, h] of [...holds]) if (id !== seatId && h.occupantId === occupantId && h.state === "claimed") holds.delete(id);
-      // 自己坐着 / 保留着的座位再 claim：不降级（走回自己保留的座位时记录仍是 reserved）
+      // 自己坐着 / 保留着的座位再 claim：不降级（走回自己保留的座位时记录仍是 reserved），但保留至少延到这次 claim 的期限，
+      // 免得保留在走回去的路上到期、被别人抢先坐下（M4 合并前审查）
       if (!cur || cur.state === "claimed") holds.set(seatId, { seatId, occupantId, state: "claimed", untilMs: now + Math.max(0, ttlMs) });
+      else if (cur.state === "reserved" && cur.untilMs !== null) holds.set(seatId, { ...cur, untilMs: Math.max(cur.untilMs, now + Math.max(0, ttlMs)) });
       notify();
       return true;
     },

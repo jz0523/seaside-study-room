@@ -15,7 +15,7 @@
  *   专注中每秒 tick：打卡（justCheckedIn → 盖章）、番茄钟提醒、"还在吗"（3 小时弹窗，10 分钟无响应以弹窗时刻结束）、
  *   每 15 秒心跳写盘、占座到期释放。关页面（pagehide / 隐藏）时 flush：心跳 + 立刻写盘。
  */
-import { type SeatTable, PLAYER_HOLD_MS } from "../actors/seats";
+import { type SeatTable, PLAYER_CLAIM_MS, PLAYER_HOLD_MS } from "../actors/seats";
 import { type Calendar } from "../game/calendar";
 import { updateCheckIn } from "../game/checkin";
 import { endIfAfk, pomodoroCue, stillThere } from "../game/pomodoro";
@@ -28,7 +28,7 @@ import { type Phase } from "../player/controller";
 export const PLAYER_ID = "player";
 
 export type Panel = "card" | "doneAsk" | "stillThere";
-export type ToastKey = "pomoBreak" | "pomoBack" | "afkEnded";
+export type ToastKey = "pomoBreak" | "pomoBack" | "afkEnded" | "seatTaken";
 
 /** 控制器里流程要用的那一点（PlayerController 满足它）。 */
 export type FlowPlayer = { readonly state: { phase: Phase; seatId: string | null }; sitAt(seatId: string): boolean; stand(): boolean };
@@ -200,7 +200,8 @@ export class FocusFlow {
       if (this.pendingSeat) {
         const id = this.pendingSeat;
         this.pendingSeat = null;
-        if (this.deps.seats.canTake(id, PLAYER_ID, this.deps.now())) this.deps.player.sitAt(id);
+        const t = this.deps.now();
+        if (this.deps.seats.canTake(id, PLAYER_ID, t) && this.deps.player.sitAt(id)) this.deps.seats.claim(id, PLAYER_ID, t, PLAYER_CLAIM_MS);
       }
     }
     this.emit();
@@ -208,7 +209,12 @@ export class FocusFlow {
 
   private onSat(seatId: string): void {
     const now = this.deps.now();
-    this.deps.seats.sit(seatId, PLAYER_ID, now);
+    // 走过去的路上座位被别人坐了（"前往中"过期、或标签页在后台时 NPC 选了它）：不叠坐，站起来并提示"有人"（M4 合并前审查）
+    if (!this.deps.seats.sit(seatId, PLAYER_ID, now)) {
+      this.deps.player.stand();
+      this.toast("seatTaken");
+      return;
+    }
     if (!this.deps.isStudy(seatId)) return;
     this.panel = "card";
     this.cardSeq++;
@@ -217,6 +223,8 @@ export class FocusFlow {
 
   private onLeft(seatId: string): void {
     const now = this.deps.now();
+    // 叠坐被拒后起身：这个座位不是玩家的，不留保留、不动别人的记录
+    if (this.deps.seats.holder(seatId, now)?.occupantId !== PLAYER_ID) return;
     // 正常情况下离座前已经结束了专注（点"休息"）；别的路径起身时也不能留着一段没结束的专注
     if (this.save_.activeSession) this.ended(endFocus(this.save_, now, "rest", this.deps.cal), now);
     if (this.panel === "card" || this.panel === "doneAsk") this.panel = null;
@@ -286,7 +294,12 @@ export class FocusFlow {
     const r = this.deps.seats.reservedBy(PLAYER_ID, now);
     if (!r || this.panel !== null) return false;
     const { phase } = this.deps.player.state;
-    if (phase === "free" || phase === "path") return this.deps.player.sitAt(r.seatId);
+    if (phase === "free" || phase === "path") {
+      // 走过去的路上也"前往中"：保留在路上到期时 NPC 不会抢先坐下（到了由 onSat 的 seats.sit 变成"坐着"）
+      if (!this.deps.player.sitAt(r.seatId)) return false;
+      this.deps.seats.claim(r.seatId, PLAYER_ID, now, PLAYER_CLAIM_MS);
+      return true;
+    }
     if (phase === "seated" && !this.focusing) {
       this.pendingSeat = r.seatId;
       return this.deps.player.stand();
@@ -313,24 +326,22 @@ export class FocusFlow {
     if (a) {
       const st = stillThere(a.startMs, this.ackMs, now);
       if (st.state === "expired") {
-        const r = endIfAfk(this.save_, now, this.ackMs, cal)!;
-        this.ended(r, st.askMs);
-        this.panel = null;
-        this.toast("afkEnded");
-        this.deps.player.stand();
+        this.endAfk(now, st.askMs);
         this.emit();
         return;
       }
+      // "还在吗"弹着的时候，专注只算到弹窗那一刻：心跳和打卡都不越过它（否则弹窗后直接关页面会多算最多 10 分钟）
+      const upTo = st.state === "ask" ? st.askMs : now;
       if (st.state === "ask" && this.panel !== "stillThere") {
         this.panel = "stillThere";
         this.askExpireMs = st.expireMs;
         changed = true;
       }
-      const c = updateCheckIn(this.save_, now, cal);
+      const c = updateCheckIn(this.save_, upTo, cal);
       if (c.save !== this.save_) {
         this.commit(c.save);
         if (c.justCheckedIn) this.stamp(c.day);
-        this.lastBeatMs = now; // updateCheckIn 顺带推了 lastSeenMs
+        this.lastBeatMs = now; // updateCheckIn 顺带推了 lastSeenMs（到 upTo）
         changed = true;
       }
       const p = pomodoroCue({ mode, phase: "focus", sinceMs: a.startMs, now, shown: this.pomoShown });
@@ -341,7 +352,7 @@ export class FocusFlow {
       this.pomoShown = p.due;
       if (now - this.lastBeatMs >= HEARTBEAT_MS) {
         this.lastBeatMs = now;
-        this.commit(heartbeat(this.save_, now));
+        this.commit(heartbeat(this.save_, upTo));
       }
     } else if (this.restSinceMs !== null) {
       const p = pomodoroCue({ mode, phase: "rest", sinceMs: this.restSinceMs, now, shown: this.pomoShown });
@@ -357,10 +368,28 @@ export class FocusFlow {
   /** 关页面 / 切到后台：心跳一次并立刻写盘（下次打开时 recoverOnLoad 以这个时刻补记）。 */
   flush(): void {
     const now = this.deps.now();
-    if (this.save_.activeSession) {
-      this.lastBeatMs = now;
-      this.commit(heartbeat(this.save_, now));
+    const a = this.save_.activeSession;
+    if (a) {
+      // 和 tick 同一条边界（M4 合并前审查）："还在吗"已经超时（例如合盖睡了几小时、醒来还没轮到 tick 就关页面）→ 以弹窗时刻结束这一段；
+      // 正弹着 → 心跳只写到弹窗时刻；其余 → 写到现在
+      const st = stillThere(a.startMs, this.ackMs, now);
+      if (st.state === "expired") {
+        this.endAfk(now, st.askMs);
+        this.emit();
+      } else {
+        this.lastBeatMs = now;
+        this.commit(heartbeat(this.save_, st.state === "ask" ? st.askMs : now));
+      }
     }
     this.deps.writer.flush();
+  }
+
+  /** "还在吗"超时：以弹窗时刻结束这一段，起身，提示。 */
+  private endAfk(now: number, askMs: number): void {
+    const r = endIfAfk(this.save_, now, this.ackMs, this.deps.cal)!;
+    this.ended(r, askMs);
+    this.panel = null;
+    this.toast("afkEnded");
+    this.deps.player.stand();
   }
 }

@@ -275,6 +275,8 @@ async function boot(): Promise<App> {
   };
   /** 玩家点了座位、正走过去（座位表里有他的 claim）。 */
   let playerClaim = false;
+  /** 那个座位（走的路上续 claim 用）。 */
+  let playerClaimSeat: string | null = null;
   input.onClick = (x, y) => {
     if (sim.frozen || input.blocked()) return;
     const p = pickAt(x, y);
@@ -285,6 +287,7 @@ async function boot(): Promise<App> {
       const now = clock.now();
       if (seats.canTake(p.seatId, PLAYER_ID, now) && player.sitAt(p.seatId)) {
         playerClaim = seats.claim(p.seatId, PLAYER_ID, now, PLAYER_CLAIM_MS);
+        playerClaimSeat = p.seatId;
         goal = null;
       }
     } else if (p.kind === "spot") {
@@ -701,6 +704,9 @@ async function boot(): Promise<App> {
     if (playerClaim && phase !== "path") {
       playerClaim = false;
       if (phase === "free") seats.unclaim(PLAYER_ID); // 坐下的那一刻流程里的 seats.sit 已经把它变成"坐着"
+    } else if (playerClaim && player.state.seatId === null) {
+      // 还在走：续上"前往中"（只有 60 s，走得慢或卡住时别让它过期；标签页在后台时这一帧不跑，过期了由 onSat 拒绝叠坐）
+      if (playerClaimSeat) seats.claim(playerClaimSeat, PLAYER_ID, clock.now(), PLAYER_CLAIM_MS);
     }
     if (npcs && crowd) {
       if (npcs.update(clock.now(), dt)) updateNpcBubbles();

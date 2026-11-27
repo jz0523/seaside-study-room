@@ -5,7 +5,7 @@ import { translator } from "./common";
 
 /** 提示停留多久（真实时间）。 */
 export const TOAST_MS = 7000;
-const ICON: Record<ToastKey, string> = { pomoBreak: "🍅", pomoBack: "🍅", afkEnded: "🌙" };
+const ICON: Record<ToastKey, string> = { pomoBreak: "🍅", pomoBack: "🍅", afkEnded: "🌙", seatTaken: "🪑" };
 
 /** 柔和的一条提示（番茄钟到点、"还在吗"超时）：屏幕上方淡入、停一会儿、淡出；不打断任何操作。seq 每加 1 显示一次。 */
 export function Toast({ lang, seq, toastKey }: { lang: Lang; seq: number; toastKey: ToastKey | null }) {

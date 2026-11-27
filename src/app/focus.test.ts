@@ -171,6 +171,52 @@ describe("focus flow: sit -> card -> focus -> rest", () => {
   });
 });
 
+describe("focus flow: a seat taken while walking to it", () => {
+  it("someone else sat down first: no double seating - the player stands up, sees 'someone's here', no card, the other record stays", () => {
+    const t = setup();
+    t.player.sitAt("sofaA-2");
+    t.flow.observe();
+    expect(t.seats.sit("sofaA-2", "npc-3", t.now())).toBe(true); // 前往中过期后 NPC 坐了上去
+    t.player.arrive();
+    t.flow.observe();
+    expect(t.player.state.phase).toBe("standing");
+    expect(t.flow.view()).toMatchObject({ panel: null, toastKey: "seatTaken" });
+    t.finishStand();
+    expect(t.seats.holder("sofaA-2", t.now())?.occupantId).toBe("npc-3");
+    expect(t.seats.reservedBy(PLAYER_ID, t.now())).toBeFalsy();
+  });
+
+  it("the same at a study seat: no card, no focus, no hold left behind", () => {
+    const t = setup();
+    t.player.sitAt("tblB-n-1");
+    t.flow.observe();
+    t.seats.sit("tblB-n-1", "npc-0", t.now());
+    t.player.arrive();
+    t.flow.observe();
+    expect(t.flow.view().panel).toBeNull();
+    expect(t.flow.view().focusing).toBe(false);
+    t.finishStand();
+    expect(t.seats.holder("tblB-n-1", t.now())?.occupantId).toBe("npc-0");
+    expect(t.seats.reservedBy(PLAYER_ID, t.now())).toBeFalsy();
+  });
+
+  it("'back to my seat' claims the held seat for the walk, so it cannot be taken on the way", () => {
+    const t = setup();
+    t.sit("win-2");
+    t.flow.skip();
+    t.flow.rest();
+    t.finishStand();
+    t.go(14 * MIN + 59_000);
+    expect(t.flow.returnToSeat()).toBe(true);
+    t.go(2_000); // 保留在路上到期
+    t.flow.tick();
+    expect(t.seats.canTake("win-2", "npc-0", t.now())).toBe(false);
+    t.player.arrive();
+    t.flow.observe();
+    expect(t.flow.view().panel).toBe("card");
+  });
+});
+
 describe("focus flow: seat hold and returning", () => {
   it("leaving a study seat holds it 15 minutes; returning sits back down and prefills the unfinished task", () => {
     const t = setup();
@@ -299,6 +345,38 @@ describe("focus flow: still there, pomodoro, heartbeat", () => {
     off.go(60 * MIN);
     off.flow.tick();
     expect(off.flow.view().toastSeq).toBe(0);
+  });
+
+  it("while 'still there?' is up, ticks and flush stop the session clock at the popup time (closing the page then does not add the wait)", () => {
+    const t = setup();
+    t.sit("win-8");
+    t.flow.skip();
+    const start = t.now();
+    const ask = start + 3 * 60 * MIN;
+    t.go(3 * 60 * MIN);
+    t.flow.tick();
+    expect(t.flow.view().panel).toBe("stillThere");
+    t.go(5 * MIN);
+    t.flow.tick();
+    expect(t.flow.save.activeSession!.lastSeenMs).toBe(ask);
+    t.flow.flush();
+    expect(t.w.last!.activeSession!.lastSeenMs).toBe(ask);
+    expect(t.w.flushes).toBe(1);
+  });
+
+  it("flush after a long gap with no ticks (laptop asleep) ends the session at the popup time instead of beating to now", () => {
+    const t = setup();
+    t.sit("win-8");
+    t.flow.skip();
+    const start = t.now();
+    t.go(8 * 60 * MIN); // 定时器挂起：中间一次 tick 都没有
+    t.flow.flush();
+    const s = t.w.last!;
+    expect(s.activeSession).toBeNull();
+    const last = s.sessions.at(-1)!;
+    expect(last.endReason).toBe("afk");
+    expect(last.endMs).toBe(start + 3 * 60 * MIN);
+    expect(t.player.state.phase).toBe("standing");
   });
 
   it("heartbeat: lastSeenMs moves forward every 15 s of ticks; flush beats once more and writes immediately", () => {
