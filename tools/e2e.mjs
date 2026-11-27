@@ -8,6 +8,9 @@
 // M4 批次 B：进入画面（?enter=1 跳过它；"Entry screen" 一步专门走一遍真的"进入"按钮）；坐到学习座位上会弹专注卡片，专注时"起身"换成"休息"。
 // 专注流程（卡片 → 专注 → 打卡盖章 → 休息与完成询问 → 占座道具与回座 → 占座到期 → "还在吗" → 关页面补记）、番茄钟、存档损坏、
 // localStorage 不可用各有自己的一页；游戏时钟用 ?now= 固定起点、__advanceClock 快进，__tick 让流程立刻按新的时间走一次。
+// M4 批次 C：场景里有 6 个 NPC，和玩家共用座位表。挑座位的地方一律跳过别人（NPC）坐着 / 保留着 / 正走过去的座位（c.takenSeats）；
+// 占座道具和保留的检查只看玩家自己的座位（NPC 离座时他们的座位上也摆道具）。"NPC" 一页：6 个人、约 4 个在专注、点 NPC 的座位不入座、
+// 悬停提示"有人"、快进后有人换了状态走到别处、离座的 NPC 座位上有占座道具、头顶气泡。
 import fs from "node:fs";
 import path from "node:path";
 import { ROOT, openPage, serveDist, withPage } from "./lib/harness.mjs";
@@ -16,6 +19,7 @@ import { ROOT, openPage, serveDist, withPage } from "./lib/harness.mjs";
 // 机器忙的时候 M2b 的版本就到过 80–120 s（tools/gate.json 的 changelog），所以把余量留回来。
 // 180 → 240 s（M2c 批次 B）：多了走上露台、在躺椅上坐两次、再走回茶水台的一段。
 // 240 → 420 s（M4 批次 B）：多了专注流程、番茄钟、存档损坏、存储不可用四个页面，以及两个降级页上的专注。
+// 420 s 不变（M4 批次 C）：多了 NPC 一页（约 15 s）。
 setTimeout(() => {
   console.error("tool timed out after 420 s");
   process.exit(2);
@@ -170,10 +174,13 @@ function makeContext(page, world) {
     for (const y of ys) for (const x of xs) if ((await c.pickAt(x, y)) === kind && (await c.reachable(x, y))) return [x, y];
     return null;
   };
-  // 第一个从当前视角点得到的座位（可限定类型、排除某座位）。
+  // M4 批次 C：别人（NPC）坐着、保留着或正走过去的座位（玩家点了不会入座）。
+  c.takenSeats = async () => new Set((await page.evaluate(() => window.__seats())).holds.filter((h) => h.occupantId !== "player").map((h) => h.seatId));
+  // 第一个从当前视角点得到的、没有别人的座位（可限定类型、排除某座位）。
   c.clickableSeat = async ({ kind, exclude } = {}) => {
+    const taken = await c.takenSeats();
     for (const s of world.seats) {
-      if ((kind && s.kind !== kind) || s.id === exclude) continue;
+      if ((kind && s.kind !== kind) || s.id === exclude || taken.has(s.id)) continue;
       const p = await c.seatScreen(s.id);
       if (!(await c.reachable(p.x, p.y))) continue;
       if ((await c.pickAt(p.x, p.y)) === `seat:${s.id}`) return s;
@@ -490,7 +497,9 @@ async function stepSeatClass(c, fixture, what, { walkFirst = false, group = null
     console.log(`  info walked to (${f2(s0.x)}, ${f2(s0.z)}), ${f2(dist(s0, near.approach))} m from ${near.id}'s approach point`);
   }
   const pick = async () => {
+    const taken = await c.takenSeats();
     for (const s of wins) {
+      if (taken.has(s.id)) continue;
       const q = await c.seatScreen(s.id);
       if (!(await c.reachable(q.x, q.y))) continue;
       if ((await c.pickAt(q.x, q.y)) === `seat:${s.id}`) return s;
@@ -538,7 +547,9 @@ async function stepLounger(c) {
     const free = await standIfSeated(c);
     if (free.phase !== "free") throw new Abort(`could not stand up before clicking a lounger's ${spot.what} (phase ${free.phase})`);
     const find = async () => {
+      const taken = await c.takenSeats();
       for (const s of i === 0 ? [near] : seats) {
+        if (taken.has(s.id)) continue;
         const f = { x: Math.sin(s.yaw), z: Math.cos(s.yaw) }; // 座位的前方；面朝前方时的右手边是 (−f.z, f.x)，side 沿它量
         const w = [s.pos.x + f.x * spot.along - f.z * spot.side, s.seatHeight + spot.up, s.pos.z + f.z * spot.along + f.x * spot.side];
         const q = await c.project(w);
@@ -888,7 +899,9 @@ async function stepRestNotYet(c) {
   check(sv.tasks[0].doneMs === null && sv.tasks[0].totalSeconds >= 26 * 60, `"not yet" keeps the task in progress with its time (${sv.tasks[0].totalSeconds} s)`);
   const seats = await c.page.evaluate(() => window.__seats());
   check(seats.holds.some((h) => h.seatId === seat.id && h.state === "reserved" && h.occupantId === "player"), `${seat.id} is held for the player after leaving (${JSON.stringify(seats.holds)})`);
-  check(seats.props.join() === seat.id && seats.placements.map((p) => p.asset).sort().join() === "book_open,tea_cup", `the notebook and cup are on ${seat.id}'s table (${seats.props.join()} : ${seats.placements.map((p) => p.asset).join()})`);
+  // M4 批次 C：离座的 NPC 的座位上也摆道具，这里只看玩家的座位：它在摆道具的座位里，离它最近的两件道具是本子和杯子
+  const mineProps = nearSeat(c, seat, seats.placements);
+  check(seats.props.includes(seat.id) && mineProps.map((p) => p.asset).sort().join() === "book_open,tea_cup", `the notebook and cup are on ${seat.id}'s table (${seats.props.join()} : ${mineProps.map((p) => p.asset).join()})`);
   const held = await c.page.evaluate(() => document.querySelector('[data-testid="return-held"]')?.textContent);
   check((await c.visible("return-seat")) && /1[45]:\d\d/.test(held ?? ""), `the "${await c.uiText("returnSeat")}" button is shown with the remaining hold (${held})`);
   check(seats.meshes > 0, `the props are meshes in the scene (${seats.meshes} meshes in the small props batch)`);
@@ -908,7 +921,7 @@ async function stepReturn(c) {
   const cont = await c.uiText("cardContinue");
   check(card.value === "线性代数" && card.start === cont, `the card is prefilled with the unfinished task and offers "${cont}" (value ${JSON.stringify(card.value)}, button ${card.start})`);
   const seats = await c.page.evaluate(() => window.__seats());
-  check(seats.props.length === 0, `sitting back down puts the props away (${seats.props.join() || "none"})`);
+  check(!seats.props.includes(seat.id) && nearSeat(c, seat, seats.placements).length === 0, `sitting back down puts the props away (props now on ${seats.props.join() || "none"})`);
   const g = await startFromCard(c, "");
   check(g.focusing && g.focusText === "线性代数", `one Enter continues the same task (${g.focusText})`);
   await c.advance(2 * MIN);
@@ -931,7 +944,8 @@ async function stepHoldExpires(c) {
   check(p1.capped === false && p1.renders - p0.renders > (c.focusRenders ?? 0), `not focusing: no frame cap (${p1.renders - p0.renders} frames in one second vs ${c.focusRenders} while focusing)`);
   await c.advance(15 * MIN + 1000);
   const seats = await c.page.evaluate(() => window.__seats());
-  check(seats.holds.length === 0 && seats.props.length === 0 && !(await c.visible("return-seat")), `after 15 minutes the hold is released, the props and the button are gone (${seats.holds.length} holds)`);
+  const mine = seats.holds.filter((h) => h.occupantId === "player");
+  check(mine.length === 0 && !seats.props.includes(c.focusSeat.id) && !(await c.visible("return-seat")), `after 15 minutes the hold is released, the props and the button are gone (${mine.length} player holds; props on ${seats.props.join() || "none"})`);
 }
 
 async function stepStillThere(c) {
@@ -974,6 +988,98 @@ async function stepReload(c) {
   check(after.tasks.some((t) => t.text === "关页面" && t.totalSeconds >= 60), "the recorded time counts towards its task");
   await c.el("enter").click();
   await c.frames(2);
+}
+
+// 占座道具里属于某个座位的那几件：离座位 0.8 m 以内（道具摆在这个座位面前的桌面上，离它约 0.5–0.7 m；相邻座位的道具离它 ≥ 0.9 m）
+function nearSeat(c, seat, placements) {
+  return placements.filter((p) => Math.hypot(p.x - seat.pos.x, p.z - seat.pos.z) < 0.8);
+}
+
+// ───────────────────────── M4 批次 C：NPC ─────────────────────────
+
+async function stepNpcs(c) {
+  const npcs = await c.page.evaluate(() => window.__npcs());
+  const crowd = await c.page.evaluate(() => window.__crowd());
+  const focus = npcs.filter((n) => n.status === "focus");
+  console.log(`  info NPCs: ${npcs.map((n) => `${n.id} ${n.name} ${n.phase} ${n.seatId ?? n.stop}`).join(" | ")}`);
+  check(npcs.length === 6, `6 NPCs on load (${npcs.length})`);
+  check(focus.length >= 3 && focus.length <= 5 && focus.every((n) => n.pose === "seated" && c.world.seats.find((s) => s.id === n.seatId)?.kind === "study"), `about 4 of them are focusing at study seats (${focus.length})`);
+  check(crowd.length === 6 && crowd.every((f) => f.real && f.visible), `each NPC is a full avatar in the scene (${crowd.filter((f) => f.real && f.visible).length} of ${crowd.length})`);
+  check(crowd.filter((f) => f.clip === "write").length === focus.length, `the focusing ones write (${crowd.map((f) => f.clip).join(", ")})`);
+  const seats0 = await c.page.evaluate(() => window.__seats());
+  for (const n of npcs) check(seats0.holds.some((h) => h.seatId === n.home && h.occupantId === n.id), `${n.id}'s study seat ${n.home} is in the shared seat table`);
+  // 头顶气泡：名字 + 状态行
+  const b = await c.page.evaluate((ids) => ids.map((id) => window.__bubble(id)), npcs.map((n) => n.id));
+  const bubblesOk = npcs.every((n, i) => b[i] && b[i].title === n.name && (n.status === "focus" ? /^🎯 .+ · \d+:\d\d$/.test(b[i].text) : b[i].text.startsWith("☕")));
+  check(bubblesOk, `every NPC has a head bubble with its name and status (${b.map((x) => (x ? `${x.title}: ${x.text}` : "none")).join(" | ")})`);
+
+  // 规格的负例：NPC 坐着的座位点不进去，悬停提示"有人"、光标不是手型
+  const taken = await c.uiText("seatTaken");
+  const find = async () => {
+    for (const n of focus) {
+      const q = await c.seatScreen(n.seatId);
+      if (!(await c.reachable(q.x, q.y))) continue;
+      if ((await c.pickAt(q.x, q.y)) === `seat:${n.seatId}`) return { n, q };
+    }
+    return null;
+  };
+  const hit = await c.withRotation(find, "no NPC's seat is clickable from the spawn area");
+  await c.page.mouse.move(hit.q.x, hit.q.y, { steps: 4 });
+  await c.frames(HOVER_FRAMES);
+  const hint = await c.hintText();
+  const cur = await c.cursor();
+  check(hint === taken && cur === "default", `hovering ${hit.n.id}'s seat ${hit.n.seatId} says ${JSON.stringify(taken)} with the default cursor (hint ${JSON.stringify(hint)}, cursor ${cur})`);
+  const s0 = await c.state();
+  await c.page.mouse.click(hit.q.x, hit.q.y);
+  await c.page.waitForTimeout(600);
+  const s1 = await c.state();
+  check(s1.phase === "free" && dist(s0, s1) < 0.05, `clicking ${hit.n.id}'s seat does not walk there or sit (phase ${s1.phase}, moved ${f2(dist(s0, s1))} m)`);
+  // 指针移开：提示回到平常的样子
+  const fp = await c.findPick("floor", [660, 620, 580], [640, 400, 880, 200, 1080]);
+  if (fp) {
+    await c.page.mouse.move(fp[0], fp[1], { steps: 4 });
+    await c.frames(HOVER_FRAMES);
+    check((await c.hintText()) === (await c.uiText("hintMove")), "moving off the taken seat brings the normal hint back");
+  }
+
+  // 快进：专注最先到点的那个 NPC 起身去休息（走到别处），它的学习座位保留着、桌上摆着占座道具
+  const next = focus.reduce((a, n) => (n.endMs < a.endMs ? n : a));
+  const now = await c.page.evaluate(() => window.__now());
+  await c.advance(next.endMs - now + 30_000);
+  await c.frames(3);
+  const after = await c.page.evaluate(() => window.__npcs());
+  const me = after.find((n) => n.id === next.id);
+  const moved = Math.hypot(me.x - next.x, me.z - next.z);
+  check(me.phase === "break" && me.status === "rest" && moved > 2, `after fast-forwarding, ${me.id} left ${next.seatId} for a break at ${me.stop} (${me.phase}, pose ${me.pose}, moved ${f2(moved)} m)`);
+  const changed = after.filter((n, i) => n.phase !== npcs[i].phase || Math.hypot(n.x - npcs[i].x, n.z - npcs[i].z) > 1);
+  check(changed.length >= 1, `at least one NPC changed state and moved (${changed.map((n) => n.id).join(", ")})`);
+  const seats1 = await c.page.evaluate(() => window.__seats());
+  const homeSeat = c.world.seats.find((s) => s.id === next.seatId);
+  const hold = seats1.holds.find((h) => h.seatId === next.seatId);
+  check(hold?.occupantId === next.id && hold.state === "reserved", `${next.seatId} is held for ${next.id} while it is away (${JSON.stringify(hold)})`);
+  const props = nearSeat(c, homeSeat, seats1.placements).map((p) => p.asset).sort().join();
+  check(seats1.props.includes(next.seatId) && props === "book_open,tea_cup", `the notebook and cup are on ${next.seatId}'s table while ${next.id} is away (${props || "none"})`);
+  const fig = (await c.page.evaluate(() => window.__crowd())).find((f) => f.id === me.id);
+  check(fig && Math.hypot(fig.x - me.x, fig.z - me.z) < 0.05 && fig.clip !== "write", `${me.id}'s avatar is drawn where the simulation puts it, no longer writing (clip ${fig?.clip})`);
+  const bb = await c.page.evaluate((id) => window.__bubble(id), me.id);
+  check(bb?.text.startsWith("☕"), `its bubble says it is on a break (${bb?.text})`);
+  // 它的座位现在是"保留"：悬停照样提示有人（转镜头找）
+  const findHome = async () => {
+    const q = await c.seatScreen(next.seatId);
+    if (!(await c.reachable(q.x, q.y))) return null;
+    return (await c.pickAt(q.x, q.y)) === `seat:${next.seatId}` ? q : null;
+  };
+  const hq = await c.withRotation(findHome, `${next.seatId} is never clickable from here`);
+  await c.page.mouse.move(hq.x, hq.y, { steps: 4 });
+  await c.frames(HOVER_FRAMES);
+  check((await c.hintText()) === taken && (await c.cursor()) === "default", `a seat an NPC is holding (away on a break) also says ${JSON.stringify(taken)}`);
+  // 再快进 2 小时：所有人都还在合理的状态里（没有人卡在半路），座位表里每个 NPC 名下只有自己的学习座位
+  await c.advance(2 * 60 * MIN);
+  await c.frames(3);
+  const late = await c.page.evaluate(() => window.__npcs());
+  const seats2 = await c.page.evaluate(() => window.__seats());
+  check(late.every((n) => n.phase === "focus" || n.phase === "break"), `2 hours later nobody is stuck halfway (${late.map((n) => `${n.id} ${n.phase}`).join(", ")})`);
+  check(late.every((n) => seats2.holds.filter((h) => h.occupantId === n.id && c.world.seats.find((s) => s.id === h.seatId)?.kind === "study").map((h) => h.seatId).join() === n.home), "each NPC still holds exactly its own study seat");
 }
 
 // 降级页上照样能专注：坐下之后卡片回车开始，角落计时器出现
@@ -1059,6 +1165,9 @@ try {
         check(others.length === 0, `no other errors (${others.join(" | ")})`);
         const av = await p.page.evaluate(() => ({ ...window.__avatar(), visible: window.__state().avatarVisible }));
         check(av.real === false && av.clip === null && av.visible === true, `with the models failed the player is the placeholder figure, visible (real ${av.real}, clip ${av.clip}, visible ${av.visible})`);
+        // M4 批次 C：NPC 也是淡紫色的占位小人（照样占座、走动），不多报警告
+        const cr = await p.page.evaluate(() => window.__crowd());
+        check(cr.length === 6 && cr.every((f) => !f.real && f.visible), `with the models failed the 6 NPCs are placeholder figures (${cr.length}, real ${cr.filter((f) => f.real).length})`);
         const world = await p.page.evaluate(() => window.__world());
         const c = makeContext(p.page, world);
         c.realAvatar = false;
@@ -1066,7 +1175,8 @@ try {
         await runStep(c, "Fallback: focusing works", (c) => checkFocusWorks(c, "?assets=fail"));
         await standIfSeated(c);
         const fp = await p.page.evaluate(() => window.__seats());
-        check(fp.holds.length === 1 && fp.meshes === 0, `with the furniture failed the seat is still held but no props are drawn (${fp.holds.length} holds, ${fp.meshes} prop meshes)`);
+        const fpMine = fp.holds.filter((h) => h.occupantId === "player");
+        check(fpMine.length === 1 && fp.meshes === 0, `with the furniture failed the seat is still held but no props are drawn (${fpMine.length} player holds, ${fp.meshes} prop meshes)`);
         check(p.errors.filter((m) => m.startsWith("[console.warning]")).length === 2, "still exactly two warnings after playing on the fallback page");
       } finally {
         await p.browser.close();
@@ -1080,6 +1190,8 @@ try {
         const a = await p.page.evaluate(() => window.__assets());
         const av = await p.page.evaluate(() => ({ ...window.__avatar(), visible: window.__state().avatarVisible }));
         check(a.loaded === true && av.real === false && av.visible === true, `the furniture is loaded and the player is the placeholder figure (furniture loaded ${a.loaded}, avatar real ${av.real}, visible ${av.visible})`);
+        const cr = await p.page.evaluate(() => window.__crowd());
+        check(cr.length === 6 && cr.every((f) => !f.real && f.visible), `the 6 NPCs are placeholder figures too (${cr.length}, real ${cr.filter((f) => f.real).length})`);
         const world = await p.page.evaluate(() => window.__world());
         const c = makeContext(p.page, world);
         c.realAvatar = false;
@@ -1158,7 +1270,8 @@ try {
       const long = await page.evaluate(() => window.__bubble());
       check(long !== null && long.text === "一二三四五六七八九十一…" && long.visible === true, `a long text is cut to 11 characters and an ellipsis (${long?.text})`);
       await page.evaluate(() => window.__setBubble(null));
-      const gone = await page.evaluate(() => ({ b: window.__bubble(), n: document.querySelectorAll(".bubble").length }));
+      // M4 批次 C：NPC 的气泡一直在，这里数的是玩家自己的那个元素
+      const gone = await page.evaluate(() => ({ b: window.__bubble(), n: document.querySelectorAll('[data-bubble="player"]').length }));
       check(gone.b === null && gone.n === 0, `setBubble(null) removes the bubble (state ${JSON.stringify(gone.b)}, ${gone.n} elements)`);
     });
     // ── M4 批次 B：专注流程（进入画面 → 卡片 → 专注 → 打卡 → 休息 → 占座与回座 → 占座到期 → "还在吗" → 关页面补记）。
@@ -1205,6 +1318,12 @@ try {
         const k2 = await page.evaluate(() => document.querySelector('[data-testid="toast"]')?.dataset.key ?? null);
         check(k2 === "pomoBack", `after a 5-minute break a "back to your seat" note (note ${k2})`);
       });
+    });
+    // M4 批次 C：NPC（规格 6.3 / 计划 C7）。固定的游戏时钟起点，快进用 __advanceClock + __tick
+    await withPage(server.url + `/?enter=1&now=${FOCUS_NOW}`, async ({ page, errors }) => {
+      pageErrors = errors;
+      const c = makeContext(page, await page.evaluate(() => window.__world()));
+      await runStep(c, "NPCs", stepNpcs);
     });
     // 存档损坏：启动前往存档键里写一段不是 JSON 的东西（只写一次：刷新时不再写）。页面照常进、原始字符串在备份键里、能专注
     await withPage(

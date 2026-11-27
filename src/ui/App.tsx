@@ -44,7 +44,7 @@ export function App({ store, actions: a }: { store: Store<UiState>; actions: UiA
   const seatedRest = s.phase === "seated" && calm;
   const showReturn = calm && s.reservedSeat !== null && s.reservedUntilMs !== null && (s.phase === "free" || s.phase === "path" || s.phase === "seated");
   const showHint = calm && (s.phase === "free" || s.phase === "seated");
-  const hint: StringKey = s.phase === "seated" ? "hintSeated" : s.hover ? "hintSit" : "hintMove";
+  const hint: StringKey = s.phase === "seated" ? "hintSeated" : s.hover ? "hintSit" : s.hoverTaken ? "seatTaken" : "hintMove";
   return (
     <div class={root}>
       {calm && <ViewButton lang={lang} mode={s.mode} onToggle={a.onToggleView} />}

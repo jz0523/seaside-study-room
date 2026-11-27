@@ -27,6 +27,7 @@ const quiet: Partial<UiState> = {
   hover: false,
   volatile: false,
   still: true,
+  hoverTaken: false,
   panel: null,
   focusing: false,
   focusText: null,

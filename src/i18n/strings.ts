@@ -43,6 +43,8 @@ export const STRINGS = {
     pomoBack: "休息时间到了，回座位继续吧",
     afkEnded: "太久没有回应，这段专注已经自动结束",
     storageVolatile: "关闭页面后记录不会保留",
+    // ── M4 批次 C：NPC ──
+    seatTaken: "有人",
   },
   en: {
     hintMove: "WASD or click the floor to move · click a seat to sit · drag to look around",
@@ -85,6 +87,7 @@ export const STRINGS = {
     pomoBack: "Break's over. Back to your seat?",
     afkEnded: "No reply for a while, so the session was ended",
     storageVolatile: "Your records won't be kept after you close this page",
+    seatTaken: "Someone's sitting here",
   },
 } as const;
 

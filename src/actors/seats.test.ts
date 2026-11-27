@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { LAYOUT, seatById } from "../layout";
-import { PLAYER_HOLD_MS, createSeatTable } from "./seats";
+import { PLAYER_CLAIM_MS, PLAYER_HOLD_MS, createSeatTable } from "./seats";
 
 const isStudy = (id: string) => seatById(id).kind === "study";
 const MIN = 60_000;
@@ -74,6 +74,44 @@ describe("seat table", () => {
     t.leave("read-n", "player", 0, PLAYER_HOLD_MS);
     t.expire(PLAYER_HOLD_MS);
     expect(fn).toHaveBeenCalledTimes(3);
+  });
+
+  it("claim (on the way to a seat): others cannot take or claim it; the claimant sits; one claim per occupant; unclaim and expiry free it", () => {
+    const t = createSeatTable(isStudy);
+    expect(t.claim("win-2", "player", 0, PLAYER_CLAIM_MS)).toBe(true);
+    expect(t.holder("win-2", 0)).toEqual({ seatId: "win-2", occupantId: "player", state: "claimed", untilMs: PLAYER_CLAIM_MS });
+    expect(t.canTake("win-2", "npc-0", 10)).toBe(false);
+    expect(t.claim("win-2", "npc-0", 10, 5000)).toBe(false);
+    expect(t.sit("win-2", "npc-0", 10)).toBe(false);
+    expect(t.claimedBy("player", 10)?.seatId).toBe("win-2");
+    // 换一个座位 claim：旧的那个放开
+    expect(t.claim("win-3", "player", 20, PLAYER_CLAIM_MS)).toBe(true);
+    expect(t.holder("win-2", 20)).toBeNull();
+    expect(t.claimedBy("player", 20)?.seatId).toBe("win-3");
+    // 到了：sit 把 claim 变成坐着
+    expect(t.sit("win-3", "player", 30)).toBe(true);
+    expect(t.holder("win-3", 30)?.state).toBe("seated");
+    expect(t.claimedBy("player", 30)).toBeNull();
+    // 放弃
+    t.claim("sofaA-1", "npc-1", 40, 5000);
+    t.unclaim("npc-1");
+    expect(t.canTake("sofaA-1", "player", 41)).toBe(true);
+    // 到期
+    t.claim("sofaA-2", "npc-2", 100, 5000);
+    expect(t.canTake("sofaA-2", "player", 5099)).toBe(false);
+    expect(t.canTake("sofaA-2", "player", 5100)).toBe(true);
+    expect(t.expire(5100).map((h) => h.seatId)).toEqual(["sofaA-2"]);
+  });
+
+  it("claiming one's own reserved seat keeps the reservation (walking back to it); claims never show up as reserved", () => {
+    const t = createSeatTable(isStudy);
+    t.sit("tblB-n-2", "npc-3", 0);
+    t.leave("tblB-n-2", "npc-3", 0, 10 * MIN);
+    expect(t.claim("tblB-n-2", "npc-3", MIN, 30_000)).toBe(true);
+    expect(t.holder("tblB-n-2", MIN)).toEqual({ seatId: "tblB-n-2", occupantId: "npc-3", state: "reserved", untilMs: 10 * MIN });
+    t.claim("bean-1", "player", 0, PLAYER_CLAIM_MS);
+    expect(t.reservedBy("player", 0)).toBeNull();
+    expect(t.all(0).filter((h) => h.state === "reserved").map((h) => h.seatId)).toEqual(["tblB-n-2"]);
   });
 
   it("every layout seat is either study or rest", () => {

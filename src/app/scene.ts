@@ -22,6 +22,7 @@ import { loadAvatarAssets, type AvatarAssets } from "../avatar/assets";
 import { type ClipName } from "../avatar/clips";
 import { type AvatarSpec } from "../avatar/looks";
 import { createPlayerAvatar, createPoseStage, type PlayerAvatar, type PoseStage } from "../avatar/player";
+import { createCrowd, type Crowd } from "../avatar/crowd";
 import { refPlacement, type RefPlacement } from "./probes";
 
 export type SceneHandles = {
@@ -38,6 +39,8 @@ export type SceneHandles = {
   avatar: PlayerAvatar;
   /** avatar-pose-* 机位里摆姿势的小人们（平时是空的）；没有真角色时为 null。 */
   stage: PoseStage | null;
+  /** NPC 们的角色池（M4 批次 C）：真角色，模型没加载出来时是淡紫色的占位小人；参考模式下为 null。 */
+  crowd: Crowd | null;
   ring: THREE.Mesh;
   ref: RefPlacement;
   /** 天空、云、沙滩和海，加上会动的小帆船和海鸥（update(t) 一起走）；参考模式下是空环境。 */
@@ -174,6 +177,8 @@ export async function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boo
   if (!opts.refMode) scene.add(avatar.group);
   const stage = avatarAssets ? createPoseStage(avatarAssets) : null;
   if (stage) scene.add(stage.group);
+  const crowd = opts.refMode ? null : createCrowd(avatarAssets);
+  if (crowd) scene.add(crowd.group);
   const ring = createHoverRing();
   scene.add(ring);
   renderer.shadowMap.needsUpdate = true; // 静态场景：阴影只算这一次（整个静态场景都加完之后）
@@ -181,5 +186,5 @@ export async function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boo
   const assetIds = lib ? [...lib.keys()].sort() : [];
   const coveredIds = batch ? [...batch.covered].sort() : [];
   const grayboxIds = built ? [...built.ids].sort() : [];
-  return { renderer, scene, camera, lights, shell, architecture, graybox, avatar, stage, ring, ref, outdoor, batch, assetsLoaded: lib !== null, library: lib, assetIds, coveredIds, grayboxIds };
+  return { renderer, scene, camera, lights, shell, architecture, graybox, avatar, stage, crowd, ring, ref, outdoor, batch, assetsLoaded: lib !== null, library: lib, assetIds, coveredIds, grayboxIds };
 }

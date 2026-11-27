@@ -124,3 +124,20 @@ test("the bookshelf shot stands in the walkable aisle between the long tables an
   expect(sconces.filter((d) => { const n = projectToFrame(p, { x: d.pos.x, y: d.y, z: d.pos.z }); return Math.abs(n.x) < 0.95 && Math.abs(n.y) < 0.95; }).length, "sconces in frame").toBeGreaterThanOrEqual(1);
   inFrame({ x: tableA.rect.x1 - 0.2, y: tableA.height, z: (tableA.rect.z0 + tableA.rect.z1) / 2 }, "east end of table-a");
 });
+
+test("the NPC shots frame the NPCs of the opening (actors/npc.ts NPC_START)", () => {
+  const inFrame = (p: ReturnType<typeof shotPose>, x: number, y: number, z: number) => {
+    const n = projectToFrame(p, { x, y, z });
+    return Math.abs(n.x) < 0.9 && Math.abs(n.y) < 0.9;
+  };
+  const lib = shotPose("npc-library", LAYOUT, wallNav);
+  for (const id of ["tblA-s-3", "tblB-n-2", "win-6"]) {
+    const s = seatById(id);
+    expect(inFrame(lib, s.pos.x, 1.2, s.pos.z), id).toBe(true);
+  }
+  const lounge = shotPose("npc-lounge", LAYOUT, wallNav);
+  for (const id of ["bean-1", "sofaA-1"]) {
+    const s = seatById(id);
+    expect(inFrame(lounge, s.pos.x, 0.9, s.pos.z), id).toBe(true);
+  }
+});

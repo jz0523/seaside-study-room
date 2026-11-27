@@ -3,6 +3,8 @@
  * 和 hooks.ts 一样只给工具读状态和找坐标用：端到端测试里的动作仍然是真实的点击和按键。
  */
 import { type SeatHold, type SeatTable } from "../actors/seats";
+import { type NpcInfo } from "../actors/npc";
+import { type CrowdFigureInfo } from "../avatar/crowd";
 import { type Lang } from "../i18n/strings";
 import { type Save } from "../game/save";
 import { type Placement } from "../world/placements";
@@ -28,10 +30,16 @@ declare global {
     /** 座位占用表和桌上摆着的占座道具。 */
     __seats(): { holds: SeatHold[]; props: string[]; placements: Placement[]; meshes: number };
     __uiShotNames(): string[];
+    /** NPC（M4 批次 C）：每个人的阶段、学习座位（home）、休息去处（stop）、动作、坐在哪、状态、位置、名字、专注内容和开始时刻。 */
+    __npcs(): NpcView[];
+    /** 角色池里的角色：是不是真角色、是否显示、正在播的片段、位置。 */
+    __crowd(): CrowdFigureInfo[];
     /** 界面截图机位：3D 冻在固定机位，界面用固定的假数据（见 uiShots.ts）。返回 false = 名字不认识。 */
     __uiShot(name: string, lang?: Lang): boolean;
   }
 }
+
+export type NpcView = NpcInfo & { name: string; focusText: string | null; focusStartMs: number | null };
 
 export type GameHookContext = {
   flow: FocusFlow;
@@ -42,10 +50,12 @@ export type GameHookContext = {
   writeFailed(): boolean;
   tick(): void;
   perf(): { renders: number; capped: boolean };
+  npcs(): NpcView[];
+  crowd(): CrowdFigureInfo[];
   uiShot(name: string, lang: Lang): boolean;
 };
 
-const NAMES = ["__game", "__save", "__now", "__advanceClock", "__tick", "__perf", "__seats", "__uiShotNames", "__uiShot"] as const;
+const NAMES = ["__game", "__save", "__now", "__advanceClock", "__tick", "__perf", "__seats", "__uiShotNames", "__uiShot", "__npcs", "__crowd"] as const;
 
 export function installGameHooks(ctx: GameHookContext): () => void {
   window.__game = () => ({ ...ctx.store.get(), status: ctx.flow.status(), load: { ...ctx.load, writeFailed: ctx.writeFailed() } });
@@ -60,6 +70,8 @@ export function installGameHooks(ctx: GameHookContext): () => void {
   window.__seats = () => ({ holds: ctx.seats.all(clock.now()), props: ctx.props.shown(), placements: ctx.props.placements(), meshes: ctx.props.meshes() });
   window.__uiShotNames = () => [...UI_SHOT_NAMES];
   window.__uiShot = (name, lang = "zh") => ctx.uiShot(name, lang);
+  window.__npcs = () => ctx.npcs();
+  window.__crowd = () => ctx.crowd();
   return () => {
     for (const n of NAMES) delete (window as unknown as Record<string, unknown>)[n];
   };

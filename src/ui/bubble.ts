@@ -59,19 +59,26 @@ export function clipBubbleText(text: string, max: number = BUBBLE.maxChars): str
  * 不显示的情况：锚点在镜头背后（裁剪坐标 w ≤ 0）、离镜头超过 maxDistance、投影落在画面外一圈以外（|NDC| > 1.1）。
  * 同样的输入给出同样的输出：截图冻结之后气泡的位置是确定的。
  */
-export function placeBubble(anchor: V3, viewProjection: ArrayLike<number>, eye: V3, viewport: Viewport, maxDistance: number = BUBBLE.maxDistance): BubblePlace {
+export function placeBubble(anchor: V3, viewProjection: ArrayLike<number>, eye: V3, viewport: Viewport, maxDistance: number = BUBBLE.maxDistance, out?: BubblePlace): BubblePlace {
   const m = viewProjection;
   const { x, y, z } = anchor;
   const cx = m[0]! * x + m[4]! * y + m[8]! * z + m[12]!;
   const cy = m[1]! * x + m[5]! * y + m[9]! * z + m[13]!;
   const cw = m[3]! * x + m[7]! * y + m[11]! * z + m[15]!;
-  const hidden: BubblePlace = { visible: false, x: 0, y: 0 };
-  if (!(cw > 1e-6)) return hidden;
-  if (Math.hypot(x - eye.x, y - eye.y, z - eye.z) > maxDistance) return hidden;
+  // out：每帧调用时传一个复用的对象，不分配（M4 批次 C：NPC 的气泡每帧都摆）
+  const r = out ?? { visible: false, x: 0, y: 0 };
+  r.visible = false;
+  r.x = 0;
+  r.y = 0;
+  if (!(cw > 1e-6)) return r;
+  if (Math.hypot(x - eye.x, y - eye.y, z - eye.z) > maxDistance) return r;
   const nx = cx / cw;
   const ny = cy / cw;
-  if (Math.abs(nx) > 1.1 || Math.abs(ny) > 1.1) return hidden;
+  if (Math.abs(nx) > 1.1 || Math.abs(ny) > 1.1) return r;
   // 四舍五入到 0.1 像素：位置只由相机和锚点决定，不带浮点尾数的抖动
-  const round = (v: number) => Math.round(v * 10) / 10;
-  return { visible: true, x: round(viewport.left + (nx * 0.5 + 0.5) * viewport.width), y: round(viewport.top + (-ny * 0.5 + 0.5) * viewport.height) };
+  r.visible = true;
+  r.x = round1(viewport.left + (nx * 0.5 + 0.5) * viewport.width);
+  r.y = round1(viewport.top + (-ny * 0.5 + 0.5) * viewport.height);
+  return r;
 }
+const round1 = (v: number) => Math.round(v * 10) / 10;

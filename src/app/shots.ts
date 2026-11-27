@@ -21,6 +21,8 @@ export const SHOT_NAMES = [
   "sea",
   "wall",
   "third-person",
+  "npc-library",
+  "npc-lounge",
   "avatar-pose-write",
   "avatar-pose-window",
   "avatar-pose-armchair",
@@ -130,6 +132,18 @@ export function shotPose(name: ShotName, layout: Layout, wallNav: Nav): Pose {
       const s = layout.spots.find((p) => p.id === "wall")!;
       const wallX = layout.walls.find((w) => w.id === "lounge-e")!.at; // 墙中心线；机位站在离墙 3.5 m 处
       return { pos: { x: wallX - 3.5, y: 1.4, z: s.stand.z }, target: { x: wallX, y: 1.4, z: s.stand.z } };
+    }
+    case "npc-library": {
+      // M4 批次 C：站在图书馆东南角朝西偏北看：窗边 6 号、长桌 B 北侧中间、长桌 A 南侧东头三个写字的 NPC 和他们的气泡（actors/npc.ts 的 NPC_START）
+      const a = seatById("tblA-s-3");
+      const w = seatById("win-6");
+      return { pos: { x: 13.3, y: 2.0, z: 5.2 }, target: { x: (a.pos.x + w.pos.x) / 2, y: 0.7, z: (a.pos.z + w.pos.z) / 2 - 0.9 } };
+    }
+    case "npc-lounge": {
+      // 站在休息室南边、玻璃门里面朝北看：懒人沙发 1 号上窝着的 NPC（近）和沙发 A 上靠着的 NPC（远），两个都面朝镜头
+      const bean = seatById("bean-1");
+      const sofa = seatById("sofaA-1");
+      return { pos: { x: 17.3, y: 1.65, z: 5.9 }, target: { x: (bean.pos.x + sofa.pos.x) / 2, y: 0.6, z: (bean.pos.z + sofa.pos.z) / 2 } };
     }
     case "third-person": {
       const { pos, yaw } = layout.spawn;

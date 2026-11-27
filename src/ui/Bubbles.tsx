@@ -36,15 +36,37 @@ export function mountBubbles(root: HTMLElement): BubbleLayer {
   const texts = new Map<string, Item>();
   const places = new Map<string, BubblePlace>();
   const draw = () => render(<Bubbles items={[...texts]} />, root);
-  const element = (id: string) => root.querySelector<HTMLElement>(`[data-bubble="${CSS.escape(id)}"]`);
+  // 元素按 id 缓存（每帧摆位置时不再查 DOM）；每次重画后清空
+  const els = new Map<string, HTMLElement | null>();
+  const element = (id: string) => {
+    let el = els.get(id);
+    if (el === undefined || (el && !el.isConnected)) {
+      el = root.querySelector<HTMLElement>(`[data-bubble="${CSS.escape(id)}"]`);
+      els.set(id, el);
+    }
+    return el;
+  };
+  /** 上一次写进 DOM 的位置（没变就不再写：NPC 的气泡每帧都摆，坐着不动的人不必每帧改 style）。 */
+  const written = new Map<string, BubblePlace>();
   const apply = (id: string) => {
     const el = element(id);
     const p = places.get(id);
     if (!el) return;
-    if (!p || !p.visible) {
+    let w = written.get(id);
+    if (!w) {
+      w = { visible: false, x: NaN, y: NaN };
+      written.set(id, w);
       el.style.visibility = "hidden";
+    }
+    if (!p || !p.visible) {
+      if (w.visible) el.style.visibility = "hidden";
+      w.visible = false;
       return;
     }
+    if (w.visible && w.x === p.x && w.y === p.y) return;
+    w.visible = true;
+    w.x = p.x;
+    w.y = p.y;
     el.style.visibility = "visible";
     // 元素的左上角在 (0, 0)；平移到锚点，再让"底边中点下面的尖角"对准它（--bubble-tail 是尖角伸出底边的长度，见 style.css）
     el.style.transform = `translate(${p.x}px, ${p.y}px) translate(-50%, calc(-100% - var(--bubble-tail)))`;
@@ -53,6 +75,8 @@ export function mountBubbles(root: HTMLElement): BubbleLayer {
   return {
     setBubble(id, text, title = null) {
       const shown = text === null ? "" : clipBubbleText(text);
+      written.delete(id); // 重画之后元素可能是新的
+      els.clear();
       if (shown === "") {
         texts.delete(id);
         places.delete(id);
@@ -64,7 +88,13 @@ export function mountBubbles(root: HTMLElement): BubbleLayer {
     },
     place(id, where) {
       if (!texts.has(id)) return;
-      places.set(id, where);
+      // 拷值存下（调用方每帧复用同一个对象）
+      const p = places.get(id);
+      if (p) {
+        p.visible = where.visible;
+        p.x = where.x;
+        p.y = where.y;
+      } else places.set(id, { visible: where.visible, x: where.x, y: where.y });
       apply(id);
     },
     ids: () => [...texts.keys()],

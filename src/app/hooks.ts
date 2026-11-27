@@ -147,8 +147,8 @@ export type HookContext = {
   store: Store<UiState>;
   /** 头顶气泡：set = setBubble(avatarId, text | null)；place = 按当前相机把每个气泡摆到位；state = 现在的文字和位置。 */
   bubbles: { set(avatarId: string, text: string | null): void; place(): void; state(avatarId: string): { text: string; title: string | null; visible: boolean; x: number; y: number } | null };
-  /** __shot 冻结画面时调（M4：拿掉玩法驱动的头顶气泡——名字是随机的，截图要确定）。 */
-  onFreeze?(): void;
+  /** __shot 冻结画面时调（M4：拿掉玩法驱动的头顶气泡——名字是随机的，截图要确定；批次 C：NPC 回到开局、定在代表帧）。name = 机位名。 */
+  onFreeze?(name: string): void;
   assets: { loaded: boolean; ids: string[]; covered: string[]; graybox: string[] };
 };
 
@@ -215,7 +215,7 @@ export function installHooks(ctx: HookContext): () => void {
     ctx.stage?.show(posing ? POSE_SHOTS[name].figures : null);
     ctx.applyPose(pose);
     ctx.outdoor.update(STILL_T); // 云冻结在固定时刻：截图和确定性检查都依赖它
-    ctx.onFreeze?.();
+    ctx.onFreeze?.(name);
     ctx.render();
     ctx.bubbles.place(); // 气泡（DOM）跟着冻结后的相机和小人摆一次：位置只由它们决定
     return true;

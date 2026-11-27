@@ -1,5 +1,5 @@
 import { DIMS, LAYOUT, forward, seatById } from "../layout";
-import { buildNav } from "../nav/nav";
+import { buildNav, findPath } from "../nav/nav";
 import { PlayerController, type Phase } from "../player/controller";
 import { CameraRig } from "../camera/rig";
 import { type Pose } from "../camera/math";
@@ -26,11 +26,15 @@ import { createStore, type UiState } from "./store";
 import { clock } from "./clock";
 import { runEnterHooks } from "./enter";
 import { FocusFlow, PLAYER_ID, type FlowView } from "./focus";
-import { createSeatTable, PLAYER_HOLD_MS } from "../actors/seats";
+import { createSeatTable, PLAYER_CLAIM_MS, PLAYER_HOLD_MS } from "../actors/seats";
+import { createNpcSim, type NpcSim } from "../actors/npc";
+import { wallBetween } from "../actors/sight";
+import { generateNpcProfiles } from "../game/npcs";
 import { localCalendar } from "../game/calendar";
 import { createSaveWriter, loadSave, type StorageLike } from "../game/save";
 import { recoverOnLoad } from "../game/timer";
 import { isUiShotName, uiShotSpec } from "./uiShots";
+import { isPoseShot, isShotName } from "./shots";
 
 let resolveReady!: () => void;
 let rejectReady!: (e: unknown) => void;
@@ -104,8 +108,11 @@ async function boot(): Promise<App> {
     volatile: loaded.volatile,
     playerName: save0.profile.name,
     still: false,
+    hoverTaken: false,
     ...EMPTY_VIEW,
   });
+  // 语言变了（批次 D 的设置）：NPC 的名字和专注内容跟着变。场景建好之前是空实现
+  let onLangChange = () => {};
   const offLang = (() => {
     document.documentElement.lang = store.get().lang;
     let lang = store.get().lang;
@@ -113,6 +120,7 @@ async function boot(): Promise<App> {
       if (s.lang !== lang) {
         lang = s.lang;
         document.documentElement.lang = lang;
+        onLangChange();
       }
     });
   })();
@@ -136,7 +144,7 @@ async function boot(): Promise<App> {
   // ?look=<发型>.<发色>.<肤色>.<上衣>.<裤子>[.<配饰首字母>]：玩家的外观（调试；不给就用存档里的）。?bubble=<文字>：给玩家头顶挂一个固定的气泡（调试；这时玩法不再改玩家的气泡）
   const pose = params.get("pose");
   const progress: Record<LoadKind, number> = { furniture: 0, avatar: 0 };
-  const { renderer, scene, camera, lights, shell, architecture, graybox, avatar, stage, ring, ref, outdoor, batch, assetsLoaded, library, assetIds, coveredIds, grayboxIds } = await buildScene(canvas, {
+  const { renderer, scene, camera, lights, shell, architecture, graybox, avatar, stage, crowd, ring, ref, outdoor, batch, assetsLoaded, library, assetIds, coveredIds, grayboxIds } = await buildScene(canvas, {
     refMode,
     forceAssetFail: params.get("assets") === "fail",
     forceAvatarFail: params.get("avatar") === "fail",
@@ -162,6 +170,11 @@ async function boot(): Promise<App> {
   const props = createSeatProps(library, LAYOUT);
   scene.add(props.group);
   const offSeats = seats.subscribe(() => props.show(seats.all(clock.now()).filter((h) => h.state === "reserved").map((h) => h.seatId)));
+  // NPC（M4 批次 C；规格 6.3）：模拟器是纯逻辑（actors/npc.ts），和玩家共用座位表和寻路网格；角色池（avatar/crowd.ts）只消费它的 Actor 列表。
+  // 参考模式没有 NPC。降级路径（模型没加载出来）上 NPC 是淡紫色的占位小人，照样占座、走动。
+  const npcs: NpcSim | null = crowd
+    ? createNpcSim({ profiles: generateNpcProfiles(), layout: LAYOUT, seats, path: (a, b) => findPath(nav, a, b), now: clock.now(), lang: store.get().lang })
+    : null;
 
   const input = new Input(window, canvas);
   input.blocked = () => !store.get().entered || store.get().panel !== null;
@@ -216,14 +229,22 @@ async function boot(): Promise<App> {
   input.onHoverEnd = () => {
     hover.active = false;
   };
+  /** 玩家点了座位、正走过去（座位表里有他的 claim）。 */
+  let playerClaim = false;
   input.onClick = (x, y) => {
     if (sim.frozen || input.blocked()) return;
     const p = pickAt(x, y);
     if (!p) return;
     // 别人坐着或保留着的座位不能坐（批次 C 的 NPC 往同一张座位表里登记）
+    // 点了的座位"前往中"（claim）：走过去的路上 NPC 不会再选它；到了 → 坐下（流程里 seats.sit），放弃 → 释放（step 里）
     if (p.kind === "seat") {
-      if (seats.canTake(p.seatId, PLAYER_ID, clock.now())) player.sitAt(p.seatId);
-    } else player.walkTo(p.point);
+      const now = clock.now();
+      if (seats.canTake(p.seatId, PLAYER_ID, now) && player.sitAt(p.seatId)) playerClaim = seats.claim(p.seatId, PLAYER_ID, now, PLAYER_CLAIM_MS);
+    } else {
+      seats.unclaim(PLAYER_ID);
+      playerClaim = false;
+      player.walkTo(p.point);
+    }
   };
   input.onDrag = (dx, dy) => {
     if (!sim.frozen) rig.drag(dx, dy);
@@ -249,21 +270,67 @@ async function boot(): Promise<App> {
   const bubbles = mountBubbles(bubbleRoot);
   const anchorAt = new THREE.Vector3();
   const anchors = new Map<string, (out: THREE.Vector3) => THREE.Vector3 | null>([[PLAYER_ID, (out) => (avatar.group.visible ? avatar.headTop(BUBBLE.lift, out) : null)]]);
-  const viewProjection = new THREE.Matrix4();
-  /** 把每个气泡摆到它的角色头顶（相机和角色这一帧的位置都定了之后调）。 */
-  const placeBubbles = () => {
-    const ids = bubbles.ids();
-    if (ids.length === 0) return;
-    viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    for (const id of ids) {
-      const at = anchors.get(id)?.(anchorAt) ?? null;
-      bubbles.place(id, at ? placeBubble(at, viewProjection.elements, camera.position, rect) : { visible: false, x: 0, y: 0 });
+  // NPC 的气泡（计划 C4）：15 m 外不显示（placeBubble）；镜头和 NPC 之间隔着墙的实心段不显示（actors/sight.ts：门洞和窗看得穿）；
+  // 同时最多 NPC_BUBBLES_MAX 个（取离镜头最近的）。可见与否每帧在 placeBubbles 里算一次（不分配：预先开好的数组和对象）。
+  const NPC_BUBBLES_MAX = 6;
+  const npcShown = new Map<string, boolean>();
+  const npcOrder: number[] = [];
+  const npcDist: number[] = [];
+  const camXZ = { x: 0, z: 0 };
+  if (npcs) {
+    for (const a of npcs.actors) {
+      const id = a.id;
+      npcShown.set(id, false);
+      anchors.set(id, (out) => (npcShown.get(id) && crowd!.group.visible ? crowd!.headTop(id, BUBBLE.lift, out) : null));
     }
+  }
+  const cullNpcBubbles = () => {
+    if (!npcs) return;
+    const list = npcs.actors;
+    camXZ.x = camera.position.x;
+    camXZ.z = camera.position.z;
+    npcOrder.length = 0;
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i]!;
+      const d = Math.hypot(a.pos.x - camXZ.x, a.pos.z - camXZ.z);
+      npcDist[i] = d;
+      npcShown.set(a.id, false);
+      if (d <= BUBBLE.maxDistance && !wallBetween(LAYOUT.walls, camXZ, a.pos)) npcOrder.push(i);
+    }
+    // 按距离排（插入排序：最多十几个，不调 Array.sort——它会开临时数组）
+    for (let k = 1; k < npcOrder.length; k++) {
+      const v = npcOrder[k]!;
+      let j = k - 1;
+      while (j >= 0 && npcDist[npcOrder[j]!]! > npcDist[v]!) {
+        npcOrder[j + 1] = npcOrder[j]!;
+        j--;
+      }
+      npcOrder[j + 1] = v;
+    }
+    for (let k = 0; k < npcOrder.length && k < NPC_BUBBLES_MAX; k++) npcShown.set(list[npcOrder[k]!]!.id, true);
+  };
+  const viewProjection = new THREE.Matrix4();
+  const bubblePlace = { visible: false, x: 0, y: 0 };
+  /** 把每个气泡摆到它的角色头顶（相机和角色这一帧的位置都定了之后调）。没挂气泡的角色 bubbles.place 什么都不做。 */
+  const placeOne = (anchor: (out: THREE.Vector3) => THREE.Vector3 | null, id: string) => {
+    const at = anchor(anchorAt);
+    if (at) placeBubble(at, viewProjection.elements, camera.position, rect, BUBBLE.maxDistance, bubblePlace);
+    else bubblePlace.visible = false;
+    bubbles.place(id, bubblePlace);
+  };
+  const placeBubbles = () => {
+    viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    cullNpcBubbles();
+    anchors.forEach(placeOne); // forEach + 预先定义的回调：每帧不分配
   };
   /** 给一个角色挂上 / 换掉 / 拿掉（null）头顶的气泡。 */
   const setBubble = (avatarId: string, text: string | null, title?: string | null) => {
     bubbles.setBubble(avatarId, text, title);
     placeBubbles();
+  };
+  onLangChange = () => {
+    npcs?.setLang(store.get().lang);
+    updateNpcBubbles();
   };
   const debugBubble = params.get("bubble");
   if (debugBubble && !refMode) bubbles.setBubble(PLAYER_ID, debugBubble);
@@ -280,6 +347,24 @@ async function boot(): Promise<App> {
     setBubble(PLAYER_ID, line, name);
   };
 
+  // NPC 的气泡文字（和玩家同样的格式：名字 + 状态行）。只在 sync 里（约每秒一次）、NPC 换阶段时和截图冻结时改，不每帧改 DOM。
+  const npcBubbleText = new Map<string, string>();
+  const updateNpcBubbles = () => {
+    if (!npcs) return;
+    const lang = store.get().lang;
+    const now = clock.now();
+    let changed = false;
+    for (const a of npcs.actors) {
+      const line = a.status === "focus" && a.focusStartMs !== null ? focusLine(a.focusText, now - a.focusStartMs, t(lang, "focusing")) : restLine(t(lang, "resting"));
+      const key = `${a.name}\n${line}`;
+      if (npcBubbleText.get(a.id) === key) continue;
+      npcBubbleText.set(a.id, key);
+      bubbles.setBubble(a.id, line, a.name);
+      changed = true;
+    }
+    if (changed) placeBubbles();
+  };
+
   // 界面截图机位（uiShots.ts）：一旦用过，玩法不再往 store 里写（界面停在假数据上）
   let uiShotMode = false;
   /** 专注流程 → store 和玩家的气泡。流程每次变化、每次 tick 都调。 */
@@ -287,10 +372,13 @@ async function boot(): Promise<App> {
     if (uiShotMode) return;
     store.set({ ...flow.view(), nowMs: clock.now(), volatile: loaded.volatile || writer.failed, playerName: flow.save.profile.name });
     updatePlayerBubble();
+    if (!sim.frozen) updateNpcBubbles();
   };
   const offFlow = flow.onChange(sync);
   const tick = () => {
     if (sim.frozen || uiShotMode) return;
+    // NPC 先按新的"现在"结算（钩子快进了时钟时它们先回到座位、续上保留），再让流程 tick（其中有占座到期的清理）
+    npcs?.update(clock.now(), 0);
     flow.tick();
     sync();
   };
@@ -343,12 +431,15 @@ async function boot(): Promise<App> {
   let hoverSeat: string | null = null;
   const updateHover = () => {
     let overSeat = false;
+    let taken = false;
     if (hover.active && !sim.frozen && canChooseSeat()) {
       if (hoverTick++ % HOVER_EVERY === 0) {
         const p = pickAt(hover.x, hover.y);
         hoverSeat = p?.kind === "seat" ? p.seatId : null;
       }
-      if (hoverSeat) {
+      // 别人坐着、保留着或正走过去的座位：提示"有人"，没有圈、光标不变手型（点了也不入座，见 onClick）
+      if (hoverSeat && !seats.canTake(hoverSeat, PLAYER_ID, clock.now())) taken = true;
+      else if (hoverSeat) {
         overSeat = true;
         const at = hoverRingAnchor(seatById(hoverSeat));
         ring.position.set(at.x, HOVER_RING_Y, at.z);
@@ -359,7 +450,7 @@ async function boot(): Promise<App> {
     }
     ring.visible = overSeat;
     canvas.style.cursor = overSeat ? "pointer" : "default";
-    store.set({ hover: overSeat });
+    store.set({ hover: overSeat, hoverTaken: taken });
   };
 
   let prevPhase: Phase = player.state.phase;
@@ -377,6 +468,15 @@ async function boot(): Promise<App> {
       prevPhase = phase;
     }
     flow.observe(); // 坐下了 → 专注卡片；起身离开学习座位 → 占座（流程变化时它自己通知 sync）
+    // 点了座位又放弃了（键盘取消了寻路）：放开"前往中"
+    if (playerClaim && phase !== "path") {
+      playerClaim = false;
+      if (phase === "free") seats.unclaim(PLAYER_ID); // 坐下的那一刻流程里的 seats.sit 已经把它变成"坐着"
+    }
+    if (npcs && crowd) {
+      if (npcs.update(clock.now(), dt)) updateNpcBubbles();
+      crowd.sync(npcs.actors, dt);
+    }
     updateHover();
     const y = eyeY();
     const cam = rig.update(dt, { pos: player.state.pos, eyeY: y }, wallNav);
@@ -429,11 +529,19 @@ async function boot(): Promise<App> {
     store,
     bubbles: { set: setBubble, place: placeBubbles, state: (id) => bubbles.state(id) },
     assets: { loaded: assetsLoaded, ids: assetIds, covered: coveredIds, graybox: grayboxIds },
-    onFreeze: () => {
+    onFreeze: (name) => {
       // 冻结的截图里不放玩法驱动的气泡（名字是随机生成的）；调试气泡 ?bubble= 照旧
       if (!debugBubble && playerBubble) {
         bubbles.setBubble(PLAYER_ID, null);
         playerBubble = "";
+      }
+      // NPC（计划 C5）：回到开局（同一个种子 → 同样的座位、同样的"已经专注了多久"，与此刻的时间无关），每个人定在自己片段的代表帧。
+      // 帧哈希因此是确定的：同一页隔 400 ms、全新的页面上跑了 1.5 s 再冻结，都是同一幅画面。avatar-pose-* 机位里 NPC 隐藏（那里只看摆好的小人）。
+      if (npcs && crowd) {
+        npcs.reset(clock.now());
+        crowd.group.visible = !(isShotName(name) && isPoseShot(name));
+        crowd.freeze(npcs.actors);
+        updateNpcBubbles();
       }
     },
   });
@@ -454,6 +562,8 @@ async function boot(): Promise<App> {
     writeFailed: () => writer.failed,
     tick,
     perf: () => ({ renders, capped: focusCapped() }),
+    npcs: () => npcs?.info().map((n, i) => ({ ...n, name: npcs.actors[i]!.name, focusText: npcs.actors[i]!.focusText, focusStartMs: npcs.actors[i]!.focusStartMs })) ?? [],
+    crowd: () => crowd?.info() ?? [],
     uiShot,
   });
 
