@@ -12,8 +12,9 @@ import { type Lang } from "../i18n/strings";
 import { NAME_ADJECTIVES, NAME_NOUNS, type NameParts, nameOf } from "./names";
 import { createRng, shuffled } from "./rng";
 
-export const NPC_COUNT = 12;
-export const NPC_COUNT_MIN = 10;
+// 项目所有者 2026-11-26：6 个就够了（规格原来是 12 个，10–14 可调）。外观表仍留 14 套，最多可调到 NPC_COUNT_MAX。
+export const NPC_COUNT = 6;
+export const NPC_COUNT_MIN = 4;
 export const NPC_COUNT_MAX = 14;
 /** 默认种子（截图和正式运行都用它）。 */
 export const NPC_SEED = 20261126;

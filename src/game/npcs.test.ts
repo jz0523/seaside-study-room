@@ -5,12 +5,12 @@ import { TASK_TEXT_MAX } from "./save";
 import { graphemeCount } from "./text";
 
 describe("NPC profiles (for batch C)", () => {
-  it("12 by default, reproducible from the seed, different with another seed", () => {
+  it("6 by default, reproducible from the seed, different with another seed", () => {
     const a = generateNpcProfiles(5);
     expect(a.length).toBe(NPC_COUNT);
     expect(generateNpcProfiles(5)).toEqual(a);
     expect(generateNpcProfiles(6).map((p) => npcName(p, "en"))).not.toEqual(a.map((p) => npcName(p, "en")));
-    expect(a.map((p) => p.id)).toEqual(Array.from({ length: 12 }, (_, i) => `npc-${i}`));
+    expect(a.map((p) => p.id)).toEqual(Array.from({ length: 6 }, (_, i) => `npc-${i}`));
     expect(generateNpcProfiles(5, 99).length).toBe(NPC_COUNT_MAX);
     expect(generateNpcProfiles(5, 10).length).toBe(10);
   });
