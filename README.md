@@ -1,5 +1,7 @@
 <div align="center">
 
+![Seaside Study Room](docs/cover.jpg)
+
 # Seaside Study Room · 海景自习室
 
 **A cozy, watercolour-storybook study room by the sea — in your browser.**
@@ -7,9 +9,11 @@
 Pick a seat by the window, write down what you're focusing on, and study to the sound of waves<br>
 while a few classmates quietly do the same.
 
-![Sitting at the window seat, looking out at the sea](docs/screenshots/hero.jpg)
-
 three.js · Preact · TypeScript · Vite · Blender (scripted, headless)
+
+<sub>Above: cover art. Below: the game itself — the view from a window seat, rendered live in the browser.</sub>
+
+![In the game: sitting at the window seat, looking out at the sea](docs/screenshots/hero.jpg)
 
 </div>
 
