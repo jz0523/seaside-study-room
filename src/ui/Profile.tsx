@@ -5,7 +5,8 @@ import { AVATAR_PALETTE } from "../env/palette";
 import { localCalendar } from "../game/calendar";
 import { focusStats, heatmap } from "../game/checkin";
 import { type SettingsPatch } from "../game/profile";
-import { NAME_MAX, POMODORO_MODES, type PomodoroMode, type Save } from "../game/save";
+import { NAME_MAX, POMODORO_MODES, QUALITY_SETTINGS, type PomodoroMode, type QualitySetting, type Save } from "../game/save";
+import { QUALITY, type QualityTier } from "../app/quality";
 import { completedByDay, inProgressTasks } from "../game/tasks";
 import { addDays } from "../game/calendar";
 import { graphemeCount, normalizeLine } from "../game/text";
@@ -36,6 +37,9 @@ const hex = (n: number) => `#${n.toString(16).padStart(6, "0")}`;
 const HAIR_KEYS: Record<(typeof HAIR_STYLES)[number], StringKey> = { short: "hairShort", bob: "hairBob", twinTails: "hairTwinTails", ponytail: "hairPonytail", curly: "hairCurly", long: "hairLong" };
 const ACC_KEYS: Record<Accessory, StringKey> = { glasses: "accGlasses", headphones: "accHeadphones", beanie: "accBeanie" };
 const POMO_LABEL: Record<PomodoroMode, string | null> = { off: null, "25/5": "25 / 5", "50/10": "50 / 10" };
+const QUALITY_LABEL: Record<QualitySetting, StringKey> = { auto: "qualityAuto", high: "qualityHigh", medium: "qualityMedium", low: "qualityLow" };
+/** 现在用的画质档（设置为"自动"时会变）和内部渲染的像素占屏幕原生像素的比例。 */
+export type QualityNow = { tier: QualityTier; scale: number };
 
 /**
  * 我的主页（规格 3.6）：盖在 3D 画面上的大面板，两栏。
@@ -44,7 +48,23 @@ const POMO_LABEL: Record<PomodoroMode, string | null> = { off: null, "25/5": "25
  *   右栏两个标签页："记录"（今日 / 本周 / 累计 / 连续打卡、学习日历、进行中、完成记录）和"设置"（语言、番茄钟、专注时帧率、三个音量）。
  * 面板打开时 3D 画面不接收点击（遮罩）和键盘（main.ts 的 Input.blocked）。
  */
-export function Profile({ lang, save, nowMs, tab: initialTab, preview, actions: a }: { lang: Lang; save: Save; nowMs: number; tab: ProfileTab; preview: PreviewFactory | null; actions: ProfileActions }) {
+export function Profile({
+  lang,
+  save,
+  nowMs,
+  tab: initialTab,
+  preview,
+  quality,
+  actions: a,
+}: {
+  lang: Lang;
+  save: Save;
+  nowMs: number;
+  tab: ProfileTab;
+  preview: PreviewFactory | null;
+  quality: QualityNow;
+  actions: ProfileActions;
+}) {
   const tr = translator(lang);
   const [tab, setTab] = useState<ProfileTab>(initialTab);
   return (
@@ -64,7 +84,7 @@ export function Profile({ lang, save, nowMs, tab: initialTab, preview, actions: 
             ))}
           </div>
           <div class="pf-scroll" role="tabpanel">
-            {tab === "records" ? <Records lang={lang} save={save} nowMs={nowMs} actions={a} /> : <Settings lang={lang} save={save} onLang={a.onLang} onSettings={a.onSettings} />}
+            {tab === "records" ? <Records lang={lang} save={save} nowMs={nowMs} actions={a} /> : <Settings lang={lang} save={save} quality={quality} onLang={a.onLang} onSettings={a.onSettings} />}
           </div>
         </section>
       </div>
@@ -346,7 +366,7 @@ function Segmented<T extends string | number>({ label, value, options, onPick, t
   );
 }
 
-function Settings({ lang, save, onLang, onSettings }: { lang: Lang; save: Save; onLang(l: Lang): void; onSettings(p: SettingsPatch): void }) {
+function Settings({ lang, save, quality, onLang, onSettings }: { lang: Lang; save: Save; quality: QualityNow; onLang(l: Lang): void; onSettings(p: SettingsPatch): void }) {
   const tr = translator(lang);
   const s = save.settings;
   const vols: Array<["music" | "waves" | "rain", StringKey]> = [
@@ -389,11 +409,17 @@ function Settings({ lang, save, onLang, onSettings }: { lang: Lang; save: Save; 
           onPick={(v) => onSettings({ focusFps: v as 30 | 60 })}
         />
       </div>
-      <div class="set-block">
+      <div class="set-row">
+        {/* 画质（M5 批次 B）：现在用的档和它改了什么（app/quality.ts 的档对象：分辨率比例、远处 NPC 的描边和动画） */}
         <span class="set-label">
-          {tr("setVolume")}
-          <small>{tr("setVolumeSoon")}</small>
+          {tr("setQuality")}
+          <small data-testid="quality-now">{fill(tr(s.quality === "auto" ? "qualityNowAuto" : "qualityNow"), { tier: tr(QUALITY_LABEL[quality.tier]), n: Math.round(quality.scale * 100) })}</small>
+          {QUALITY[quality.tier].npcOutlineM < Infinity && <small>{tr("qualityFarNpc")}</small>}
         </span>
+        <Segmented label={tr("setQuality")} testid="set-quality" value={s.quality} options={QUALITY_SETTINGS.map((q) => ({ v: q, text: tr(QUALITY_LABEL[q]) }))} onPick={(q) => onSettings({ quality: q })} />
+      </div>
+      <div class="set-block">
+        <span class="set-label">{tr("setVolume")}</span>
         {vols.map(([k, label]) => (
           <label key={k} class="vol">
             <span>{tr(label)}</span>

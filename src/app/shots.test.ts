@@ -91,6 +91,25 @@ test("the lounge-tea shot stands on walkable floor in the middle of the lounge a
     expect(Math.abs(n.x), `${what} x`).toBeLessThan(0.95);
     expect(Math.abs(n.y), `${what} y`).toBeLessThan(0.95);
   }
+  // 整个茶水台（两头的台面角）都在画面里
+  const tea = LAYOUT.obstacles.find((q) => q.id === "tea-counter")!;
+  for (const x of [tea.rect.x0, tea.rect.x1]) {
+    const n = projectToFrame(p, { x, y: tea.height, z: tea.rect.z1 });
+    expect(Math.abs(n.x), `tea counter end at x ${x}`).toBeLessThan(0.95);
+  }
+});
+
+test("no shot camera stands right next to an NPC of the opening (M5 final: lounge-tea had a face 0.3 m from the lens)", () => {
+  const seats = createSeatTable((id) => seatById(id).kind === "study");
+  const nav = buildNav(LAYOUT);
+  const sim = createNpcSim({ profiles: generateNpcProfiles(), layout: LAYOUT, seats, path: (a, b) => findPath(nav, a, b), now: Date.UTC(2026, 10, 26, 6), lang: "zh" });
+  for (const name of ["lounge-tea", "lounge-window", "npc-lounge", "npc-library", "library-overview", "terrace", "wall", "bookshelf", "reading-corner"] as const) {
+    const p = shotPose(name, LAYOUT, wallNav);
+    for (const a of sim.actors) {
+      const d = Math.hypot(a.pos.x - p.pos.x, a.pos.z - p.pos.z);
+      expect(d, `${name} is ${d.toFixed(2)} m from ${a.id} (${a.seatId ?? "standing"})`).toBeGreaterThanOrEqual(1.2);
+    }
+  }
 });
 
 test("the sea shot stands on the terrace centre line, inside the rail, and looks due south at the water", () => {
@@ -139,10 +158,14 @@ test("the NPC shots frame the NPCs of the opening (actors/npc.ts NPC_START)", ()
     expect(inFrame(lib, s.pos.x, 1.2, s.pos.z), id).toBe(true);
   }
   const lounge = shotPose("npc-lounge", LAYOUT, wallNav);
-  for (const id of ["bean-1", "sofaA-1"]) {
+  for (const id of ["bean-2", "sofaA-1"]) {
     const s = seatById(id);
     expect(inFrame(lounge, s.pos.x, 0.9, s.pos.z), id).toBe(true);
   }
+  // lounge-window 里也看得到一位休息的人（M5 最终验收换座位之后：懒人沙发 2 号）
+  const win = shotPose("lounge-window", LAYOUT, wallNav);
+  const bean = seatById("bean-2");
+  expect(inFrame(win, bean.pos.x, 0.9, bean.pos.z), "bean-2 in lounge-window").toBe(true);
 });
 
 test("the opening still has people studying in view: from the spawn (third-person) and in library-overview at least three writing NPCs' heads are in frame", () => {

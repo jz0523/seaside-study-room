@@ -4,7 +4,7 @@ import { seatById } from "../layout";
 import { type Save, type SaveWriter } from "../game/save";
 import { SHANGHAI, blankSave, sh } from "../game/testkit";
 import { type Phase } from "../player/controller";
-import { FocusFlow, PLAYER_ID } from "./focus";
+import { FROZEN_GAP_MS, FocusFlow, PLAYER_ID } from "./focus";
 
 const MIN = 60_000;
 
@@ -21,6 +21,7 @@ function fakeWriter() {
     },
     pending: false,
     failed: false,
+    lastText: null,
     dispose() {},
   };
   return { w, writer };
@@ -56,12 +57,19 @@ function fakePlayer() {
 
 function setup(save: Save = blankSave(), start = sh(2026, 11, 26, 9)) {
   let now = start;
+  // 真实墙钟（只用来发现页面被冻结过）：和游戏时钟分开走，go 只拨游戏时钟（像端到端测试的 __advanceClock）
+  let wall = 0;
   const player = fakePlayer();
   const seats = createSeatTable((id) => seatById(id).kind === "study");
   const { w, writer } = fakeWriter();
-  const flow = new FocusFlow(save, { now: () => now, cal: SHANGHAI, player, seats, isStudy: (id) => seatById(id).kind === "study", writer });
+  const flow = new FocusFlow(save, { now: () => now, wall: () => wall, cal: SHANGHAI, player, seats, isStudy: (id) => seatById(id).kind === "study", writer });
   const go = (ms: number) => {
     now += ms;
+  };
+  /** 游戏时钟和墙钟一起走（真实地过了这么久）。 */
+  const live = (ms: number) => {
+    now += ms;
+    wall += ms;
   };
   /** 走过去坐下（每一步都让流程看一眼控制器）。 */
   const sit = (id: string) => {
@@ -75,7 +83,7 @@ function setup(save: Save = blankSave(), start = sh(2026, 11, 26, 9)) {
     player.up();
     flow.observe();
   };
-  return { flow, player, seats, w, go, sit, finishStand, now: () => now };
+  return { flow, player, seats, w, go, live, sit, finishStand, now: () => now };
 }
 
 describe("focus flow: sit -> card -> focus -> rest", () => {
@@ -395,5 +403,107 @@ describe("focus flow: still there, pomodoro, heartbeat", () => {
     t.flow.flush();
     expect(t.w.last!.activeSession!.lastSeenMs).toBe(start + 19_000);
     expect(t.w.flushes).toBe(1);
+  });
+});
+
+describe("focus flow: the page comes back from the back/forward cache", () => {
+  it("pagehide beats to the moment of leaving; pageshow ends the session there (endReason close), the time away is not counted, the player stands", () => {
+    const t = setup();
+    t.sit("win-8");
+    expect(t.flow.start("背单词")).toBe(true);
+    const start = t.now();
+    t.go(20 * MIN);
+    t.flow.flush(); // pagehide
+    const left = t.now();
+    t.go(2 * 60 * MIN); // 离开两小时，再按"后退"回来
+    expect(t.flow.resumeAfterCache()).toBe(true);
+    const s = t.w.last!;
+    expect(s.activeSession).toBeNull();
+    const last = s.sessions.at(-1)!;
+    expect(last).toMatchObject({ startMs: start, endMs: left, endReason: "close" });
+    expect(s.tasks[0]!.totalSeconds).toBe(20 * 60);
+    expect(s.daily["2026-11-26"]!.focusSeconds).toBe(20 * 60);
+    expect(t.player.state.phase).toBe("standing");
+    expect(t.flow.view().panel).toBeNull();
+    t.finishStand();
+    expect(t.seats.reservedBy(PLAYER_ID, t.now())?.seatId).toBe("win-8"); // 学习座位照常保留
+  });
+
+  it("an open 'still there?' or card is closed; without an open session nothing happens", () => {
+    const t = setup();
+    expect(t.flow.resumeAfterCache()).toBe(false);
+    t.sit("win-8");
+    expect(t.flow.view().panel).toBe("card");
+    expect(t.flow.resumeAfterCache()).toBe(false); // 卡片开着、还没开始专注：没有段要结束，卡片留着
+    t.flow.skip();
+    t.go(3 * 60 * MIN);
+    t.flow.tick();
+    expect(t.flow.view().panel).toBe("stillThere");
+    t.flow.flush();
+    t.go(5 * MIN);
+    expect(t.flow.resumeAfterCache()).toBe(true);
+    expect(t.flow.view().panel).toBeNull();
+    expect(t.w.last!.sessions.at(-1)!.endReason).toBe("close");
+  });
+});
+
+describe("focus flow: fallback when the page was frozen (whatever order the events come in)", () => {
+  /** 专注 minutes 分钟，每秒 tick 一次（真实时间），然后 pagehide。返回开始和离开的时刻。 */
+  const focusThenLeave = (t: ReturnType<typeof setup>, minutes: number) => {
+    t.sit("win-8");
+    expect(t.flow.start("背单词")).toBe(true);
+    const start = t.now();
+    for (let i = 0; i < minutes * 60; i++) {
+      t.live(1000);
+      t.flow.tick();
+    }
+    t.flow.flush(); // pagehide
+    return { start, left: t.now() };
+  };
+
+  it("a tick after a long real-time gap (bfcache restored with visibilitychange before pageshow, sleep) ends the session at lastSeenMs", () => {
+    const t = setup();
+    const { start, left } = focusThenLeave(t, 20);
+    t.live(30 * MIN); // 冻结了 30 分钟
+    t.flow.tick(); // visibilitychange(visible) 先到：tick 先于 pageshow
+    const s = t.w.last!;
+    expect(s.activeSession).toBeNull();
+    expect(s.sessions.at(-1)).toMatchObject({ startMs: start, endMs: left, endReason: "close" });
+    expect(s.tasks[0]!.totalSeconds).toBe(20 * 60);
+    expect(t.player.state.phase).toBe("standing");
+    // 之后 pageshow 的 resumeAfterCache：没有段了，什么都不做
+    expect(t.flow.resumeAfterCache()).toBe(false);
+    expect(t.w.last!.sessions).toHaveLength(1);
+  });
+
+  it(`the threshold is ${FROZEN_GAP_MS / 1000} s of real time: a hidden tab throttled to one tick a minute keeps focusing`, () => {
+    expect(FROZEN_GAP_MS).toBe(8 * 15_000);
+    const t = setup();
+    focusThenLeave(t, 1);
+    for (let i = 0; i < 10; i++) {
+      t.live(61_000);
+      t.flow.tick();
+    }
+    expect(t.flow.focusing).toBe(true);
+    t.live(FROZEN_GAP_MS + 1);
+    t.flow.tick();
+    expect(t.flow.focusing).toBe(false);
+  });
+
+  it("jumping the game clock alone (the test hook) is not a freeze", () => {
+    const t = setup();
+    t.sit("win-8");
+    t.flow.start("");
+    t.go(2 * 60 * MIN);
+    t.flow.tick();
+    expect(t.flow.focusing).toBe(true);
+  });
+
+  it("a long gap without an open session does nothing", () => {
+    const t = setup();
+    t.flow.tick();
+    t.live(60 * MIN);
+    t.flow.tick();
+    expect(t.w.writes).toBe(0);
   });
 });

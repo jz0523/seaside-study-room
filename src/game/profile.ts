@@ -1,7 +1,7 @@
 /** 主页里改名字、外观、语言、设置（规格 3.6）。都返回新存档；值不合法时原样返回（或给出原因）。 */
 import { type AvatarSpec, validateLook } from "../avatar/looks";
 import { type Lang } from "../i18n/strings";
-import { type PomodoroMode, type Save, type Settings, NAME_MAX, POMODORO_MODES } from "./save";
+import { type PomodoroMode, type QualitySetting, type Save, type Settings, NAME_MAX, POMODORO_MODES, QUALITY_SETTINGS } from "./save";
 import { graphemeCount, normalizeLine } from "./text";
 
 export type NameResult = { ok: true; save: Save } | { ok: false; reason: "empty" | "tooLong" };
@@ -24,7 +24,7 @@ export function setLang(save: Save, lang: Lang): Save {
   return lang === save.profile.lang ? save : { ...save, profile: { ...save.profile, lang } };
 }
 
-export type SettingsPatch = { pomodoro?: PomodoroMode; focusFps?: 30 | 60; volumes?: Partial<Settings["volumes"]> };
+export type SettingsPatch = { pomodoro?: PomodoroMode; focusFps?: 30 | 60; volumes?: Partial<Settings["volumes"]>; quality?: QualitySetting };
 
 /** 改设置：不合法的项忽略；音量夹到 [0, 1]。 */
 export function setSettings(save: Save, patch: SettingsPatch): Save {
@@ -38,6 +38,7 @@ export function setSettings(save: Save, patch: SettingsPatch): Save {
       waves: vol(patch.volumes?.waves, s.volumes.waves),
       rain: vol(patch.volumes?.rain, s.volumes.rain),
     },
+    quality: patch.quality && QUALITY_SETTINGS.includes(patch.quality) ? patch.quality : s.quality,
   };
   return { ...save, settings: next };
 }

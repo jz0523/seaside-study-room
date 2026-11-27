@@ -74,15 +74,20 @@ export class CameraRig {
     return this.mode;
   }
 
-  /** dx, dy 是指针位移（像素）。第三人称是"绕着角色转"，第一人称是"抓着画面拖"。 */
+  /**
+   * dx, dy 是指针位移（像素，右、下为正）。两种视角都是"视线跟着鼠标走"：往右拖视线往右转，往下拖视线往下看。
+   * 符号：lookDir(yaw) 的水平分量是 (sin yaw, cos yaw)，three.js 相机的屏幕右方是 视线 × 上 = (-cos yaw, 0, sin yaw)
+   * = lookDir(yaw - π/2)，所以"往右转"是 yaw 减小；pitch 向上为正，"往下看"是 pitch 减小。
+   * 第三人称是绕着角色转（相机在视线反方向上），同样的符号也让视线往右 / 往下。
+   */
   drag(dx: number, dy: number): void {
     if (this.mode === "third") {
       this.yaw -= dx * DRAG;
       this.pitch = clamp(this.pitch - dy * DRAG, ...THIRD_PITCH);
       return;
     }
-    this.yaw += dx * DRAG;
-    this.pitch = clamp(this.pitch + dy * DRAG, ...FIRST_PITCH);
+    this.yaw -= dx * DRAG;
+    this.pitch = clamp(this.pitch - dy * DRAG, ...FIRST_PITCH);
     if (this.seatYaw !== null) {
       const c = clampSeatedLook(this.yaw, this.pitch, this.seatYaw);
       this.yaw = c.yaw;

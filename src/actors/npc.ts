@@ -53,8 +53,10 @@ export const TEA = "tea";
 
 /**
  * 开局：第 i 个 NPC 的学习座位，和它一开始在哪休息（不写 = 坐在学习座位上专注；"tea" = 茶水台；否则是休息位 id）。
- * 前 6 个（NPC_COUNT = 6）：4 个专注，长桌 B 的南北两侧（北侧中间、南侧东头）和窗边 6、8 号；2 个在休息室（沙发 A 和懒人沙发 1 号；
+ * 前 6 个（NPC_COUNT = 6）：4 个专注，长桌 B 的南北两侧（北侧中间、南侧东头）和窗边 6、8 号；2 个在休息室（沙发 A 和懒人沙发 2 号；
  * 茶水台开局空着——站在那儿的人正挡在 lounge-window 机位的镜头前），他们的学习座位（长桌 B 南侧西头、窗边 1 号）上摆着占座道具。
+ * 懒人沙发选 2 号（西边那只）不选 1 号（M5 最终验收）：1 号在 seated-sofa（坐 sofaA-2）视线正前方偏右 17°，那人的后脑和气泡正好挡住门洞里的海和帆船。
+ * 规则（npc.test.ts 有断言）：FIRST_PERSON_REST_SEATS 的眼点朝座位朝向看，水平 ±VIEW_CENTER_DEG 以内没有开局 NPC 的头。
  * 不占出生点正前方的窗边 3、4、5 号（玩家第一眼最想坐的地方；第三人称机位正对着它们）。
  * 长桌 A 开局没人（界面 critic 第 1 轮）：第一人称的演示座位 tblA-n-2（seated-longtable、ui-focus-hud / ui-still-there）就在长桌 A 上，
  * 原来坐在南侧东头（tblA-s-3）的人离那双眼睛 2.25 m、在视线左前方 32°，头挡住了左边约四分之一的窗景——"坐下能看到海"是卖点。
@@ -68,10 +70,10 @@ export const NPC_START: readonly { seat: string; rest?: string }[] = [
   { seat: "win-6" },
   { seat: "win-8" },
   { seat: "tblB-s-1", rest: "sofaA-1" },
-  { seat: "win-1", rest: "bean-1" },
+  { seat: "win-1", rest: "bean-2" },
   { seat: "read-w" },
   { seat: "tblA-n-1" },
-  { seat: "win-7", rest: "bean-2" },
+  { seat: "win-7", rest: "sofaB-1" },
   { seat: "tblB-s-3" },
   { seat: "read-n" },
   { seat: "win-2", rest: "stool-2" },
@@ -84,6 +86,13 @@ export const NPC_START: readonly { seat: string; rest?: string }[] = [
  * seated-longtable / ui-focus-hud / ui-still-there 坐 tblA-n-2（app/shots.ts、app/uiShots.ts）。开局时它们的视线里不坐人（见 NPC_START）。
  */
 export const FIRST_PERSON_SEATS = ["win-4", "tblA-n-2"] as const;
+
+/**
+ * 休息位上的第一人称截图座位：seated-sofa 坐 sofaA-2（app/shots.ts）。坐在沙发上往外看，画面正中是门洞里的海和帆船：
+ * 开局时它朝向的水平 ±VIEW_CENTER_DEG 以内没有开局 NPC 的头（连头的大小一起算）。视野边上可以有人（休息室里看得到有人在休息）。
+ */
+export const FIRST_PERSON_REST_SEATS = ["sofaA-2"] as const;
+export const VIEW_CENTER_DEG = 15;
 
 export type NpcPhase = "focus" | "toBreak" | "break" | "toSeat";
 type Stop = { id: string; seat: Seat | null; at: Vec2; yaw: number };

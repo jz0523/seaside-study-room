@@ -1,7 +1,7 @@
 /*
  * 界面的画风（M4 计划第 0 节）：和场景一样暖、柔。奶油底（接近墙色 #faecd0）、暖棕字和细描边（接近描边色 #5c300c）、
  * 圆角 12–16 px、柔和阴影、海青色作强调色、珊瑚色作次强调；不要系统默认控件的样子，不要冷灰和纯黑。
- * 面板盖在 3D 画面上，背后的画面轻微压暗。中文用系统字体栈。界面颜色只写在这个文件里。
+ * 面板盖在 3D 画面上，背后的画面轻微压暗。中文用系统字体栈，英文用自托管的 Nunito（fonts.css）。界面颜色只写在这个文件里。
  */
 :root {
   --cream: #fff8ec;
@@ -21,6 +21,11 @@
   --dim: rgba(78, 50, 28, 0.24);
   --radius: 14px;
   --font: "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+}
+
+/* 英文界面：Nunito（fonts.css，自托管的 latin 子集）打头，后面接原来的系统字体栈（中文字符和缺字落到那里）。中文界面不变 */
+:root:lang(en) {
+  --font: "Nunito", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
 }
 
 html,
@@ -559,6 +564,30 @@ body {
   transition: width 0.25s ease-out;
 }
 
+/* ── WebGL 不可用时的说明页（M5 批次 C）：进入画面的同一张卡片，背后没有 3D 画面，所以底色自己铺满 ── */
+.webgl-notice {
+  background: radial-gradient(ellipse at 50% 45%, var(--cream) 0%, var(--cream-deep) 70%, #f0dcbe 100%);
+}
+
+.webgl-notice .entry-card {
+  width: min(420px, 100%);
+}
+
+.webgl-notice h2 {
+  margin: 0 0 10px;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--teal-deep);
+}
+
+.webgl-notice .webgl-body {
+  margin: 0 0 22px;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--ink-soft);
+  text-align: left;
+}
+
 #ui.boot-failed {
   pointer-events: auto;
   display: flex;
@@ -684,7 +713,8 @@ body {
 .bubble::after {
   content: "";
   position: absolute;
-  left: 50%;
+  /* M5：气泡被水平推回画面里时（Bubbles.tsx 的 dx），尖角反着偏开，仍然指着角色的头 */
+  left: calc(50% + var(--tail-dx, 0px));
   bottom: calc(var(--bubble-tail) * -1 + 2px);
   width: 10px;
   height: 10px;

@@ -6,7 +6,7 @@ import * as THREE from "three";
  * 2026-11-25 由 1.5 降到 1.25：项目所有者同意拿一点清晰度换帧数（画面略软；读数在 tools/gate.json 的 changelog）。
  */
 export const PIXEL_RATIO_CAP = 1.25;
-/** 实际用的像素比：设备像素比，不超过 PIXEL_RATIO_CAP。创建渲染器和窗口缩放时都用它。 */
+/** 创建渲染器时的像素比：设备像素比，不超过 PIXEL_RATIO_CAP（= 画质 high 档；之后由 app/quality.ts 的档决定，见 main.ts 的 resize）。 */
 export const pixelRatio = () => Math.min(window.devicePixelRatio, PIXEL_RATIO_CAP);
 
 export function createRenderer(canvas: HTMLCanvasElement): THREE.WebGLRenderer {

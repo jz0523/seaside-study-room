@@ -25,6 +25,13 @@ it("setLook validates the look; setLang ignores unknown languages", () => {
 it("setSettings applies legal values, ignores illegal ones and clamps volumes to 0–1", () => {
   const s = deepFreeze(blankSave());
   const n = setSettings(s, { pomodoro: "50/10", focusFps: 60, volumes: { music: 2, rain: -1 } });
-  expect(n.settings).toEqual({ pomodoro: "50/10", focusFps: 60, volumes: { music: 1, waves: s.settings.volumes.waves, rain: 0 } });
-  expect(setSettings(s, { pomodoro: "10/2" as "off", focusFps: 144 as 60, volumes: { waves: Number.NaN } }).settings).toEqual(s.settings);
+  expect(n.settings).toEqual({ pomodoro: "50/10", focusFps: 60, volumes: { music: 1, waves: s.settings.volumes.waves, rain: 0 }, quality: "auto" });
+  expect(setSettings(s, { pomodoro: "10/2" as "off", focusFps: 144 as 60, volumes: { waves: Number.NaN }, quality: "ultra" as "low" }).settings).toEqual(s.settings);
+});
+
+it("setSettings: the graphics quality is auto by default and takes auto / high / medium / low", () => {
+  const s = deepFreeze(blankSave());
+  expect(s.settings.quality).toBe("auto");
+  for (const q of ["high", "medium", "low", "auto"] as const) expect(setSettings(s, { quality: q }).settings.quality).toBe(q);
+  expect(setSettings(setSettings(s, { quality: "low" }), { pomodoro: "25/5" }).settings.quality).toBe("low");
 });

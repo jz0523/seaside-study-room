@@ -110,9 +110,11 @@ export function shotPose(name: ShotName, layout: Layout, wallNav: Nav): Pose {
       return { pos: { x: r.x0 + 0.8, y: 1.5, z: r.z0 + 0.8 }, target: { x: r.x0 + (r.x1 - r.x0) * 0.7, y: 0.9, z: r.z1 } };
     }
     case "lounge-tea": {
-      // 站在休息室中间偏南朝北偏西看：茶水台和它上方的搁板、靠北墙的沙发 A（茶几、落地灯）、靠西墙的沙发 B
+      // 站在休息室东南（吧台凳的西北、茶几的东南）朝西北看：整个茶水台和它上方的搁板、靠北墙的沙发 A（茶几、落地灯）、靠西墙的沙发 B。
+      // M5 最终验收：原来站在 (18.2, 4.9)，离懒人沙发 1 号上那人的脸约 0.3 m；现在离每个开局 NPC 都 ≥ 1.2 m（shots.test.ts），
+      // 沙发 A 上休息的那人在茶水台右边、不挡台面
       const tea = layout.obstacles.find((o) => o.id === "tea-counter")!;
-      return { pos: { x: 18.2, y: DIMS.eyeStand, z: 4.9 }, target: { x: (tea.rect.x0 + tea.rect.x1) / 2 + 0.5, y: 0.8, z: tea.rect.z0 } };
+      return { pos: { x: 19.9, y: DIMS.eyeStand, z: 4.4 }, target: { x: (tea.rect.x0 + tea.rect.x1) / 2 + 0.1, y: 0.8, z: tea.rect.z0 } };
     }
     case "terrace": {
       const r = room("terrace");
@@ -141,10 +143,11 @@ export function shotPose(name: ShotName, layout: Layout, wallNav: Nav): Pose {
       return { pos: { x: 13.3, y: 2.0, z: 5.2 }, target: { x: (a.pos.x + w.pos.x) / 2, y: 0.7, z: (a.pos.z + w.pos.z) / 2 - 0.9 } };
     }
     case "npc-lounge": {
-      // 站在休息室南边、玻璃门里面朝北看：懒人沙发 1 号上窝着的 NPC（近）和沙发 A 上靠着的 NPC（远），两个都面朝镜头
-      const bean = seatById("bean-1");
+      // 站在休息室南边、玻璃门里面朝北偏西看：懒人沙发 2 号上窝着的 NPC（近，画面左边）和沙发 A 上靠着的 NPC（远，画面右边），两个都面朝镜头。
+      // M5 最终验收：开局休息的人从懒人沙发 1 号换到了 2 号（actors/npc.ts 的 NPC_START），机位跟着往东挪、镜头偏向 2 号
+      const bean = seatById("bean-2");
       const sofa = seatById("sofaA-1");
-      return { pos: { x: 17.3, y: 1.65, z: 5.9 }, target: { x: (bean.pos.x + sofa.pos.x) / 2, y: 0.6, z: (bean.pos.z + sofa.pos.z) / 2 } };
+      return { pos: { x: 18.4, y: 1.7, z: 6.1 }, target: { x: bean.pos.x + (sofa.pos.x - bean.pos.x) * 0.35, y: 0.6, z: bean.pos.z + (sofa.pos.z - bean.pos.z) * 0.35 } };
     }
     case "third-person": {
       const { pos, yaw } = layout.spawn;

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { LAYOUT, seatById, type Vec2 } from "../layout";
 import { buildNav, findPath } from "../nav/nav";
 import { NPC_COUNT, NPC_COUNT_MAX, generateNpcProfiles } from "../game/npcs";
-import { BREAK_MS, FIRST_PERSON_SEATS, FOCUS_MS, NPC_START, NPC_WALK_SPEED, SNAP_GAP_MS, TEA, createNpcSim, type NpcSim } from "./npc";
+import { BREAK_MS, FIRST_PERSON_REST_SEATS, FIRST_PERSON_SEATS, FOCUS_MS, NPC_START, VIEW_CENTER_DEG, NPC_WALK_SPEED, SNAP_GAP_MS, TEA, createNpcSim, type NpcSim } from "./npc";
 import { PLAYER_CLAIM_MS, createSeatTable, type SeatTable } from "./seats";
 import { emptyActor, playerPose, writePlayerActor } from "./actor";
 import { DEFAULT_AVATAR } from "../avatar/looks";
@@ -50,7 +50,8 @@ describe("NPC simulator: the opening (halfway through)", () => {
     expect(new Set(focus.map((n) => seatById(n.home).group))).toEqual(new Set(["tblB", "win"]));
     expect(focus.filter((n) => seatById(n.home).group === "tblB").length).toBeGreaterThanOrEqual(2);
     const rest = info.filter((n) => n.phase === "break");
-    expect(rest.map((n) => n.stop).sort()).toEqual(["bean-1", "sofaA-1"]);
+    // 懒人沙发是 2 号（西边那只）：1 号在 seated-sofa 的视线正中（M5 最终验收，见下一条）
+    expect(rest.map((n) => n.stop).sort()).toEqual(["bean-2", "sofaA-1"]);
     for (const n of rest) expect(n.pose).toBe("seated");
     for (const n of rest) {
       expect(n.status).toBe("rest");
@@ -91,6 +92,35 @@ describe("NPC simulator: the opening (halfway through)", () => {
     }
     // 这些座位本身开局空着
     for (const id of FIRST_PERSON_SEATS) expect(sim.info().some((n) => n.seatId === id || n.home === id)).toBe(false);
+  });
+
+  it(`nobody's head is in the middle of the seated-sofa view at the opening (±${VIEW_CENTER_DEG}° of where the rest seat faces), for every NPC count`, () => {
+    const HEAD_R = 0.2;
+    const LEAN = 0.3;
+    const wrapA = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+    const center = (VIEW_CENTER_DEG * Math.PI) / 180;
+    for (const count of [NPC_COUNT, NPC_COUNT_MAX]) {
+      const { sim } = make(count);
+      for (const id of FIRST_PERSON_REST_SEATS) {
+        const eye = seatById(id);
+        expect(sim.info().some((n) => n.seatId === id), `${id} is free at the opening`).toBe(false);
+        for (const a of sim.actors) {
+          for (const h of [a.pos, { x: a.pos.x + Math.sin(a.yaw) * LEAN, z: a.pos.z + Math.cos(a.yaw) * LEAN }]) {
+            const dx = h.x - eye.pos.x;
+            const dz = h.z - eye.pos.z;
+            const d = Math.hypot(dx, dz);
+            const off = Math.abs(wrapA(Math.atan2(dx, dz) - eye.yaw));
+            const half = Math.asin(Math.min(1, HEAD_R / Math.max(d, 1e-6)));
+            expect(off - half, `${count} NPCs: ${a.id} (${a.seatId ?? "standing"}) is ${((off * 180) / Math.PI).toFixed(1)}° off ${id}'s line of sight, ${d.toFixed(2)} m away`).toBeGreaterThan(center);
+          }
+        }
+      }
+    }
+    // 旧的开局（懒人沙发 1 号）会被这条规则拦下：它就在视线右前方 17°（头的大小算进去不到 15°）
+    const eye = seatById(FIRST_PERSON_REST_SEATS[0]);
+    const bean1 = seatById("bean-1");
+    const off = Math.abs(wrapA(Math.atan2(bean1.pos.x - eye.pos.x, bean1.pos.z - eye.pos.z) - eye.yaw)) - Math.asin(HEAD_R / Math.hypot(bean1.pos.x - eye.pos.x, bean1.pos.z - eye.pos.z));
+    expect(off).toBeLessThan(center);
   });
 
   it("focus timers start at a random offset (already 2+ minutes in) and end in the future; breaks are part-way through too", () => {

@@ -5,3 +5,5 @@ shots/
 *.blend1
 blender/out/
 __pycache__/
+public/assets/audio/
+/sfx/

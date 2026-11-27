@@ -63,6 +63,10 @@ const quiet: Partial<UiState> = {
   hoverSpot: null,
   overlay: null,
   profileTab: "records",
+  // M5 批次 B：截图冻结时画质固定在 high；别的标签页的提示不显示
+  qualityTier: "high",
+  renderScale: 1,
+  otherTab: false,
 };
 
 const DAY = 86_400_000;

@@ -66,6 +66,7 @@ export function App({ store, actions: a, services }: { store: Store<UiState>; ac
         {showAvatar && <AvatarButton lang={lang} name={s.playerName} onOpen={a.onOpenProfile} />}
         {s.focusing && s.focusStartMs !== null && <FocusHud lang={lang} text={s.focusText} startMs={s.focusStartMs} nowMs={s.nowMs} onRest={a.onRest} />}
         {s.volatile && <StorageNotice lang={lang} />}
+        {s.otherTab && !s.volatile && <StorageNotice lang={lang} kind="otherTab" />}
       </div>
       <Dock>
         {showReturn && <ReturnSeat lang={lang} untilMs={s.reservedUntilMs!} nowMs={s.nowMs} onReturn={a.onReturn} />}
@@ -77,7 +78,9 @@ export function App({ store, actions: a, services }: { store: Store<UiState>; ac
       {s.panel === "card" && <FocusCard key={s.cardSeq} lang={lang} prefill={s.cardPrefill} onStart={a.onStart} onSkip={a.onSkip} />}
       {s.panel === "doneAsk" && <DoneAsk lang={lang} text={s.doneText ?? ""} seconds={s.doneSeconds} onAnswer={a.onDone} />}
       {s.panel === "stillThere" && s.askExpireMs !== null && <StillThere lang={lang} expireMs={s.askExpireMs} nowMs={s.nowMs} onHere={a.onStillHere} />}
-      {s.overlay === "profile" && <Profile key={s.overlaySeq} lang={lang} save={s.save} nowMs={s.nowMs} tab={s.profileTab} preview={services.preview} actions={{ ...a, ...close }} />}
+      {s.overlay === "profile" && (
+        <Profile key={s.overlaySeq} lang={lang} save={s.save} nowMs={s.nowMs} tab={s.profileTab} preview={services.preview} quality={{ tier: s.qualityTier, scale: s.renderScale }} actions={{ ...a, ...close }} />
+      )}
       {s.overlay === "wall" && <WallPanel key={s.overlaySeq} lang={lang} save={s.save} actions={{ ...a, ...close }} />}
     </div>
   );

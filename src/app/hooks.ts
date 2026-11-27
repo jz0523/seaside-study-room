@@ -27,8 +27,12 @@ declare global {
   interface Window {
     /** 启动完成（第一帧已渲染）后 resolve；启动抛错则 reject。 */
     __ready: Promise<void>;
+    /** WebGL 2 能不能用（不能用时页面是说明页，别的钩子都不装）；forced = ?webgl=fail。M5 批次 C。 */
+    __webgl?: () => { available: boolean; forced: boolean; lang: string };
     /** 切到命名机位并冻结模拟。返回 false 表示机位名无效。 */
     __shot(name: string): boolean;
+    /** 和 __shot 一样冻结（NPC 回到开局、定在代表帧），但相机放在给定的位置、看向给定的点（M5 最终验收：测"镜头贴着 NPC 的头"）。 */
+    __shotAt(pos: Point, target: Point): void;
     /** 在当前机位渲染一帧，读取各世界点投影处半径 radius 像素圆盘内的平均颜色。 */
     __measure(points: Record<string, Point>, radius?: number): Record<string, Sample>;
     /** 场景背景色（画布上没画东西的地方显示的清屏色），sRGB 字节 0–255。 */
@@ -47,16 +51,16 @@ declare global {
       z: number;
       yaw: number;
       camYaw: number;
-      /** 真实 THREE 相机的世界坐标，以及镜头当前的 pitch。 */
-      cam: { x: number; y: number; z: number; pitch: number };
+      /** 真实 THREE 相机的世界坐标，以及镜头当前的 pitch；dir / right = 真实相机的视线方向和屏幕右方（世界坐标，单位向量，取自 matrixWorld）。 */
+      cam: { x: number; y: number; z: number; pitch: number; dir: { x: number; y: number; z: number }; right: { x: number; y: number; z: number } };
       /** 玩家的小人当前是否可见（第一人称入座时应为 false）。 */
       avatarVisible: boolean;
     };
     /** 玩家的小人：real = 真角色（false = 模型没加载出来，是占位小人）；clip / time = 正在播的片段和它的时刻；look = 外观（占位小人为 null）。 */
     /** spec = 外观数据（发型、色板索引、配饰）；cup = 手里的茶杯现在是否显示（只在 drink 片段里）；drinking = 在茶水台喝茶（M4 批次 D）。 */
     __avatar(): { real: boolean; clip: RuntimeClip | null; time: number; look: AvatarLook | null; spec: AvatarSpec | null; cup: boolean; drinking: boolean };
-    /** 头顶气泡（M3 批次 C）：某个角色（缺省 = 玩家 "player"）现在挂着的文字、是否显示、尖角在页面上的坐标；没挂 = null。 */
-    __bubble(avatarId?: string): { text: string; title: string | null; visible: boolean; x: number; y: number } | null;
+    /** 头顶气泡（M3 批次 C）：某个角色（缺省 = 玩家 "player"）现在挂着的文字、是否显示、尖角在页面上的坐标、气泡相对尖角水平推了多少（dx，M5）；没挂 = null。 */
+    __bubble(avatarId?: string): { text: string; title: string | null; visible: boolean; x: number; y: number; dx: number } | null;
     /** 给一个角色挂上 / 换掉 / 拿掉（null）头顶气泡：应用层 setBubble(avatarId, text | null) 的调试入口。 */
     __setBubble(text: string | null, avatarId?: string): void;
     __setLight(name: LightName, k: number): void;
@@ -146,7 +150,7 @@ export type HookContext = {
   pickAt(clientX: number, clientY: number): Pick;
   store: Store<UiState>;
   /** 头顶气泡：set = setBubble(avatarId, text | null)；place = 按当前相机把每个气泡摆到位；state = 现在的文字和位置。 */
-  bubbles: { set(avatarId: string, text: string | null): void; place(): void; state(avatarId: string): { text: string; title: string | null; visible: boolean; x: number; y: number } | null };
+  bubbles: { set(avatarId: string, text: string | null): void; place(): void; state(avatarId: string): { text: string; title: string | null; visible: boolean; x: number; y: number; dx: number } | null };
   /** __shot 冻结画面时调（M4：拿掉玩法驱动的头顶气泡——名字是随机的，截图要确定；批次 C：NPC 回到开局、定在代表帧）。name = 机位名。 */
   onFreeze?(name: string): void;
   assets: { loaded: boolean; ids: string[]; covered: string[]; graybox: string[] };
@@ -154,6 +158,7 @@ export type HookContext = {
 
 const HOOK_NAMES = [
   "__shot",
+  "__shotAt",
   "__measure",
   "__background",
   "__frameStats",
@@ -205,6 +210,13 @@ export function installHooks(ctx: HookContext): () => void {
   window.__shot = (name) => {
     const pose = name === "ref" && ctx.refMode ? ctx.ref.camera : isShotName(name) ? shotPose(name, LAYOUT, ctx.wallNav) : null;
     if (!pose) return false;
+    freezeAt(name, pose);
+    return true;
+  };
+  window.__shotAt = (pos, target) => {
+    freezeAt("custom", { pos: { x: pos[0], y: pos[1], z: pos[2] }, target: { x: target[0], y: target[1], z: target[2] } });
+  };
+  const freezeAt = (name: string, pose: Pose) => {
     sim.frozen = true;
     ctx.uiRoot.style.display = "none";
     ctx.ring.visible = false;
@@ -218,7 +230,6 @@ export function installHooks(ctx: HookContext): () => void {
     ctx.onFreeze?.(name);
     ctx.render();
     ctx.bubbles.place(); // 气泡（DOM）跟着冻结后的相机和小人摆一次：位置只由它们决定
-    return true;
   };
   window.__measure = (points, radius = 3) => {
     const { buf, w, h } = readFrame();
@@ -293,7 +304,19 @@ export function installHooks(ctx: HookContext): () => void {
     z: player.state.pos.z,
     yaw: player.state.yaw,
     camYaw: rig.yaw,
-    cam: { x: camera.position.x, y: camera.position.y, z: camera.position.z, pitch: rig.pitch },
+    cam: (() => {
+      const e = camera.matrixWorld.elements; // 列 0 = 相机的 +x（屏幕右方），列 2 = +z（视线的反方向）
+      const r = Math.hypot(e[0]!, e[1]!, e[2]!) || 1;
+      const f = Math.hypot(e[8]!, e[9]!, e[10]!) || 1;
+      return {
+        x: camera.position.x,
+        y: camera.position.y,
+        z: camera.position.z,
+        pitch: rig.pitch,
+        dir: { x: -e[8]! / f, y: -e[9]! / f, z: -e[10]! / f },
+        right: { x: e[0]! / r, y: e[1]! / r, z: e[2]! / r },
+      };
+    })(),
     avatarVisible: ctx.avatar.group.visible,
   });
   window.__avatar = () => ctx.avatar.info();

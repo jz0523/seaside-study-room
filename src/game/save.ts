@@ -58,7 +58,10 @@ export type Session = { id: string; taskId: string | null; startMs: number; endM
 export type DayRecord = { focusSeconds: number; checkedIn: boolean };
 export type WallNote = { id: string; text: string; color: number; createdMs: number };
 export type ActiveSession = { taskId: string | null; startMs: number; lastSeenMs: number };
-export type Settings = { pomodoro: PomodoroMode; focusFps: 30 | 60; volumes: { music: number; waves: number; rain: number } };
+/** 画质（M5 批次 B，app/quality.ts）：auto = 卡顿时自动降档、流畅时回升；其余 = 固定在那一档。 */
+export type QualitySetting = "auto" | "high" | "medium" | "low";
+export const QUALITY_SETTINGS: readonly QualitySetting[] = ["auto", "high", "medium", "low"];
+export type Settings = { pomodoro: PomodoroMode; focusFps: 30 | 60; volumes: { music: number; waves: number; rain: number }; quality: QualitySetting };
 export type Profile = { name: string; avatar: AvatarSpec; lang: Lang };
 
 export type Save = {
@@ -76,6 +79,7 @@ export const DEFAULT_SETTINGS: Settings = Object.freeze({
   pomodoro: "off",
   focusFps: 30,
   volumes: Object.freeze({ music: 0.5, waves: 0.6, rain: 0 }),
+  quality: "auto",
 }) as Settings;
 
 /** 存储：只用到 Web Storage 的这几个方法（key / length 可选，用来清理旧备份）。 */
@@ -151,7 +155,10 @@ function validateSettings(x: unknown, ctx: Ctx): Settings {
   const d = DEFAULT_SETTINGS.volumes;
   const volumes = { music: clamp01(v.music, d.music), waves: clamp01(v.waves, d.waves), rain: clamp01(v.rain, d.rain) };
   if (volumes.music !== v.music || volumes.waves !== v.waves || volumes.rain !== v.rain) ctx.problems.push("settings.volumes values");
-  return { pomodoro, focusFps, volumes };
+  // M5 加的字段：M4 及更早的存档没有它，补默认值、不算损坏（不备份、照常 "loaded"）；有但不认识才算要修的
+  const quality =
+    o.quality === undefined ? DEFAULT_SETTINGS.quality : QUALITY_SETTINGS.includes(o.quality as QualitySetting) ? (o.quality as QualitySetting) : (ctx.problems.push("settings.quality"), DEFAULT_SETTINGS.quality);
+  return { pomodoro, focusFps, volumes, quality };
 }
 
 /** 数组字段的通用流程：不是数组 → 空；逐条校验，不合法丢掉；id 去重；超过上限留最新。 */
@@ -277,6 +284,11 @@ export type LoadResult = {
   backupKey: string | null;
   /** 修了 / 作废的原因（调试和测试用）。 */
   problems: string[];
+  /**
+   * 读完之后存储里那份存档的原始文本：读到就原样用（不回写的老存档，例如 M4 没有 settings.quality 的，也是读到的那份），
+   * 新建 / 修过 / 作废重来时是写回去的那份；存储用不了或写回失败时 null。交给写入器的 initialText，用来判断"别的页面写过没有"。
+   */
+  raw: string | null;
 };
 
 export type LoadOptions = { now: number; random: () => number; browserLang?: string };
@@ -312,6 +324,7 @@ export function loadSave(storage: StorageLike | (() => StorageLike | null) | nul
     status,
     backupKey,
     problems,
+    raw: null,
   });
 
   const got = typeof storage === "function" ? tryCall(storage) : { ok: true as const, value: storage };
@@ -327,18 +340,20 @@ export function loadSave(storage: StorageLike | (() => StorageLike | null) | nul
   } else {
     const parsed = tryCall(() => JSON.parse(raw) as unknown);
     const v = parsed.ok ? validateSave(parsed.value, opts) : { save: null, problems: ["not JSON"] };
-    if (v.save && v.problems.length === 0) return { save: v.save, volatile: false, status: "loaded", backupKey: null, problems: [] };
+    if (v.save && v.problems.length === 0) return { save: v.save, volatile: false, status: "loaded", backupKey: null, problems: [], raw };
     const backupKey = `${BACKUP_PREFIX}${Math.floor(opts.now)}`;
     const backedUp = tryCall(() => {
       store.setItem(backupKey, raw);
       pruneBackups(store);
     }).ok;
     result = v.save
-      ? { save: v.save, volatile: false, status: "repaired", backupKey: backedUp ? backupKey : null, problems: v.problems }
+      ? { save: v.save, volatile: false, status: "repaired", backupKey: backedUp ? backupKey : null, problems: v.problems, raw: null }
       : fresh("reset", v.problems, backedUp ? backupKey : null);
   }
   // 新的、修过的、作废重来的：马上写回，名字不会每次刷新都变，也不会重复备份。
-  if (!tryCall(() => store.setItem(SAVE_KEY, JSON.stringify(result.save))).ok) result = { ...result, volatile: true, problems: [...result.problems, "write failed"] };
+  const text = JSON.stringify(result.save);
+  if (!tryCall(() => store.setItem(SAVE_KEY, text)).ok) result = { ...result, volatile: true, problems: [...result.problems, "write failed"], raw: null };
+  else result = { ...result, raw: text };
   return result;
 }
 
@@ -353,11 +368,18 @@ export type SaveWriter = {
   readonly pending: boolean;
   /** 最近一次写入失败了（配额满、隐私模式）：界面据此提示记录不会保留。 */
   readonly failed: boolean;
-  /** 取消还没写的定时器（不写）。 */
+  /**
+   * 本页最后一次读到或写入的存档原始文本（initialText，之后每次写成功的那串）。和存储里现在的比较，就知道别的页面写过没有——
+   * 不能拿内存里的存档 JSON.stringify 去比：读进来时补了缺省值（例如 M4 存档没有 settings.quality）而没回写的话，两边本来就不一样。
+   */
+  readonly lastText: string | null;
+  /** 取消还没写的定时器（不写），之后的 save / flush 也都不再写（页面要用磁盘上的新存档重新加载时，旧的内存存档不能再写回去）。 */
   dispose(): void;
 };
 
 export type WriterOptions = {
+  /** 读存档时读到 / 写回的原始文本（LoadResult.raw）。 */
+  initialText?: string | null;
   delayMs?: number;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
@@ -375,17 +397,21 @@ export function createSaveWriter(storage: StorageLike | null, opts: WriterOption
   let latest: Save | null = null;
   let timer: unknown = null;
   let failed = false;
+  let disposed = false;
+  let lastText: string | null = opts.initialText ?? null;
   const write = () => {
     if (timer !== null) clearTimer(timer);
     timer = null;
-    if (!latest || !storage) {
+    if (!latest || !storage || disposed) {
       latest = null;
       return;
     }
     const s = latest;
     latest = null;
     try {
-      storage.setItem(SAVE_KEY, JSON.stringify(s));
+      const text = JSON.stringify(s);
+      storage.setItem(SAVE_KEY, text);
+      lastText = text;
       failed = false;
     } catch (e) {
       failed = true;
@@ -394,7 +420,7 @@ export function createSaveWriter(storage: StorageLike | null, opts: WriterOption
   };
   return {
     save(s) {
-      if (!storage) return;
+      if (!storage || disposed) return;
       latest = s;
       if (timer === null) timer = setTimer(write, delayMs);
     },
@@ -405,7 +431,11 @@ export function createSaveWriter(storage: StorageLike | null, opts: WriterOption
     get failed() {
       return failed;
     },
+    get lastText() {
+      return lastText;
+    },
     dispose() {
+      disposed = true;
       if (timer !== null) clearTimer(timer);
       timer = null;
       latest = null;

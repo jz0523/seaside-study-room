@@ -9,10 +9,11 @@ import { Picker, seatFurnitureIds } from "../world/picking";
 import { createSeatProps } from "../world/seatProps";
 import { detectLang, t, type Lang } from "../i18n/strings";
 import { mountUi, unmountUi } from "../ui/mount";
+import { mountWebglNotice, unmountWebglNotice } from "../ui/WebglNotice";
+import { hasWebGL2 } from "../env/webgl";
 import { type UiActions } from "../ui/App";
 import { installHooks, type Sim } from "./hooks";
 import { installGameHooks } from "./gameHooks";
-import { pixelRatio } from "../env/renderer";
 import { setPaint } from "../env/cel";
 import { setOutlineAspect } from "../env/outline";
 import { buildScene, type LoadKind } from "./scene";
@@ -24,14 +25,19 @@ import { BUBBLE, bubbleMax, focusLine, placeBubble, restLine } from "../ui/bubbl
 import { mountBubbles } from "../ui/Bubbles";
 import { createStore, type UiState } from "./store";
 import { clock } from "./clock";
-import { runEnterHooks } from "./enter";
+import { onEnter as registerEnter, runEnterHooks } from "./enter";
+import { createMixer } from "../audio/mixer";
+import { roomAt } from "../audio/plan";
+import { installAudioHooks } from "./audioHooks";
 import { FocusFlow, PLAYER_ID, type FlowView } from "./focus";
 import { createSeatTable, PLAYER_CLAIM_MS, PLAYER_HOLD_MS } from "../actors/seats";
 import { createNpcSim, type NpcSim } from "../actors/npc";
 import { wallBetween } from "../actors/sight";
 import { generateNpcProfiles } from "../game/npcs";
 import { localCalendar } from "../game/calendar";
-import { createSaveWriter, loadSave, type StorageLike } from "../game/save";
+import { SAVE_KEY, createSaveWriter, loadSave, type StorageLike } from "../game/save";
+import { QUALITY, createQualityController, tierPixelRatio, type QualityTier } from "./quality";
+import { installQualityHooks } from "./qualityHooks";
 import { recoverOnLoad } from "../game/timer";
 import { isUiShotName, uiShotSpec } from "./uiShots";
 import { isPoseShot, isShotName } from "./shots";
@@ -100,14 +106,45 @@ async function boot(): Promise<App> {
       storage = null;
     }
   }
-  const writer = createSaveWriter(storage);
+  // 存不下来（不可用、隐私模式、配额满）：界面上一行提示（store.volatile），控制台一条说明，只说一次（M5 批次 C）
+  let storageWarned = false;
+  const warnStorage = (why: string) => {
+    if (storageWarned) return;
+    storageWarned = true;
+    console.warn(`[save] ${why}; this session keeps its records in memory only (the page shows a notice)`);
+  };
+  if (loaded.volatile) warnStorage(`localStorage is not usable (${loaded.problems.join(", ")})`);
+  const writer = createSaveWriter(storage, {
+    initialText: loaded.raw, // 本页读到的那份原始文本：从往返缓存回来时拿它和磁盘比（不拿内存存档比：M4 存档读进来补了 quality 而没回写）
+    onError: (e) => warnStorage(`could not write the save to localStorage (${e instanceof DOMException ? e.name : e instanceof Error ? e.message : String(e)})`),
+  });
   const recovered = recoverOnLoad(loaded.save, cal); // loadSave 不补记：必须在这里调
   if (recovered.save !== loaded.save) writer.save(recovered.save);
   const save0 = recovered.save;
 
+  // ── WebGL 不可用（规格 11；M5 批次 C）：不建场景，换成说明页（画风同进入画面），控制台一条说明。?webgl=fail：假装不可用（降级路径的测试）
+  const webglForced = params.get("webgl") === "fail";
+  const lang0 = save0.profile.lang ?? detectLang(navigator.language);
+  if (webglForced || !hasWebGL2()) {
+    document.documentElement.lang = lang0;
+    canvas.style.display = "none";
+    mountWebglNotice(uiRoot, lang0);
+    console.warn(`WebGL 2 is not available${webglForced ? " (?webgl=fail)" : ""}; showing the notice page instead of the 3D room`);
+    window.__webgl = () => ({ available: false, forced: webglForced, lang: lang0 });
+    return {
+      dispose() {
+        unmountWebglNotice(uiRoot);
+        canvas.style.display = "";
+        writer.dispose();
+        delete window.__webgl;
+      },
+    };
+  }
+  window.__webgl = () => ({ available: true, forced: false, lang: lang0 });
+
   // ── 界面先挂上：加载期间显示进入画面和进度条 ──
   const store = createStore<UiState>({
-    lang: save0.profile.lang ?? detectLang(navigator.language),
+    lang: lang0,
     mode: "third",
     phase: "free",
     hover: false,
@@ -124,6 +161,9 @@ async function boot(): Promise<App> {
     overlaySeq: 0,
     profileTab: "records",
     save: save0,
+    qualityTier: "high",
+    renderScale: 1,
+    otherTab: false,
     ...EMPTY_VIEW,
   });
   // 语言变了（批次 D 的设置）：NPC 的名字和专注内容跟着变。场景建好之前是空实现
@@ -193,6 +233,19 @@ async function boot(): Promise<App> {
   const isStudy = (id: string) => seatById(id).kind === "study";
   const seats = createSeatTable(isStudy);
   const flow = new FocusFlow(save0, { now: clock.now, cal, player, seats, isStudy, writer });
+  // ── 音频（M5 批次 A；src/audio/）：点"进入"之前什么都不做、不发请求；进入时（用户手势）开始。参考场景没有声音。
+  // 设置里的三项音量实时生效（流程每次变化都把存档里的音量交给混音器，没变就什么都不做）。?audio=fail：假装音频不可用（降级路径）
+  const audio = createMixer({
+    base: import.meta.env.BASE_URL + "assets/audio/",
+    rooms: LAYOUT.rooms,
+    inset: DIMS.wallThickness / 2,
+    position: () => player.state.pos,
+    volumes: () => flow.save.settings.volumes,
+    startRoom: roomAt(LAYOUT.rooms, LAYOUT.spawn.pos) ?? "library",
+    fail: params.get("audio") === "fail",
+  });
+  const offAudioEnter = refMode ? () => {} : registerEnter(() => audio.start());
+  const offAudioVolumes = flow.onChange(() => audio.setVolumes(flow.save.settings.volumes));
   // 占座道具：保留着的学习座位面前摆本子和杯子（一个单独的小批次；家具没加载时不摆）
   const props = createSeatProps(library, LAYOUT);
   scene.add(props.group);
@@ -251,8 +304,37 @@ async function boot(): Promise<App> {
     renderer.render(scene, camera);
     renders++;
   };
+  // ── 画质自适应（M5 批次 B，app/quality.ts）：控制器只在设置为"自动"时换档；截图 / gate 冻结时固定在 high（帧哈希不变）。
+  // 换档 = 改像素比（resize 里的 setPixelRatio；描边宽度按画面高度的比例定义，只依赖宽高比，像素比变了 setOutlineAspect 照旧）
+  // + NPC 的描边距离和动画频率（crowd.setDetail；view 每帧按镜头开关）。
+  const quality = createQualityController(save0.settings.quality);
+  /** 测试钩子：喂假帧间隔时真实的不再交给控制器（?qfake=1 从启动起就这样：端到端测试要一个确定的起点）；量帧代价时强制某一档。 */
+  let qualityFake = params.get("qfake") === "1";
+  let forcedTier: QualityTier | null = null;
+  const currentTier = (): QualityTier => forcedTier ?? (sim.frozen ? "high" : quality.tier);
+  let appliedTier: QualityTier | null = null;
+  const applyQuality = () => {
+    const tier = currentTier();
+    const q = QUALITY[tier];
+    crowd?.setDetail({ outlineM: q.npcOutlineM, animFullM: q.npcAnimFullM, animEvery: q.npcAnimEvery });
+    if (tier !== appliedTier) {
+      appliedTier = tier;
+      resize();
+    }
+    crowd?.view(camera);
+    publishQuality();
+  };
+  /** 设置页显示的"现在"：档和内部分辨率比例（窗口拖到另一块屏幕时设备像素比变了，比例也跟着变：resize 里也调）。 */
+  const publishQuality = () => {
+    const tier = currentTier();
+    if (!uiShotMode) store.set({ qualityTier: tier, renderScale: tierPixelRatio(tier, window.devicePixelRatio) / (window.devicePixelRatio || 1) });
+  };
+  const onResize = () => {
+    resize();
+    publishQuality();
+  };
   const resize = () => {
-    renderer.setPixelRatio(pixelRatio()); // 窗口拖到另一块屏幕时 devicePixelRatio 会变
+    renderer.setPixelRatio(tierPixelRatio(currentTier(), window.devicePixelRatio)); // 窗口拖到另一块屏幕时 devicePixelRatio 会变
     renderer.setSize(window.innerWidth, window.innerHeight, false);
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
@@ -285,6 +367,11 @@ async function boot(): Promise<App> {
     // 点了的座位"前往中"（claim）：走过去的路上 NPC 不会再选它；到了 → 坐下（流程里 seats.sit），放弃 → 释放（step 里）
     if (p.kind === "seat") {
       const now = clock.now();
+      // 坐着（专注中或休息位上）点了别的座位（M4 合并前审查）：和点茶水台一样先走"休息"的流程（完成询问 → 起身），再走过去坐下
+      if (player.state.phase === "seated") {
+        if (p.seatId !== player.state.seatId && seats.canTake(p.seatId, PLAYER_ID, now)) goToSeat(p.seatId);
+        return;
+      }
       if (seats.canTake(p.seatId, PLAYER_ID, now) && player.sitAt(p.seatId)) {
         playerClaim = seats.claim(p.seatId, PLAYER_ID, now, PLAYER_CLAIM_MS);
         playerClaimSeat = p.seatId;
@@ -302,27 +389,59 @@ async function boot(): Promise<App> {
 
   // ── 茶水台和分享墙（M4 批次 D；规格 3.1 第 7 条）：点了 → （坐着的话先起身：专注中走"休息"的流程，会问完成了吗）→ 走到站位点 →
   // 面朝它 → 茶水台播一遍喝茶、分享墙打开便利贴面板。状态一直是休息（只有学习座位上才有专注）。茶水台不登记：可以和喝茶的 NPC 站在一起。
-  /** 正要去的站位点；walking = 已经在路上（之前是在等起身 / 等完成询问答完）。 */
-  let goal: { id: SpotId; walking: boolean } | null = null;
+  /**
+   * 正要去的站位点（walking = 已经在路上；之前是在等起身 / 等完成询问答完），或者坐着时点了的另一个座位（kind "seat"：等起身完，
+   * 再交给 sitAt 和上面"前往中"的那套；等的时候这个座位一直 claim 着，NPC 不会抢先坐下）。
+   */
+  let goal: { kind: "spot"; id: SpotId; walking: boolean } | { kind: "seat"; seatId: string } | null = null;
   const spotById = (id: SpotId) => LAYOUT.spots.find((s) => s.id === id)!;
   const ARRIVE_M = 0.3;
   const goToSpot = (id: SpotId) => {
     seats.unclaim(PLAYER_ID);
     playerClaim = false;
-    goal = { id, walking: false };
-    if (flow.focusing) flow.rest(); // 结束这段专注：写了内容先问"完成了吗"，答完起身；没写直接起身
+    goal = { kind: "spot", id, walking: false };
+    leaveSeatForGoal();
+    stepGoal();
+  };
+  /** 去茶水台 / 分享墙 / 别的座位之前：专注中走"休息"（写了内容先问"完成了吗"，答完起身；没写直接起身），休息位上直接起身。 */
+  const leaveSeatForGoal = () => {
+    if (flow.focusing) flow.rest();
     else if (player.state.phase === "seated") player.stand();
+  };
+  const goToSeat = (seatId: string) => {
+    if (!seats.claim(seatId, PLAYER_ID, clock.now(), PLAYER_CLAIM_MS)) return;
+    playerClaim = false;
+    goal = { kind: "seat", seatId };
+    leaveSeatForGoal();
     stepGoal();
   };
   const arrive = (id: SpotId) => {
     player.face(spotById(id).yaw);
-    if (id === "tea") avatar.drink();
-    else openOverlay("wall");
+    if (id === "tea") {
+      avatar.drink();
+      audio.playSfx("tea-pour");
+    } else openOverlay("wall");
   };
   /** 每帧（和点击时）推一下：等到能走了就走；走到了就做那件事；被键盘打断 / 坐下了就作罢。 */
   const stepGoal = () => {
     if (!goal) return;
     const { phase, pos } = player.state;
+    if (goal.kind === "seat") {
+      const id = goal.seatId;
+      const now = clock.now();
+      const waiting = store.get().panel !== null; // 完成询问还没答
+      if (!waiting && (phase === "free" || phase === "path")) {
+        goal = null;
+        if (seats.canTake(id, PLAYER_ID, now) && player.sitAt(id)) {
+          playerClaim = seats.claim(id, PLAYER_ID, now, PLAYER_CLAIM_MS);
+          playerClaimSeat = id;
+        } else seats.unclaim(PLAYER_ID);
+      } else if (!waiting && phase !== "standing" && phase !== "seated") {
+        goal = null;
+        seats.unclaim(PLAYER_ID);
+      } else seats.claim(id, PLAYER_ID, now, PLAYER_CLAIM_MS); // 还在等完成询问 / 起身：续上"前往中"
+      return;
+    }
     const spot = spotById(goal.id);
     if (!goal.walking) {
       if (store.get().panel !== null) return; // 完成询问还没答
@@ -410,11 +529,11 @@ async function boot(): Promise<App> {
   // 数组都在这里开好（角色的名单在启动时就定了），每帧复用，不分配。
   const bubbleIds = [...anchors.keys()];
   const bubbleAnchors = bubbleIds.map((id) => anchors.get(id)!);
-  const bubbleBoxes: BubbleBox[] = bubbleIds.map(() => ({ visible: false, x: 0, y: 0, w: 0, h: 0, depth: 0, headPx: 0 }));
+  const bubbleBoxes: BubbleBox[] = bubbleIds.map(() => ({ visible: false, x: 0, y: 0, w: 0, h: 0, depth: 0, headPx: 0, headGap: 0 }));
   // 头的屏幕高度：把锚点往下挪到下巴（锚点在头顶上方 BUBBLE.lift；3 头身的角色头高约 0.5 m）再投影一次
   const CHIN_DROP = BUBBLE.lift + 0.5;
   const chinPlace = { visible: false, x: 0, y: 0 };
-  const bubbleShifts: BubbleShift[] = bubbleIds.map(() => ({ dy: 0, hidden: false }));
+  const bubbleShifts: BubbleShift[] = bubbleIds.map(() => ({ dx: 0, dy: 0, hidden: false }));
   const bubbleOrder: number[] = [];
   // 画面和 HUD（界面 critic 第 1 轮）：气泡不许出画面、不许压在计时条 / 头像按钮 / "回到座位" / 提示条 / 视角按钮上（declutter 的 screen）。
   // HUD 的矩形不每帧量：界面状态变了（store）、窗口缩放时标脏，下一次摆气泡时量一次；另外每 HUD_REMEASURE 帧补量一次（淡入动画、文字变长）。
@@ -456,11 +575,14 @@ async function boot(): Promise<App> {
     screen.view.x1 = rect.right;
     screen.view.y1 = rect.bottom;
     const hideAll = panelOpen();
+    // 专注时 NPC 的气泡全部收起（规格 3.1 第 4 条"其余界面全部收起"；M4 界面 critic 定稿的"专注画面只有左上一条计时条、没有气泡"）。
+    // M4 时这是贴边隐藏顺带做到的；M5 批次 B 的水平推回会让贴边的邻座气泡露出来，所以写成明确的规则。玩家自己的气泡照旧（第三人称看得到）
+    const hideNpc = store.get().focusing;
     cullNpcBubbles();
     for (let i = 0; i < bubbleIds.length; i++) {
       const b = bubbleBoxes[i]!;
       const size = bubbles.size(bubbleIds[i]!);
-      const at = size && !hideAll ? bubbleAnchors[i]!(anchorAt) : null;
+      const at = size && !hideAll && !(hideNpc && bubbleIds[i] !== PLAYER_ID) ? bubbleAnchors[i]!(anchorAt) : null;
       b.visible = false;
       if (!at || !size) continue;
       placeBubble(at, viewProjection.elements, camera.position, rect, BUBBLE.maxDistance, bubblePlace);
@@ -470,7 +592,10 @@ async function boot(): Promise<App> {
       b.w = size.w;
       b.h = size.h;
       b.depth = at.distanceTo(camera.position);
-      at.y -= CHIN_DROP;
+      at.y -= BUBBLE.lift;
+      placeBubble(at, viewProjection.elements, camera.position, rect, Infinity, chinPlace);
+      b.headGap = chinPlace.visible ? Math.max(0, chinPlace.y - b.y) : 0; // 尖角到头顶（declutter 规则 5：没有气泡的近处的人从头顶算起）
+      at.y -= CHIN_DROP - BUBBLE.lift;
       placeBubble(at, viewProjection.elements, camera.position, rect, Infinity, chinPlace);
       b.headPx = chinPlace.visible ? Math.max(0, chinPlace.y - b.y) : 0;
     }
@@ -481,7 +606,7 @@ async function boot(): Promise<App> {
       bubblePlace.x = b.x;
       bubblePlace.y = bubblePlace.visible ? Math.round((b.y + bubbleShifts[i]!.dy) * 10) / 10 : 0;
       if (!bubblePlace.visible) bubblePlace.x = 0;
-      bubbles.place(bubbleIds[i]!, bubblePlace);
+      bubbles.place(bubbleIds[i]!, bubblePlace, bubblePlace.visible ? Math.round(bubbleShifts[i]!.dx * 10) / 10 : 0);
     }
   };
   /** 给一个角色挂上 / 换掉 / 拿掉（null）头顶的气泡。 */
@@ -543,6 +668,7 @@ async function boot(): Promise<App> {
 
   // 界面截图机位（uiShots.ts）：一旦用过，玩法不再往 store 里写（界面停在假数据上）
   let uiShotMode = false;
+  const sfxSeen = { stamp: flow.view().stampSeq, toast: flow.view().toastSeq };
   /** 专注流程 → store 和玩家的气泡。流程每次变化、每次 tick 都调。 */
   const sync = () => {
     if (uiShotMode) return;
@@ -551,13 +677,36 @@ async function boot(): Promise<App> {
       notesShown = flow.save.wallNotes;
       wallNotes.rebuild(wallItems(flow.save, store.get().lang));
     }
-    store.set({ ...flow.view(), nowMs: clock.now(), volatile: loaded.volatile || writer.failed, playerName: flow.save.profile.name, save: flow.save });
+    const view = flow.view();
+    store.set({ ...view, nowMs: clock.now(), volatile: loaded.volatile || writer.failed, playerName: flow.save.profile.name, save: flow.save });
+    // 一次性音效：盖章、番茄钟提醒（流程每出现一次就把序号加 1）
+    if (view.stampSeq !== sfxSeen.stamp) {
+      sfxSeen.stamp = view.stampSeq;
+      audio.playSfx("stamp");
+    }
+    if (view.toastSeq !== sfxSeen.toast) {
+      sfxSeen.toast = view.toastSeq;
+      if (view.toastKey === "pomoBreak" || view.toastKey === "pomoBack") audio.playSfx("pomodoro-bell");
+    }
     updatePlayerBubble();
     if (!sim.frozen) updateNpcBubbles();
   };
   const offFlow = flow.onChange(sync);
+  // 设置里的画质（自动 / 高 / 中 / 低）：存档变了就交给控制器（没变什么都不做）
+  const offQuality = flow.onChange(() => {
+    if (flow.save.settings.quality === quality.setting) return;
+    quality.setSetting(flow.save.settings.quality);
+    applyQuality();
+  });
+  /**
+   * 页面进了往返缓存（pagehide 的 persisted = true），还没由 pageshow 处理恢复：这期间不 tick。恢复时 visibilitychange(visible) 可能先于
+   * pageshow 到——那时 tick 会把心跳推到"现在"（离开超过 15 s 时），pageshow 再以这个错的时刻结束这一段，离开的时间就算进了专注。
+   */
+  let inCache = false;
+  /** 发现别的页面改过存档、正要重新加载：什么都不再写。 */
+  let reloading = false;
   const tick = () => {
-    if (sim.frozen || uiShotMode) return;
+    if (sim.frozen || uiShotMode || inCache || reloading) return;
     // NPC 先按新的"现在"结算（钩子快进了时钟时它们先回到座位、续上保留），再让流程 tick（其中有占座到期的清理）
     npcs?.update(clock.now(), 0);
     flow.tick();
@@ -565,12 +714,51 @@ async function boot(): Promise<App> {
   };
   const ticker = window.setInterval(tick, TICK_MS);
   // 关页面 / 切到后台：心跳一次并立刻写盘（规格 6.1；下次打开时 recoverOnLoad 以它补记）。切回来立刻 tick 一次（后台的定时器会被浏览器放慢）
-  const onPageHide = () => flow.flush();
+  const onPageHide = (e: PageTransitionEvent) => {
+    if (reloading) return;
+    flow.flush();
+    if (e.persisted) inCache = true;
+  };
   const onVisibility = () => {
+    lastFrameAt = null; // 回来的第一帧不算帧间隔（画质控制器也会跳过特别长的间隔，这里先挡掉）
+    if (reloading) return;
     if (document.hidden) flow.flush();
-    else tick();
+    else tick(); // 还在往返缓存里（pageshow 还没到）时 tick 什么都不做
+  };
+  // 从往返缓存（bfcache）恢复（M4 合并前审查；规格 3.1 第 9 条"关闭页面即结束"）：离开时 pagehide 已经心跳写到了离开的那一刻，
+  // 回来时以 lastSeenMs 结束这一段（endReason "close"，玩家起身）——离开的时间不算专注；先处理恢复、清掉 inCache，再 tick。
+  // 离开期间别的页面写过存档（同一个标签页里又开了一次、或者别的标签页：缓存里的页面收不到 storage 事件）：磁盘上的和本页最后一次读到 / 写入的
+  // 原始文本不同 → 直接重新加载（loadSave + recoverOnLoad 按磁盘上的新存档重来）。不能接着用内存里的旧存档：resumeAfterCache 一写盘，
+  // 别的页面记下的东西就被整份盖掉了。兜底：FocusFlow.tick 发现两次 tick 之间隔了很久（页面被冻结过）也以 lastSeenMs 结束。
+  const onPageShow = (e: PageTransitionEvent) => {
+    if (!e.persisted) return;
+    lastFrameAt = null;
+    if (storage) {
+      let disk: string | null = writer.lastText;
+      try {
+        disk = storage.getItem(SAVE_KEY);
+      } catch {
+        /* 读不了：当没变 */
+      }
+      if (disk !== writer.lastText) {
+        reloading = true;
+        writer.dispose(); // 旧的内存存档不再写回去（reload 时的 pagehide 也不写）
+        location.reload();
+        return;
+      }
+    }
+    inCache = false;
+    flow.resumeAfterCache();
+    tick();
+  };
+  // 两个标签页（M4 合并前审查）：存档不会写坏，但"最后写的赢"——另一个标签页写了存档，这里提示一句（不强制，规格不要求多标签支持）。
+  // storage 事件只在别的页面写的时候来（自己写的不来）；key 为 null = 别的页面 clear() 了整个存储
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === SAVE_KEY || e.key === null) store.set({ otherTab: true });
   };
   window.addEventListener("pagehide", onPageHide);
+  window.addEventListener("pageshow", onPageShow);
+  window.addEventListener("storage", onStorage);
   document.addEventListener("visibilitychange", onVisibility);
 
   const enter = () => {
@@ -616,6 +804,7 @@ async function boot(): Promise<App> {
       const r = addWallNote(flow.save, text, color, clock.now());
       if (!r.ok) return r.reason;
       flow.replaceSave(r.save);
+      audio.playSfx("note-pin");
       return null;
     },
     onDeleteNote: (id) => flow.replaceSave(deleteWallNote(flow.save, id)),
@@ -694,8 +883,13 @@ async function boot(): Promise<App> {
     // 镜头跟着动作一起走：坐下 / 起身一开始就切视角，不等动作结束。
     const phase = player.state.phase;
     if (phase !== prevPhase) {
-      if (phase === "sitting") rig.enterSeat(seatById(player.state.seatId!).yaw);
-      else if (phase === "standing") rig.leaveSeat();
+      if (phase === "sitting") {
+        rig.enterSeat(seatById(player.state.seatId!).yaw);
+        audio.playSfx("sit");
+      } else if (phase === "standing") {
+        rig.leaveSeat();
+        audio.playSfx("stand");
+      }
       prevPhase = phase;
     }
     flow.observe(); // 坐下了 → 专注卡片；起身离开学习座位 → 占座（流程变化时它自己通知 sync）
@@ -716,6 +910,7 @@ async function boot(): Promise<App> {
     const y = eyeY();
     const cam = rig.update(dt, { pos: player.state.pos, eyeY: y }, wallNav);
     applyPose(cam.pose);
+    crowd?.view(camera); // 画质档：按这一帧的镜头开关远处 NPC 的描边、记下谁的动画减帧
     avatar.update(player.state, y, !cam.hideAvatar, dt);
     placeBubbles();
     store.set({ mode: rig.mode, phase });
@@ -781,6 +976,37 @@ async function boot(): Promise<App> {
         crowd.freeze(npcs.actors);
         updateNpcBubbles();
       }
+      applyQuality(); // 冻结 = high（像素比、NPC 描边全画）
+    },
+  });
+  const removeAudioHooks = installAudioHooks(audio);
+  const removeQualityHooks = installQualityHooks({
+    view: () => {
+      const gl = renderer.getContext();
+      return {
+        setting: quality.setting,
+        tier: currentTier(),
+        spec: QUALITY[currentTier()],
+        pixelRatio: renderer.getPixelRatio(),
+        bufferWidth: gl.drawingBufferWidth,
+        bufferHeight: gl.drawingBufferHeight,
+        fake: qualityFake,
+        forced: forcedTier,
+        controller: quality.info(),
+        crowd: crowd?.detailInfo() ?? null,
+      };
+    },
+    setFake: (on) => {
+      qualityFake = on;
+    },
+    feed: (ms, capped) => {
+      const to = quality.observe(ms, capped);
+      if (to) applyQuality();
+      return to;
+    },
+    force: (tier) => {
+      forcedTier = tier;
+      applyQuality();
     },
   });
   const removeGameHooks = installGameHooks({
@@ -807,8 +1033,8 @@ async function boot(): Promise<App> {
   });
 
   // ── 主循环 ──
-  resize();
-  window.addEventListener("resize", resize);
+  applyQuality(); // 按设置定档（里面会 resize 一次）
+  window.addEventListener("resize", onResize);
   step(0);
   render();
   store.set({ ready: true, progress: 1 });
@@ -816,6 +1042,8 @@ async function boot(): Promise<App> {
   sync();
   let last = performance.now();
   let lastRender = -Infinity;
+  /** 上一次真的渲染（没被限帧跳过）的 rAF 时刻：帧间隔 = 两次渲染之间的时间差，交给画质控制器。null = 下一帧不算（刚回到前台）。 */
+  let lastFrameAt: number | null = null;
   let raf = 0;
   // 环境时间：只在未冻结时累计；__shot 把环境冻结在 STILL_T（见 hooks.ts），所以冻结后这里不能再动云
   let envTime = 0;
@@ -828,10 +1056,14 @@ async function boot(): Promise<App> {
       last = now;
       return;
     }
-    if (focusCapped() && now - lastRender < FOCUS_FRAME_MS) return;
+    const capped = focusCapped();
+    if (capped && now - lastRender < FOCUS_FRAME_MS) return;
     const dt = Math.min((now - last) / 1000, 0.1);
     last = now;
     lastRender = now;
+    // 画质：真实的帧间隔（限帧时按 30 fps 的目标判断，不把限帧当卡顿）。冻结时不判断（固定 high）
+    if (lastFrameAt !== null && !sim.frozen && !qualityFake && quality.observe(now - lastFrameAt, capped)) applyQuality();
+    lastFrameAt = now;
     if (!sim.frozen) {
       step(dt);
       envTime += dt;
@@ -847,9 +1079,11 @@ async function boot(): Promise<App> {
       window.clearInterval(ticker);
       flow.flush();
       writer.dispose();
-      window.removeEventListener("resize", resize);
+      window.removeEventListener("resize", onResize);
       window.removeEventListener("keydown", onEscape);
       window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pageshow", onPageShow);
+      window.removeEventListener("storage", onStorage);
       document.removeEventListener("visibilitychange", onVisibility);
       input.dispose();
       canvas.removeEventListener("webglcontextrestored", onContextRestored);
@@ -858,6 +1092,13 @@ async function boot(): Promise<App> {
       bubbleRoot.remove();
       removeHooks();
       removeGameHooks();
+      removeAudioHooks();
+      removeQualityHooks();
+      delete window.__webgl;
+      offQuality();
+      offAudioEnter();
+      offAudioVolumes();
+      audio.dispose();
       offLang();
       offHud();
       offFlow();
