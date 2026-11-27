@@ -205,7 +205,8 @@
       "date": "2026-11-26",
       "what": "No limit changed (M4 batch C: six NPCs with full avatars). library-overview now FAILS the two budget checks on purpose: 101 draw calls (limit 74, was 73), 334670 triangles (limit 300000, was 263906); the main session re-fixes callsMax / trianglesMax in batch E. Frame cost (3 gate runs, Intel Arc): library-overview at 1280x720 6.20 / 6.00 / 7.00 ms, median 6.20 (limit 8); at the 2133x1333 buffer library-overview 9.20 / 10.10 / 9.45 ms, median 9.45 (limit 12; was 8.50-9.00), third-person 8.15 / 8.35 / 8.20, lounge-window 6.50 / 5.85 / 6.60, terrace 5.70 / 5.70 / 5.90. Hover pick cost unchanged (max 0.15-0.26 ms). Frame hashes now: library-overview 498421ba (was 39bbac66); terrace e33c7835, seated-window 29e8194f and sea 7872a669 are unchanged",
       "why": "Six NPCs are the same rigged avatar as the player (body, body outline hull, hair/accessories, their hull: 4 draw calls each; the contact patch under the feet is hidden while seated; a cup while drinking), and the two NPCs on a break leave their study seats reserved, so the seat-props batch now draws (book + cup). library-overview sees all six NPCs (four writing at tblA-s-3, tblB-n-2, win-6, win-8; two in the lounge through the doorway on sofaA-1 and bean-1), so its hash moved; the other gated frames see none. Determinism: __shot resets the NPC simulation to its seeded opening relative to the frozen now (src/actors/npc.ts reset) and freezes each NPC at the still time of the clip for its pose (src/avatar/crowd.ts freeze), so the hash does not depend on how long the page ran: deterministic (400 ms) and reproducible (fresh page after 1.5 s) both pass, on three consecutive gate runs. Frame cost stayed under the limits, so none of the plan C6 savings (no outline beyond 10 m, slower mixers far away, no skinning off-screen) was needed."
-    }
+    },
+    {"date": "2026-11-26", "what": "library-overview budget: callsMax 74 -> 108, trianglesMax 300000 -> 350000. No other check changed.", "why": "Project owner's decision (2026-11-26): the NPCs are full avatars like the player, and the budget limits are raised to fit them; the owner also cut the NPC count from 12 to 6. Readings after M4 batch C (commit 6379241, Intel Arc): 101 draw calls, 334670 triangles. callsMax = 101 + about 2 for an NPC holding a tea cup at the tea counter + about 1 for the share-wall note tiles (batch D) + 4 headroom. trianglesMax = 334670 + about 15000 headroom. Each avatar costs 4 draw calls and about 11700 triangles including outline and head wear. Frame cost limits (8 ms at 1280x720, 12 ms at 2133x1333) are unchanged; readings with the NPCs: library-overview 6.0-7.0 ms and 9.2-10.25 ms. Depends on: NPC_COUNT = 6, PIXEL_RATIO_CAP = 1.25."}
   ],
   "maxProbeSd": 10,
   "minBackgroundDistance": 30,
@@ -315,8 +316,8 @@
         "pctChannelOver253Max": 0.2
       },
       "budget": {
-        "callsMax": 74,
-        "trianglesMax": 300000
+        "callsMax": 108,
+        "trianglesMax": 350000
       },
       "pickCostMaxMs": 0.5,
       "frameCostMaxMs": 8,
