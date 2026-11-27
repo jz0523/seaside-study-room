@@ -1,0 +1,321 @@
+import { describe, expect, it } from "vitest";
+import { PLAYER_HOLD_MS, createSeatTable } from "../actors/seats";
+import { seatById } from "../layout";
+import { type Save, type SaveWriter } from "../game/save";
+import { SHANGHAI, blankSave, sh } from "../game/testkit";
+import { type Phase } from "../player/controller";
+import { FocusFlow, PLAYER_ID } from "./focus";
+
+const MIN = 60_000;
+
+/** 只记最后一次写入的假写入器。 */
+function fakeWriter() {
+  const w = { last: null as Save | null, writes: 0, flushes: 0 };
+  const writer: SaveWriter = {
+    save(s) {
+      w.last = s;
+      w.writes++;
+    },
+    flush() {
+      w.flushes++;
+    },
+    pending: false,
+    failed: false,
+    dispose() {},
+  };
+  return { w, writer };
+}
+
+/** 假控制器：sitAt → path；arrive() → seated；stand() → standing；up() → free。 */
+function fakePlayer() {
+  const state: { phase: Phase; seatId: string | null } = { phase: "free", seatId: null };
+  let target: string | null = null;
+  return {
+    state,
+    sitAt(id: string) {
+      if (state.phase !== "free" && state.phase !== "path") return false;
+      target = id;
+      state.phase = "path";
+      return true;
+    },
+    stand() {
+      if (state.phase !== "seated") return false;
+      state.phase = "standing";
+      return true;
+    },
+    arrive() {
+      state.phase = "seated";
+      state.seatId = target;
+    },
+    up() {
+      state.phase = "free";
+      state.seatId = null;
+    },
+  };
+}
+
+function setup(save: Save = blankSave(), start = sh(2026, 11, 26, 9)) {
+  let now = start;
+  const player = fakePlayer();
+  const seats = createSeatTable((id) => seatById(id).kind === "study");
+  const { w, writer } = fakeWriter();
+  const flow = new FocusFlow(save, { now: () => now, cal: SHANGHAI, player, seats, isStudy: (id) => seatById(id).kind === "study", writer });
+  const go = (ms: number) => {
+    now += ms;
+  };
+  /** 走过去坐下（每一步都让流程看一眼控制器）。 */
+  const sit = (id: string) => {
+    player.sitAt(id);
+    flow.observe();
+    player.arrive();
+    flow.observe();
+  };
+  const finishStand = () => {
+    flow.observe();
+    player.up();
+    flow.observe();
+  };
+  return { flow, player, seats, w, go, sit, finishStand, now: () => now };
+}
+
+describe("focus flow: sit -> card -> focus -> rest", () => {
+  it("sitting at a study seat opens the card (empty prefill on a new save); a rest seat does not", () => {
+    const t = setup();
+    t.sit("sofaA-1");
+    expect(t.flow.view().panel).toBeNull();
+    expect(t.flow.status()).toBe("rest");
+    t.player.stand();
+    t.finishStand();
+    expect(t.seats.holder("sofaA-1", t.now())).toBeNull(); // 休息位不保留
+    t.sit("win-3");
+    const v = t.flow.view();
+    expect(v.panel).toBe("card");
+    expect(v.cardPrefill).toBe("");
+    expect(v.focusing).toBe(false);
+    expect(t.seats.holder("win-3", t.now())?.occupantId).toBe(PLAYER_ID);
+  });
+
+  it("start: a task is created and the timer runs; rest asks 'done?' because there is a task; 'done' completes it and stands up", () => {
+    const t = setup();
+    t.sit("win-3");
+    expect(t.flow.start("线性代数")).toBe(true);
+    let v = t.flow.view();
+    expect(v.panel).toBeNull();
+    expect(v.focusing).toBe(true);
+    expect(v.focusText).toBe("线性代数");
+    expect(t.flow.status()).toBe("focus");
+    t.go(26 * MIN);
+    t.flow.tick();
+    expect(t.flow.view().stampSeq).toBe(1); // 25 分钟：打卡、盖章一次
+    t.flow.tick();
+    expect(t.flow.view().stampSeq).toBe(1);
+    t.flow.rest();
+    v = t.flow.view();
+    expect(v.panel).toBe("doneAsk");
+    expect(v.doneText).toBe("线性代数");
+    expect(v.doneSeconds).toBe(26 * 60);
+    expect(v.focusing).toBe(false);
+    expect(t.player.state.phase).toBe("seated"); // 答完才起身
+    t.flow.answerDone(true);
+    expect(t.player.state.phase).toBe("standing");
+    t.finishStand();
+    const s = t.w.last!;
+    expect(s.tasks).toHaveLength(1);
+    expect(s.tasks[0]!.doneMs).not.toBeNull();
+    expect(s.tasks[0]!.totalSeconds).toBe(26 * 60);
+    expect(s.sessions).toHaveLength(1);
+    expect(s.sessions[0]!.endReason).toBe("rest");
+    expect(s.daily["2026-11-26"]).toEqual({ focusSeconds: 26 * 60, checkedIn: true });
+    expect(s.activeSession).toBeNull();
+  });
+
+  it("skip still focuses (no task); rest then stands up straight away without asking", () => {
+    const t = setup();
+    t.sit("tblA-n-2");
+    t.flow.skip();
+    expect(t.flow.view().focusing).toBe(true);
+    expect(t.flow.view().focusText).toBeNull();
+    t.go(5 * MIN);
+    t.flow.rest();
+    expect(t.flow.view().panel).toBeNull();
+    expect(t.player.state.phase).toBe("standing");
+    expect(t.w.last!.sessions[0]!.taskId).toBeNull();
+  });
+
+  it("Esc closes the topmost panel: card = skip, done-ask = not yet", () => {
+    const t = setup();
+    t.sit("win-1");
+    expect(t.flow.escape()).toBe(true);
+    expect(t.flow.view().focusing).toBe(true);
+    t.flow.rest(); // 没有事项：直接起身
+    t.finishStand();
+    t.sit("win-1");
+    t.flow.start("背单词");
+    t.go(MIN);
+    t.flow.rest();
+    expect(t.flow.view().panel).toBe("doneAsk");
+    expect(t.flow.escape()).toBe(true);
+    expect(t.w.last!.tasks[0]!.doneMs).toBeNull();
+    expect(t.flow.escape()).toBe(false);
+  });
+
+  it("a session shorter than 10 s is dropped but still asks about its task (the task exists)", () => {
+    const t = setup();
+    t.sit("win-2");
+    t.flow.start("短");
+    t.go(3_000);
+    t.flow.rest();
+    expect(t.flow.view().panel).toBe("doneAsk");
+    expect(t.flow.view().doneSeconds).toBe(0);
+    expect(t.w.last!.sessions).toHaveLength(0);
+  });
+});
+
+describe("focus flow: seat hold and returning", () => {
+  it("leaving a study seat holds it 15 minutes; returning sits back down and prefills the unfinished task", () => {
+    const t = setup();
+    t.sit("tblB-s-1");
+    t.flow.start("线性代数");
+    t.go(2 * MIN);
+    t.flow.rest();
+    t.flow.answerDone(false);
+    t.finishStand();
+    let v = t.flow.view();
+    expect(v.reservedSeat).toBe("tblB-s-1");
+    expect(v.reservedUntilMs).toBe(t.now() + PLAYER_HOLD_MS);
+    expect(t.flow.returnToSeat()).toBe(true);
+    expect(t.player.state.phase).toBe("path");
+    t.flow.observe();
+    t.player.arrive();
+    t.flow.observe();
+    v = t.flow.view();
+    expect(v.panel).toBe("card");
+    expect(v.cardPrefill).toBe("线性代数");
+    expect(v.reservedSeat).toBeNull(); // 坐回去了：不再是"保留"
+    t.flow.start(v.cardPrefill);
+    t.go(3 * MIN);
+    t.flow.rest();
+    t.flow.answerDone(true);
+    const s = t.w.last!;
+    expect(s.tasks).toHaveLength(1);
+    expect(s.tasks[0]!.totalSeconds).toBe(5 * 60); // 续接同一个事项
+    expect(s.sessions).toHaveLength(2);
+  });
+
+  it("the hold expires after 15 minutes (tick releases it); sitting at another study seat releases it at once", () => {
+    const t = setup();
+    t.sit("win-5");
+    t.flow.skip();
+    t.go(MIN);
+    t.flow.rest();
+    t.finishStand();
+    t.go(PLAYER_HOLD_MS - 1);
+    t.flow.tick();
+    expect(t.flow.view().reservedSeat).toBe("win-5");
+    t.go(1);
+    t.flow.tick();
+    expect(t.flow.view().reservedSeat).toBeNull();
+    expect(t.flow.returnToSeat()).toBe(false);
+    t.sit("win-5");
+    t.flow.skip();
+    t.flow.rest();
+    t.finishStand();
+    t.sit("win-6");
+    expect(t.seats.holder("win-5", t.now())).toBeNull();
+  });
+
+  it("from a rest seat, 'back to my seat' stands up first and then walks to the held seat", () => {
+    const t = setup();
+    t.sit("win-7");
+    t.flow.skip();
+    t.go(MIN);
+    t.flow.rest();
+    t.finishStand();
+    t.sit("bean-1");
+    expect(t.flow.view().reservedSeat).toBe("win-7");
+    expect(t.flow.returnToSeat()).toBe(true);
+    expect(t.player.state.phase).toBe("standing");
+    t.flow.observe();
+    t.player.up();
+    t.flow.observe(); // 回到 free：流程接着去保留的座位
+    expect(t.player.state.phase).toBe("path");
+  });
+});
+
+describe("focus flow: still there, pomodoro, heartbeat", () => {
+  it("after 3 h the 'still there?' panel opens; 'I'm here' restarts the 3 h; no answer for 10 min ends at the popup time and stands up", () => {
+    const t = setup();
+    t.sit("read-n");
+    t.flow.skip();
+    const start = t.now();
+    t.go(3 * 60 * MIN);
+    t.flow.tick();
+    expect(t.flow.view().panel).toBe("stillThere");
+    expect(t.flow.view().askExpireMs).toBe(start + 3 * 60 * MIN + 10 * MIN);
+    t.go(MIN);
+    t.flow.stillHere();
+    const ack = t.now();
+    expect(t.flow.view().panel).toBeNull();
+    t.go(3 * 60 * MIN - 1);
+    t.flow.tick();
+    expect(t.flow.view().panel).toBeNull();
+    t.go(1);
+    t.flow.tick();
+    expect(t.flow.view().panel).toBe("stillThere");
+    t.go(10 * MIN);
+    t.flow.tick();
+    const s = t.w.last!;
+    expect(s.activeSession).toBeNull();
+    const last = s.sessions.at(-1)!;
+    expect(last.endReason).toBe("afk");
+    expect(last.endMs).toBe(ack + 3 * 60 * MIN);
+    expect(t.flow.view().panel).toBeNull();
+    expect(t.flow.view().toastKey).toBe("afkEnded");
+    expect(t.player.state.phase).toBe("standing");
+  });
+
+  it("pomodoro 25/5: one gentle 'break' cue per 25 minutes of focus, then a 'back' cue after 5 minutes of rest; off = never", () => {
+    const base = blankSave();
+    const t = setup({ ...base, settings: { ...base.settings, pomodoro: "25/5" } });
+    t.sit("win-4");
+    t.flow.skip();
+    t.go(24 * MIN);
+    t.flow.tick();
+    expect(t.flow.view().toastSeq).toBe(0);
+    t.go(MIN);
+    t.flow.tick();
+    expect(t.flow.view()).toMatchObject({ toastSeq: 1, toastKey: "pomoBreak" });
+    t.flow.tick();
+    expect(t.flow.view().toastSeq).toBe(1);
+    expect(t.flow.view().focusing).toBe(true); // 只提醒，不切换
+    t.flow.rest();
+    t.finishStand();
+    t.go(5 * MIN);
+    t.flow.tick();
+    expect(t.flow.view()).toMatchObject({ toastSeq: 2, toastKey: "pomoBack" });
+    const off = setup();
+    off.sit("win-4");
+    off.flow.skip();
+    off.go(60 * MIN);
+    off.flow.tick();
+    expect(off.flow.view().toastSeq).toBe(0);
+  });
+
+  it("heartbeat: lastSeenMs moves forward every 15 s of ticks; flush beats once more and writes immediately", () => {
+    const t = setup();
+    t.sit("win-8");
+    t.flow.skip();
+    const start = t.now();
+    t.go(14_000);
+    t.flow.tick();
+    expect(t.flow.save.activeSession!.lastSeenMs).toBe(start);
+    t.go(1_000);
+    t.flow.tick();
+    expect(t.flow.save.activeSession!.lastSeenMs).toBe(start + 15_000);
+    expect(t.w.last!.activeSession!.lastSeenMs).toBe(start + 15_000);
+    t.go(4_000);
+    t.flow.flush();
+    expect(t.w.last!.activeSession!.lastSeenMs).toBe(start + 19_000);
+    expect(t.w.flushes).toBe(1);
+  });
+});

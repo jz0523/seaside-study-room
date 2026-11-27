@@ -1,6 +1,7 @@
 import { type CamMode } from "../camera/rig";
 import { type Lang } from "../i18n/strings";
 import { type Phase } from "../player/controller";
+import { type FlowView } from "./focus";
 
 export type Store<T> = {
   get(): T;
@@ -30,4 +31,23 @@ export function createStore<T extends object>(initial: T): Store<T> {
   };
 }
 
-export type UiState = { lang: Lang; mode: CamMode; phase: Phase; hover: boolean };
+/**
+ * 界面读的全部状态（只放原始值：set 逐项全等比较，没变就不通知）。
+ *   entered / ready / progress：进入画面（加载进度 0–1，加载完 ready，点"进入"后 entered）。
+ *   nowMs：游戏时钟的"现在"（计时器、倒计时用；大约每秒更新一次）。volatile：存档存不下来（显示"关闭页面后记录不会保留"）。
+ *   playerName：存档里的名字。still：界面截图机位（关掉动画和过渡，画面确定）。
+ *   其余字段来自专注流程（app/focus.ts 的 FlowView）。
+ */
+export type UiState = {
+  lang: Lang;
+  mode: CamMode;
+  phase: Phase;
+  hover: boolean;
+  entered: boolean;
+  ready: boolean;
+  progress: number;
+  nowMs: number;
+  volatile: boolean;
+  playerName: string;
+  still: boolean;
+} & FlowView;

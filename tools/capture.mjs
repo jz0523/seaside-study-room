@@ -5,10 +5,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { ROOT, serveDist, withPage } from "./lib/harness.mjs";
 
+// 120 → 180 s（M4 批次 B）：多了 20 张界面截图（10 个机位 × 中英）
 setTimeout(() => {
-  console.error("tool timed out after 120 s");
+  console.error("tool timed out after 180 s");
   process.exit(2);
-}, 120_000).unref();
+}, 180_000).unref();
 
 const out = path.join(ROOT, "shots");
 fs.mkdirSync(out, { recursive: true });
@@ -41,6 +42,19 @@ try {
     if (!b || !b.visible) throw new Error("the bubble is not shown: " + JSON.stringify(b));
     await page.screenshot({ path: path.join(out, "third-person-bubble.png") });
     console.log("shot third-person-bubble");
+  });
+  // M4 批次 B：界面截图机位（src/app/uiShots.ts 的 UI_SHOT_NAMES）：3D 冻在固定机位，界面用固定的假数据（名字、事项、时钟），
+  // 截图确定；中文一张 ui-<name>.png、英文一张 ui-<name>-en.png。计划批次 E2 要的 ui-focus-card / ui-focus-hud / ui-done-ask 在里面
+  if (!avatarOnly) await withPage(server.url + "/?enter=1", async ({ page }) => {
+    const names = await page.evaluate(() => window.__uiShotNames());
+    for (const lang of ["zh", "en"]) {
+      for (const name of names) {
+        if (!(await page.evaluate(([n, l]) => window.__uiShot(n, l), [name, lang]))) throw new Error("ui shot unavailable: " + name);
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+        await page.screenshot({ path: path.join(out, `${name}${lang === "en" ? "-en" : ""}.png`) });
+        console.log("shot", name, lang);
+      }
+    }
   });
   // 排排站视图（?lineup=1）：自己的页面，机位名单也由该页面报告（lineup = 全部资产，lineup-detail = M2a 的六件小资产，其余几张 lineup-* = M2b / M2c 的各组，avatar-* = M3 的小人）
   await withPage(server.url + "/?lineup=1", async ({ page }) => {

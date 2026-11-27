@@ -142,13 +142,13 @@ export function avatarFromScene(root: THREE.Object3D, animations: readonly THREE
 }
 
 /** 加载小人的 GLB，失败重试一次；仍失败则抛错（调用方降级成占位小人）。forceFail 仅供降级路径的端到端测试（?assets=fail / ?avatar=fail）。 */
-export async function loadAvatarAssets(url: string, opts: { forceFail?: boolean } = {}): Promise<AvatarAssets> {
+export async function loadAvatarAssets(url: string, opts: { forceFail?: boolean; onProgress?: (e: ProgressEvent) => void } = {}): Promise<AvatarAssets> {
   if (opts.forceFail) throw new Error("avatar load failed on purpose (?assets=fail or ?avatar=fail, test only)");
   const loader = new GLTFLoader();
   let last: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const gltf = await loader.loadAsync(url);
+      const gltf = await loader.loadAsync(url, opts.onProgress);
       return avatarFromScene(gltf.scene, gltf.animations);
     } catch (e) {
       last = e;

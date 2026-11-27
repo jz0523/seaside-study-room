@@ -56,7 +56,7 @@ declare global {
     /** spec = 外观数据（发型、色板索引、配饰）；cup = 手里的茶杯现在是否显示（只在 drink 片段里）。 */
     __avatar(): { real: boolean; clip: RuntimeClip | null; time: number; look: AvatarLook | null; spec: AvatarSpec | null; cup: boolean };
     /** 头顶气泡（M3 批次 C）：某个角色（缺省 = 玩家 "player"）现在挂着的文字、是否显示、尖角在页面上的坐标；没挂 = null。 */
-    __bubble(avatarId?: string): { text: string; visible: boolean; x: number; y: number } | null;
+    __bubble(avatarId?: string): { text: string; title: string | null; visible: boolean; x: number; y: number } | null;
     /** 给一个角色挂上 / 换掉 / 拿掉（null）头顶气泡：应用层 setBubble(avatarId, text | null) 的调试入口。 */
     __setBubble(text: string | null, avatarId?: string): void;
     __setLight(name: LightName, k: number): void;
@@ -146,7 +146,9 @@ export type HookContext = {
   pickAt(clientX: number, clientY: number): Pick;
   store: Store<UiState>;
   /** 头顶气泡：set = setBubble(avatarId, text | null)；place = 按当前相机把每个气泡摆到位；state = 现在的文字和位置。 */
-  bubbles: { set(avatarId: string, text: string | null): void; place(): void; state(avatarId: string): { text: string; visible: boolean; x: number; y: number } | null };
+  bubbles: { set(avatarId: string, text: string | null): void; place(): void; state(avatarId: string): { text: string; title: string | null; visible: boolean; x: number; y: number } | null };
+  /** __shot 冻结画面时调（M4：拿掉玩法驱动的头顶气泡——名字是随机的，截图要确定）。 */
+  onFreeze?(): void;
   assets: { loaded: boolean; ids: string[]; covered: string[]; graybox: string[] };
 };
 
@@ -213,6 +215,7 @@ export function installHooks(ctx: HookContext): () => void {
     ctx.stage?.show(posing ? POSE_SHOTS[name].figures : null);
     ctx.applyPose(pose);
     ctx.outdoor.update(STILL_T); // 云冻结在固定时刻：截图和确定性检查都依赖它
+    ctx.onFreeze?.();
     ctx.render();
     ctx.bubbles.place(); // 气泡（DOM）跟着冻结后的相机和小人摆一次：位置只由它们决定
     return true;

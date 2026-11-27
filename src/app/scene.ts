@@ -46,6 +46,8 @@ export type SceneHandles = {
   batch: StaticBatch | null;
   /** 家具库是否加载成功（失败 = 全部灰盒）。 */
   assetsLoaded: boolean;
+  /** 家具库本身（占座道具这样的小批次要从里面取资产）；没加载时为 null。 */
+  library: AssetLibrary | null;
   /** 已加载进资产库的资产 id（排序）。摆进场景的是 world/placements.ts 列出的那些（窗边椅、窗边台面，加上 layout.decor 里的灯、花瓶、书、窗帘）；库里有而没摆的只在排排站视图里看。 */
   assetIds: string[];
   /** 被真模型取代的布局 id（座位 / 障碍物，排序）；没有批次时为空。只读，给 __assets() 用。 */
@@ -64,7 +66,11 @@ export const AVATAR_MANIFEST_URL = import.meta.env.BASE_URL + "assets/models/ava
  * forceAssetFail：?assets=fail（家具和小人都加载失败），forceAvatarFail：?avatar=fail（只有小人失败）——只供降级路径的端到端测试。
  * avatarPose：?pose=<片段名>，玩家的小人原地循环播这个片段（调试 / 截图用）。avatarSpec：?look=…，玩家的外观（缺省 = 默认外观）。
  */
-export async function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boolean; forceAssetFail?: boolean; forceAvatarFail?: boolean; avatarPose?: ClipName | null; avatarSpec?: AvatarSpec }): Promise<SceneHandles> {
+export type LoadKind = "furniture" | "avatar";
+
+/** onProgress：两个 GLB 各自的下载进度（0–1；总大小未知时按 0 报，加载结束——成功或失败——报 1）。进入画面的进度条用。 */
+export async function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boolean; forceAssetFail?: boolean; forceAvatarFail?: boolean; avatarPose?: ClipName | null; avatarSpec?: AvatarSpec; onProgress?: (kind: LoadKind, fraction: number) => void }): Promise<SceneHandles> {
+  const progress = (kind: LoadKind) => (e: ProgressEvent) => opts.onProgress?.(kind, e.total > 0 ? Math.min(1, e.loaded / e.total) : 0);
   // ── 环境层 ──
   const renderer = createRenderer(canvas);
   const scene = new THREE.Scene();
@@ -94,16 +100,19 @@ export async function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boo
   // 小人的 GLB 和家具的同时下载；失败（重试一次后）→ 一条警告，玩家的小人退回淡紫色的占位物
   const avatarLoad: Promise<AvatarAssets | null> = opts.refMode
     ? Promise.resolve(null)
-    : loadAvatarAssets(AVATAR_URL, { forceFail: opts.forceAssetFail || opts.forceAvatarFail }).catch((e: unknown) => {
-        console.warn("avatar failed to load; falling back to the placeholder figure:", e instanceof Error ? e.message : e);
-        return null;
-      });
+    : loadAvatarAssets(AVATAR_URL, { forceFail: opts.forceAssetFail || opts.forceAvatarFail, onProgress: progress("avatar") })
+        .catch((e: unknown) => {
+          console.warn("avatar failed to load; falling back to the placeholder figure:", e instanceof Error ? e.message : e);
+          return null;
+        })
+        .finally(() => opts.onProgress?.("avatar", 1));
   if (!opts.refMode) {
     try {
-      lib = await loadFurniture(FURNITURE_URL, { forceFail: opts.forceAssetFail });
+      lib = await loadFurniture(FURNITURE_URL, { forceFail: opts.forceAssetFail, onProgress: progress("furniture") });
     } catch (e) {
       console.warn("furniture failed to load; falling back to graybox boxes:", e instanceof Error ? e.message : e);
     }
+    opts.onProgress?.("furniture", 1);
   }
   let batch: StaticBatch | null = null;
   if (lib) {
@@ -172,5 +181,5 @@ export async function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boo
   const assetIds = lib ? [...lib.keys()].sort() : [];
   const coveredIds = batch ? [...batch.covered].sort() : [];
   const grayboxIds = built ? [...built.ids].sort() : [];
-  return { renderer, scene, camera, lights, shell, architecture, graybox, avatar, stage, ring, ref, outdoor, batch, assetsLoaded: lib !== null, assetIds, coveredIds, grayboxIds };
+  return { renderer, scene, camera, lights, shell, architecture, graybox, avatar, stage, ring, ref, outdoor, batch, assetsLoaded: lib !== null, library: lib, assetIds, coveredIds, grayboxIds };
 }

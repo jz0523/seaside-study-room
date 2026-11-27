@@ -124,14 +124,17 @@ const GPU_ARGS = process.env.GATE_GPU === "default" ? [] : ["--force_low_power_g
 /**
  * 打开页面并等它启动完成。页面抛错会立刻让这个函数 reject，并带上堆栈。
  * width / height 是视口（CSS 像素）；deviceScaleFactor 是设备像素比（默认 1；灯光门的高分辨率帧代价检查用 1.5，让页面走真实的像素比路径）。
+ * init：在页面自己的脚本之前运行的脚本（page.addInitScript 的参数：函数或 { content }），每次导航（含刷新）都会再运行一次。
+ * M4 的端到端测试用它在启动前注入存档（损坏的存档、localStorage 不可用）。
  */
-export async function openPage(url, { width = 1280, height = 720, deviceScaleFactor = 1 } = {}) {
+export async function openPage(url, { width = 1280, height = 720, deviceScaleFactor = 1, init = null } = {}) {
   const browser = await chromium.launch({
     channel: "chrome",
     headless: true,
     args: ["--use-angle=default", "--enable-gpu", "--ignore-gpu-blocklist", "--force-color-profile=srgb", ...GPU_ARGS],
   });
   const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor });
+  if (init) await page.addInitScript(init);
   const errors = [];
   let fail;
   const failed = new Promise((_, rej) => (fail = rej));

@@ -58,13 +58,14 @@ export function libraryFromScene(root: THREE.Object3D): AssetLibrary {
 }
 
 /** 加载家具 GLB，失败重试一次；仍失败则抛错（调用方降级成灰盒）。forceFail 仅供降级路径的端到端测试（?assets=fail）。 */
-export async function loadFurniture(url: string, opts: { forceFail?: boolean } = {}): Promise<AssetLibrary> {
+/** onProgress：下载进度（进入画面的进度条用；GLTFLoader 的 ProgressEvent）。 */
+export async function loadFurniture(url: string, opts: { forceFail?: boolean; onProgress?: (e: ProgressEvent) => void } = {}): Promise<AssetLibrary> {
   if (opts.forceFail) throw new Error("furniture load failed on purpose (?assets=fail, test only)");
   const loader = new GLTFLoader();
   let last: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const gltf = await loader.loadAsync(url);
+      const gltf = await loader.loadAsync(url, opts.onProgress);
       return libraryFromScene(gltf.scene);
     } catch (e) {
       last = e;

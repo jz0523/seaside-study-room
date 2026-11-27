@@ -54,12 +54,13 @@ describe("head bubble: where it goes on the page", () => {
     expect(got.y).toBeCloseTo(10 + (-ndc.y * 0.5 + 0.5) * 500, 1);
   });
 
-  it("is hidden behind the camera, farther than 12 m, and well outside the frame", () => {
+  // 规格 3.2：15 m（M3 写成了 12 m，M4 批次 B 按规格改回 15 m，常数跟着改）
+  it("is hidden behind the camera, farther than 15 m, and well outside the frame", () => {
     expect(placeBubble({ x: 0, y: 1.5, z: 8 }, vp, camera.position, viewport).visible).toBe(false); // 背后
     expect(placeBubble({ x: 0, y: 1.5, z: 5 }, vp, camera.position, viewport).visible).toBe(false); // 就在镜头的位置
-    expect(placeBubble({ x: 0, y: 1.5, z: -6.9 }, vp, camera.position, viewport).visible).toBe(true); // 11.9 m
-    expect(placeBubble({ x: 0, y: 1.5, z: -7.1 }, vp, camera.position, viewport).visible).toBe(false); // 12.1 m
-    expect(BUBBLE.maxDistance).toBe(12);
+    expect(placeBubble({ x: 0, y: 1.5, z: -9.9 }, vp, camera.position, viewport).visible).toBe(true); // 14.9 m
+    expect(placeBubble({ x: 0, y: 1.5, z: -10.1 }, vp, camera.position, viewport).visible).toBe(false); // 15.1 m
+    expect(BUBBLE.maxDistance).toBe(15);
     expect(placeBubble({ x: 6, y: 1.5, z: 0 }, vp, camera.position, viewport).visible).toBe(false); // 画面右边很远
     expect(placeBubble({ x: 0, y: 1.5, z: -3 }, vp, camera.position, viewport, 5).visible).toBe(false); // 自定的上限
   });

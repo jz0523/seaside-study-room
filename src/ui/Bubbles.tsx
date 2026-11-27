@@ -3,25 +3,29 @@ import { clipBubbleText, type BubblePlace } from "./bubble";
 
 /**
  * 头顶气泡的那一层（M3 批次 C）。DOM，和 HUD 一样盖在画布上（自己的根元素 #bubbles，在 #ui 下面一层：截图冻结时 HUD 隐藏、气泡留着）。
- *   setBubble(avatarId, text | null)  给一个角色挂上 / 换掉 / 拿掉气泡。文字按 clipBubbleText 截到 12 个全角字符。
+ *   setBubble(avatarId, text | null, title?)  给一个角色挂上 / 换掉 / 拿掉气泡。文字按 clipBubbleText 截到 12 个全角字符。
+ *                                     title（M4）：气泡第一行的小字（规格 3.2 的"名字"），同样截到 12 个全角字符；不给就只有一行。
  *   place(avatarId, where)            每帧（和截图冻结之后）由应用层调：把气泡的尖角摆到 placeBubble 算出的页面坐标上，或隐藏。
  *   state(avatarId)                   现在显示着什么、在哪（测试用）。
  * 文字由 Preact 渲染；位置直接写元素的 style（每帧都变，不走虚拟 DOM）。新挂上的气泡在第一次 place 之前是隐藏的。
  */
 export type BubbleLayer = {
-  setBubble(avatarId: string, text: string | null): void;
+  setBubble(avatarId: string, text: string | null, title?: string | null): void;
   place(avatarId: string, where: BubblePlace): void;
   ids(): string[];
-  state(avatarId: string): { text: string; visible: boolean; x: number; y: number } | null;
+  state(avatarId: string): { text: string; title: string | null; visible: boolean; x: number; y: number } | null;
   dispose(): void;
 };
 
-function Bubbles({ items }: { items: ReadonlyArray<readonly [string, string]> }) {
+type Item = { text: string; title: string | null };
+
+function Bubbles({ items }: { items: ReadonlyArray<readonly [string, Item]> }) {
   return (
     <div class="bubbles">
-      {items.map(([id, text]) => (
+      {items.map(([id, it]) => (
         <div class="bubble" key={id} data-bubble={id} data-testid={`bubble-${id}`}>
-          {text}
+          {it.title && <span class="bubble-name">{it.title}</span>}
+          {it.text}
         </div>
       ))}
     </div>
@@ -29,7 +33,7 @@ function Bubbles({ items }: { items: ReadonlyArray<readonly [string, string]> })
 }
 
 export function mountBubbles(root: HTMLElement): BubbleLayer {
-  const texts = new Map<string, string>();
+  const texts = new Map<string, Item>();
   const places = new Map<string, BubblePlace>();
   const draw = () => render(<Bubbles items={[...texts]} />, root);
   const element = (id: string) => root.querySelector<HTMLElement>(`[data-bubble="${CSS.escape(id)}"]`);
@@ -47,13 +51,13 @@ export function mountBubbles(root: HTMLElement): BubbleLayer {
   };
   draw();
   return {
-    setBubble(id, text) {
+    setBubble(id, text, title = null) {
       const shown = text === null ? "" : clipBubbleText(text);
       if (shown === "") {
         texts.delete(id);
         places.delete(id);
       } else {
-        texts.set(id, shown);
+        texts.set(id, { text: shown, title: title ? clipBubbleText(title) || null : null });
       }
       draw();
       apply(id);
@@ -65,10 +69,10 @@ export function mountBubbles(root: HTMLElement): BubbleLayer {
     },
     ids: () => [...texts.keys()],
     state(id) {
-      const text = texts.get(id);
-      if (text === undefined) return null;
+      const it = texts.get(id);
+      if (it === undefined) return null;
       const p = places.get(id);
-      return { text, visible: !!p?.visible, x: p?.x ?? 0, y: p?.y ?? 0 };
+      return { text: it.text, title: it.title, visible: !!p?.visible, x: p?.x ?? 0, y: p?.y ?? 0 };
     },
     dispose() {
       render(null, root);

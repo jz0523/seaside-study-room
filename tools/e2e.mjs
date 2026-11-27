@@ -5,6 +5,9 @@
 // 窗边座位（group "win"，M2a 起是真模型）另有专门的一步：必须有一把点得中、坐得下，正常页和降级页（?assets=fail）各跑一遍。
 // M2c 起休息室的三类座位（沙发、懒人沙发、吧台凳）也各有一步：先用真实的点击从图书馆走进休息室，再点座位；最后点地面走到茶水台前的站位点。
 // M2c 批次 B：露台的躺椅也是真模型——走上露台，点靠背坐下一次、起身、再点垫子坐下一次。正常页面上灰盒不再画任何家具。
+// M4 批次 B：进入画面（?enter=1 跳过它；"Entry screen" 一步专门走一遍真的"进入"按钮）；坐到学习座位上会弹专注卡片，专注时"起身"换成"休息"。
+// 专注流程（卡片 → 专注 → 打卡盖章 → 休息与完成询问 → 占座道具与回座 → 占座到期 → "还在吗" → 关页面补记）、番茄钟、存档损坏、
+// localStorage 不可用各有自己的一页；游戏时钟用 ?now= 固定起点、__advanceClock 快进，__tick 让流程立刻按新的时间走一次。
 import fs from "node:fs";
 import path from "node:path";
 import { ROOT, openPage, serveDist, withPage } from "./lib/harness.mjs";
@@ -12,10 +15,11 @@ import { ROOT, openPage, serveDist, withPage } from "./lib/harness.mjs";
 // 总时限 120 → 180 s（M2c 批次 A）：多了从图书馆走进休息室的一段、三类座位和茶水台站位点；空闲的机器上整个脚本实测 69 s（含构建），
 // 机器忙的时候 M2b 的版本就到过 80–120 s（tools/gate.json 的 changelog），所以把余量留回来。
 // 180 → 240 s（M2c 批次 B）：多了走上露台、在躺椅上坐两次、再走回茶水台的一段。
+// 240 → 420 s（M4 批次 B）：多了专注流程、番茄钟、存档损坏、存储不可用四个页面，以及两个降级页上的专注。
 setTimeout(() => {
-  console.error("tool timed out after 240 s");
+  console.error("tool timed out after 420 s");
   process.exit(2);
-}, 240_000).unref();
+}, 420_000).unref();
 
 const fails = [];
 const check = (ok, msg) => {
@@ -44,7 +48,20 @@ let shotN = 0;
 
 function makeContext(page, world) {
   const c = { page, world, tl: [], chosenSeat: null, t0: Date.now() };
-  c.standBtn = page.locator('[data-testid="stand"]');
+  // 离座的按钮：休息位上是"起身"（stand），专注时是"休息"（rest，M4）
+  c.standBtn = page.locator('[data-testid="stand"], [data-testid="rest"]');
+  c.el = (id) => page.locator(`[data-testid="${id}"]`);
+  c.visible = (id) => c.el(id).isVisible();
+  c.game = () => page.evaluate(() => window.__game());
+  c.save = () => page.evaluate(() => window.__save());
+  // 游戏时钟往前拨 ms，立刻 tick 一次，再等两帧（store → Preact 重画）
+  c.advance = async (ms) => {
+    await page.evaluate((m) => {
+      window.__advanceClock(m);
+      window.__tick();
+    }, ms);
+    await c.frames(2);
+  };
   c.viewBtn = page.locator('[data-testid="view"]');
 
   // 读状态，同时记入当前步骤的时间线（失败时打印）。
@@ -376,7 +393,12 @@ async function stepSit(c) {
   await checkSeatedClip(c, seat);
   const s = await c.state();
   check(s.phase === "seated" && s.seatId === seat.id, `seated at ${seat.id} after ${samples.at(-1).t} ms (phase ${s.phase}, seat ${s.seatId})`);
-  check(await c.standBtn.isVisible(), "the stand button is visible");
+  // M4：学习座位上坐下后先弹专注卡片（原来这里查"起身按钮出现"）；Esc = 跳过，照样进入专注，离座的按钮是"休息"
+  await c.frames(2);
+  check(await c.visible("focus-card"), "sitting at a study seat opens the focus card");
+  await c.page.keyboard.press("Escape");
+  await c.frames(2);
+  check(!(await c.visible("focus-card")) && (await c.standBtn.isVisible()), "Esc skips the card into focus and the leave-seat button (rest) is visible");
   await checkSeatedView(c, seat);
 }
 
@@ -411,7 +433,14 @@ async function checkSeatedView(c, seat) {
 async function standIfSeated(c) {
   let s0 = await c.state();
   if (s0.phase === "seated") {
+    // M4：学习座位上可能还开着专注卡片（Esc = 跳过 → 专注），点"休息"后若写过内容会问"完成了吗"（答"还没"）
+    if (await c.visible("focus-card")) {
+      await c.page.keyboard.press("Escape");
+      await c.frames(2);
+    }
     await c.standBtn.click();
+    await c.frames(2);
+    if (await c.visible("done-ask")) await c.el("done-no").click();
     await c.sampleUntil((x) => x.phase === "free", { stepMs: 50, limitMs: 15000 });
     await c.page.waitForTimeout(800);
     s0 = await c.state();
@@ -729,13 +758,238 @@ async function stepWallClick(c) {
   check(dist(a, b) < 0.01 && b.phase === "free", `clicking a wall does nothing (moved ${f2(dist(a, b))} m, phase ${b.phase})`);
 }
 
+// ───────────────────────── M4 批次 B：专注流程 ─────────────────────────
+
+const MIN = 60_000;
+// 专注流程那一页的游戏时钟起点：本地时间 2026-11-26 09:00（node 和浏览器在同一台机器上，时区相同）。往后快进 7 个多小时也不跨午夜。
+const FOCUS_NOW = new Date(2026, 10, 26, 9, 0, 0).getTime();
+const FOCUS_DAY = "2026-11-26";
+
+// 从当前位置点一个学习座位（找不到就转镜头），等到坐下。返回座位。
+async function sitAtStudySeat(c, what) {
+  const seat = await c.withRotation(() => c.clickableSeat({ kind: "study" }), `no study seat is clickable (${what})`);
+  const p = await c.seatScreen(seat.id);
+  await c.page.mouse.click(p.x, p.y);
+  await c.sampleUntil((x) => x.phase === "seated", { limitMs: 20000 });
+  await c.frames(2);
+  return seat;
+}
+
+// 专注卡片里写 text（空 = 不写）然后回车开始；返回开始后的 __game()
+async function startFromCard(c, text) {
+  if (text) await c.page.keyboard.type(text);
+  await c.page.keyboard.press("Enter");
+  await c.frames(2);
+  return c.game();
+}
+
+async function stepEntry(c) {
+  const g0 = await c.game();
+  check(g0.ready === true && g0.progress === 1 && g0.entered === false, `before "Enter" the page is loaded but not entered (ready ${g0.ready}, progress ${g0.progress}, entered ${g0.entered})`);
+  check((await c.visible("entry")) && (await c.visible("enter")), "the entry screen shows the Enter button once both GLBs are loaded");
+  check((await c.page.evaluate(() => document.elementFromPoint(640, 600)?.id)) !== "scene", "the entry screen covers the 3D view (a click cannot reach the canvas)");
+  const a = await c.state();
+  await c.hold("KeyW", 400);
+  const b = await c.state();
+  check(dist(a, b) < 0.01, `WASD does nothing before entering (moved ${f2(dist(a, b))} m)`);
+  await c.el("enter").click();
+  await c.frames(2);
+  const g1 = await c.game();
+  check(g1.entered === true && !(await c.visible("entry")), `clicking Enter removes the entry screen (entered ${g1.entered})`);
+  check((await c.visible("hint")) && (await c.visible("view")), "after entering the normal HUD (hint, view button) is there");
+  const w = await c.holdUntilMoved("KeyS", (yaw) => ({ x: -Math.sin(yaw), z: -Math.cos(yaw) }), 0.3);
+  check(w.proj > 0.3, `after entering the keyboard moves the player (${f2(w.proj)} m)`);
+  const sv = await c.save();
+  const resting = await c.uiText("resting");
+  const bubble = await c.page.evaluate(() => window.__bubble());
+  check(bubble !== null && bubble.title === sv.profile.name && bubble.text === "☕ " + resting, `resting: the player's bubble is the saved name + "☕ ${resting}" (${JSON.stringify(bubble)}, name ${sv.profile.name})`);
+}
+
+async function stepFocusCard(c) {
+  const seat = await sitAtStudySeat(c, "focus flow");
+  c.focusSeat = seat;
+  console.log(`  info focus seat: ${seat.id}`);
+  check(await c.visible("focus-card"), `sitting at the study seat ${seat.id} opens "${await c.uiText("cardTitle")}"`);
+  const card = await c.page.evaluate(() => ({ value: document.querySelector('[data-testid="focus-input"]')?.value, focused: document.activeElement?.dataset?.testid, top: document.elementFromPoint(640, 650)?.dataset?.testid }));
+  check(card.value === "" && card.focused === "focus-input", `a new save gives an empty prefill and the text box has the focus (value ${JSON.stringify(card.value)}, focus ${card.focused})`);
+  check(card.top === "backdrop", `behind the card the 3D view is covered by the dimming layer (element at 640,650: ${card.top})`);
+  const g = await c.game();
+  check(g.focusing === false && g.status === "rest", `the card is open but focus has not started yet (focusing ${g.focusing})`);
+  // 输入框聚焦时 V 不切视角（打进框里），W 不动
+  const m0 = (await c.state()).mode;
+  await c.page.keyboard.type("vw");
+  await c.frames(3);
+  const m1 = (await c.state()).mode;
+  check(m1 === m0, `typing "v" into the box does not switch the view (mode ${m0} -> ${m1})`);
+  // 超过 40 字：开始按钮不可用，计数变成 42/40
+  await c.page.keyboard.type("一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十");
+  await c.frames(2);
+  const over = await c.page.evaluate(() => ({ disabled: document.querySelector('[data-testid="focus-start"]')?.disabled, count: document.querySelector('[data-testid="focus-count"]')?.textContent }));
+  check(over.disabled === true && over.count === "42/40", `more than 40 characters disables Start (disabled ${over.disabled}, counter ${over.count})`);
+  await c.page.keyboard.press("Enter");
+  await c.frames(2);
+  check(await c.visible("focus-card"), "Enter does not start with a too-long text");
+  await c.page.locator('[data-testid="focus-input"]').fill("");
+  const s = await startFromCard(c, "线性代数");
+  check(!(await c.visible("focus-card")) && s.focusing === true && s.focusText === "线性代数" && s.status === "focus", `typing "线性代数" + Enter starts focusing on it (focusing ${s.focusing}, text ${s.focusText})`);
+  const hud = await c.page.evaluate(() => ({ task: document.querySelector('[data-testid="focus-task"]')?.textContent, time: document.querySelector('[data-testid="focus-time"]')?.textContent }));
+  check(hud.task === "线性代数" && /^0:0\d$/.test(hud.time ?? ""), `the corner timer reads 🎯 ${hud.task} · ${hud.time}`);
+  check(!(await c.visible("view")) && !(await c.visible("hint")) && (await c.visible("rest")), "while focusing the other HUD is folded away: no view button, no hint; the rest button is there");
+  const sv = await c.save();
+  check(sv.tasks.length === 1 && sv.tasks[0].text === "线性代数" && sv.activeSession?.taskId === sv.tasks[0].id, `the save has the task and an active session on it (${sv.tasks.length} tasks)`);
+  // 气泡：第一人称里自己的不显示；切到第三人称显示"名字 + 🎯 线性代数 · m:ss"
+  const b1 = await c.page.evaluate(() => window.__bubble());
+  check(b1?.visible === false && /^🎯 线性代数 · 0:\d\d$/.test(b1?.text ?? ""), `first person: own bubble hidden, text ${JSON.stringify(b1?.text)}`);
+  await c.page.keyboard.press("KeyV");
+  await c.page.waitForTimeout(900);
+  const b2 = await c.page.evaluate(() => window.__bubble());
+  check(b2?.visible === true && b2.title === sv.profile.name, `third person while focusing: the bubble shows with the saved name (${JSON.stringify(b2)})`);
+  await c.page.keyboard.press("KeyV");
+  await c.page.waitForTimeout(300);
+}
+
+async function stepPowerSave(c) {
+  const p0 = await c.page.evaluate(() => window.__perf());
+  await c.page.waitForTimeout(1000);
+  const p1 = await c.page.evaluate(() => window.__perf());
+  const n = p1.renders - p0.renders;
+  check(p1.capped === true && p1.focusFps === 30, `focusing at a study seat caps the rendering (capped ${p1.capped}, focusFps ${p1.focusFps})`);
+  check(n >= 10 && n <= 36, `about 30 frames rendered in one second while focusing (${n})`);
+  c.focusRenders = n;
+}
+
+async function stepCheckIn(c) {
+  check(!(await c.visible("stamp")), "no stamp before 25 minutes");
+  await c.advance(26 * MIN);
+  await c.page.waitForTimeout(300);
+  const g = await c.game();
+  check(await c.visible("stamp"), `after fast-forwarding 26 minutes the check-in stamp appears (stampSeq ${g.stampSeq})`);
+  const sv = await c.save();
+  check(sv.daily[FOCUS_DAY]?.checkedIn === true, `the save marks ${FOCUS_DAY} checked in (${JSON.stringify(sv.daily[FOCUS_DAY])})`);
+  const time = await c.page.evaluate(() => document.querySelector('[data-testid="focus-time"]')?.textContent);
+  check(/^26:\d\d$/.test(time ?? ""), `the timer reads 26 minutes (${time})`);
+  await c.advance(1000);
+  check((await c.game()).stampSeq === g.stampSeq, "the stamp plays once per day (another tick does not stamp again)");
+}
+
+async function stepRestNotYet(c) {
+  const seat = c.focusSeat;
+  await c.el("rest").click();
+  await c.frames(2);
+  check(await c.visible("done-ask"), `"${await c.uiText("rest")}" with a task asks "${await c.uiText("doneTitle")}"`);
+  const ask = await c.page.evaluate(() => document.querySelector('[data-testid="done-ask"]')?.textContent ?? "");
+  check(ask.includes("线性代数") && ask.includes("26"), `the question names the task and the minutes (${JSON.stringify(ask)})`);
+  check((await c.state()).phase === "seated", "still seated while being asked");
+  await c.el("done-no").click();
+  await c.sampleUntil((x) => x.phase === "free", { stepMs: 50, limitMs: 15000 });
+  await c.page.waitForTimeout(800);
+  const sv = await c.save();
+  check(sv.activeSession === null && sv.sessions.length === 1 && sv.sessions[0].endReason === "rest", `the session is closed with endReason rest (${sv.sessions.length} sessions)`);
+  check(sv.tasks[0].doneMs === null && sv.tasks[0].totalSeconds >= 26 * 60, `"not yet" keeps the task in progress with its time (${sv.tasks[0].totalSeconds} s)`);
+  const seats = await c.page.evaluate(() => window.__seats());
+  check(seats.holds.some((h) => h.seatId === seat.id && h.state === "reserved" && h.occupantId === "player"), `${seat.id} is held for the player after leaving (${JSON.stringify(seats.holds)})`);
+  check(seats.props.join() === seat.id && seats.placements.map((p) => p.asset).sort().join() === "book_open,tea_cup", `the notebook and cup are on ${seat.id}'s table (${seats.props.join()} : ${seats.placements.map((p) => p.asset).join()})`);
+  const held = await c.page.evaluate(() => document.querySelector('[data-testid="return-held"]')?.textContent);
+  check((await c.visible("return-seat")) && /1[45]:\d\d/.test(held ?? ""), `the "${await c.uiText("returnSeat")}" button is shown with the remaining hold (${held})`);
+  check(seats.meshes > 0, `the props are meshes in the scene (${seats.meshes} meshes in the small props batch)`);
+}
+
+async function stepReturn(c) {
+  const seat = c.focusSeat;
+  // 先走开一点
+  await c.holdUntilMoved("KeyS", (yaw) => ({ x: -Math.sin(yaw), z: -Math.cos(yaw) }), 0.6);
+  await c.page.waitForTimeout(300);
+  await c.el("return-seat").click();
+  await c.sampleUntil((x) => x.phase === "seated", { limitMs: 20000 });
+  await c.frames(2);
+  const s = await c.state();
+  check(s.seatId === seat.id, `"back to my seat" walks back and sits at ${seat.id} (seat ${s.seatId})`);
+  const card = await c.page.evaluate(() => ({ value: document.querySelector('[data-testid="focus-input"]')?.value, start: document.querySelector('[data-testid="focus-start"]')?.textContent }));
+  const cont = await c.uiText("cardContinue");
+  check(card.value === "线性代数" && card.start === cont, `the card is prefilled with the unfinished task and offers "${cont}" (value ${JSON.stringify(card.value)}, button ${card.start})`);
+  const seats = await c.page.evaluate(() => window.__seats());
+  check(seats.props.length === 0, `sitting back down puts the props away (${seats.props.join() || "none"})`);
+  const g = await startFromCard(c, "");
+  check(g.focusing && g.focusText === "线性代数", `one Enter continues the same task (${g.focusText})`);
+  await c.advance(2 * MIN);
+  await c.el("rest").click();
+  await c.frames(2);
+  await c.el("done-yes").click();
+  await c.sampleUntil((x) => x.phase === "free", { stepMs: 50, limitMs: 15000 });
+  const sv = await c.save();
+  const t = sv.tasks[0];
+  check(sv.tasks.length === 1 && t.doneMs !== null && t.totalSeconds >= 28 * 60, `"done" completes the task; both sessions count towards it (${sv.tasks.length} task, ${t.totalSeconds} s, doneMs ${t.doneMs})`);
+  check(sv.sessions.length === 2 && sv.daily[FOCUS_DAY].focusSeconds >= 28 * 60 && sv.daily[FOCUS_DAY].checkedIn, `the save has 2 sessions and ${sv.daily[FOCUS_DAY].focusSeconds} s today, checked in`);
+}
+
+async function stepHoldExpires(c) {
+  await c.page.waitForTimeout(500);
+  check(await c.visible("return-seat"), "after leaving again the seat is held");
+  const p0 = await c.page.evaluate(() => window.__perf());
+  await c.page.waitForTimeout(1000);
+  const p1 = await c.page.evaluate(() => window.__perf());
+  check(p1.capped === false && p1.renders - p0.renders > (c.focusRenders ?? 0), `not focusing: no frame cap (${p1.renders - p0.renders} frames in one second vs ${c.focusRenders} while focusing)`);
+  await c.advance(15 * MIN + 1000);
+  const seats = await c.page.evaluate(() => window.__seats());
+  check(seats.holds.length === 0 && seats.props.length === 0 && !(await c.visible("return-seat")), `after 15 minutes the hold is released, the props and the button are gone (${seats.holds.length} holds)`);
+}
+
+async function stepStillThere(c) {
+  await sitAtStudySeat(c, "still there");
+  await startFromCard(c, "");
+  await c.advance(3 * 60 * MIN);
+  check(await c.visible("still-there"), `after 3 hours of focus "${await c.uiText("stillTitle")}" opens`);
+  const cd = await c.page.evaluate(() => document.querySelector('[data-testid="still-countdown"]')?.textContent);
+  check(/(9:5\d|10:00)/.test(cd ?? ""), `with a 10-minute countdown (${cd})`);
+  await c.el("still-yes").click();
+  const ack = await c.page.evaluate(() => window.__now());
+  await c.frames(2);
+  check(!(await c.visible("still-there")) && (await c.game()).focusing, "\"I'm here\" closes it and focus goes on");
+  await c.advance(3 * 60 * MIN);
+  check(await c.visible("still-there"), "3 hours after the answer it asks again");
+  await c.advance(10 * MIN);
+  await c.sampleUntil((x) => x.phase === "free", { stepMs: 50, limitMs: 15000 });
+  const sv = await c.save();
+  const last = sv.sessions.at(-1);
+  const want = ack + 3 * 60 * MIN;
+  check(sv.activeSession === null && last.endReason === "afk" && Math.abs(last.endMs - want) < 3000, `no answer for 10 minutes ends the session at the popup time (endReason ${last.endReason}, end ${last.endMs - want} ms from ack + 3 h)`);
+  check(await c.visible("toast"), "a soft note says the session was ended");
+}
+
+async function stepReload(c) {
+  await c.page.waitForTimeout(300);
+  await sitAtStudySeat(c, "reload");
+  await startFromCard(c, "关页面");
+  await c.advance(MIN);
+  await c.advance(16_000);
+  const before = await c.save();
+  const lastSeen = before.activeSession?.lastSeenMs;
+  check(typeof lastSeen === "number" && lastSeen > before.activeSession.startMs, `the heartbeat moves lastSeenMs while focusing (${lastSeen - before.activeSession?.startMs} ms after the start)`);
+  const startMs = before.activeSession.startMs;
+  await c.page.reload();
+  await c.page.evaluate(() => window.__ready);
+  const after = await c.save();
+  const rec = after.sessions.find((x) => x.startMs === startMs);
+  check(after.activeSession === null && rec?.endReason === "close" && rec.endMs >= lastSeen && rec.endMs - lastSeen < 10_000, `reopening the page records the open session up to the last heartbeat (endReason ${rec?.endReason}, end ${rec ? rec.endMs - lastSeen : "?"} ms after the last heartbeat seen before closing)`);
+  check(after.tasks.some((t) => t.text === "关页面" && t.totalSeconds >= 60), "the recorded time counts towards its task");
+  await c.el("enter").click();
+  await c.frames(2);
+}
+
+// 降级页上照样能专注：坐下之后卡片回车开始，角落计时器出现
+async function checkFocusWorks(c, what) {
+  if (!(await c.visible("focus-card"))) await sitAtStudySeat(c, what);
+  const g = await startFromCard(c, "");
+  check(g.focusing === true && (await c.visible("focus-hud")), `${what}: sitting down and starting focus works (focusing ${g.focusing})`);
+}
+
 // ───────────────────────── 主流程 ─────────────────────────
 
 let server;
 try {
   server = await serveDist();
   try {
-    await withPage(server.url + "/", async ({ page, errors }) => {
+    await withPage(server.url + "/?enter=1", async ({ page, errors }) => {
       pageErrors = errors;
       const world = await page.evaluate(() => window.__world());
       const c = makeContext(page, world);
@@ -793,7 +1047,7 @@ try {
     // 这一页允许且要求恰好一条降级警告（所以不用 withPage：它会把任何警告当成错误）；其他消息一律算错。
     {
       console.log("\nFallback (?assets=fail)");
-      const p = await openPage(server.url + "/?assets=fail");
+      const p = await openPage(server.url + "/?assets=fail&enter=1");
       try {
         const a = await p.page.evaluate(() => window.__assets());
         check(a.loaded === false && a.ids.length === 0, `the page boots with the furniture failed: loaded ${a.loaded}, ${a.ids.length} ids`);
@@ -809,6 +1063,10 @@ try {
         const c = makeContext(p.page, world);
         c.realAvatar = false;
         await runStep(c, "Fallback: window seat", (c) => stepSeatClass(c, "chairLow", "graybox chair on the fallback page"));
+        await runStep(c, "Fallback: focusing works", (c) => checkFocusWorks(c, "?assets=fail"));
+        await standIfSeated(c);
+        const fp = await p.page.evaluate(() => window.__seats());
+        check(fp.holds.length === 1 && fp.meshes === 0, `with the furniture failed the seat is still held but no props are drawn (${fp.holds.length} holds, ${fp.meshes} prop meshes)`);
         check(p.errors.filter((m) => m.startsWith("[console.warning]")).length === 2, "still exactly two warnings after playing on the fallback page");
       } finally {
         await p.browser.close();
@@ -817,7 +1075,7 @@ try {
     // 只有小人的 GLB 失败（?avatar=fail）：家具照常是真模型，玩家是占位小人；恰好一条说小人的警告，照样能走、能坐、能起身
     {
       console.log("\nFallback (?avatar=fail)");
-      const p = await openPage(server.url + "/?avatar=fail");
+      const p = await openPage(server.url + "/?avatar=fail&enter=1");
       try {
         const a = await p.page.evaluate(() => window.__assets());
         const av = await p.page.evaluate(() => ({ ...window.__avatar(), visible: window.__state().avatarVisible }));
@@ -826,6 +1084,7 @@ try {
         const c = makeContext(p.page, world);
         c.realAvatar = false;
         await runStep(c, "Avatar fallback: window seat", (c) => stepSeatClass(c, "chairLow", "real chair, placeholder avatar"));
+        await runStep(c, "Avatar fallback: focusing works", (c) => checkFocusWorks(c, "?avatar=fail"));
         await standIfSeated(c);
         const warns = p.errors.filter((m) => m.startsWith("[console.warning]"));
         const others = p.errors.filter((m) => !m.startsWith("[console.warning]"));
@@ -850,7 +1109,7 @@ try {
       check(frozen.a.clip === "write" && frozen.h1 === frozen.h2, `?pose=write: __shot freezes the clip (clip ${frozen.a.clip} at ${frozen.a.time} s, hashes ${frozen.h1} / ${frozen.h2})`);
     });
     // M3 批次 C：?look=（外观）、?pose=drink（手里的茶杯）、?bubble=（头顶气泡）。气泡跟着头顶走、第一人称里不显示自己的、长文字截断、拿掉后 DOM 里没有、冻结后位置确定
-    await withPage(server.url + "/?look=3.2.1.4.0.gh&pose=drink&bubble=" + encodeURIComponent("专注中"), async ({ page }) => {
+    await withPage(server.url + "/?enter=1&look=3.2.1.4.0.gh&pose=drink&bubble=" + encodeURIComponent("专注中"), async ({ page }) => {
       console.log("\nLook, cup and bubble (?look=3.2.1.4.0.gh&pose=drink&bubble=专注中)");
       const frames = (n) => page.evaluate((k) => new Promise((r) => { const f = (i) => (i ? requestAnimationFrame(() => f(i - 1)) : r()); f(k); }), n);
       await frames(3);
@@ -902,6 +1161,104 @@ try {
       const gone = await page.evaluate(() => ({ b: window.__bubble(), n: document.querySelectorAll(".bubble").length }));
       check(gone.b === null && gone.n === 0, `setBubble(null) removes the bubble (state ${JSON.stringify(gone.b)}, ${gone.n} elements)`);
     });
+    // ── M4 批次 B：专注流程（进入画面 → 卡片 → 专注 → 打卡 → 休息 → 占座与回座 → 占座到期 → "还在吗" → 关页面补记）。
+    // 这一页不带 ?enter=1：真的点一次"进入"。游戏时钟从 FOCUS_NOW 开始，快进用 __advanceClock + __tick。
+    await withPage(server.url + `/?now=${FOCUS_NOW}`, async ({ page, errors }) => {
+      pageErrors = errors;
+      console.log(`\nFocus flow (?now=${FOCUS_NOW})`);
+      const c = makeContext(page, await page.evaluate(() => window.__world()));
+      await runStep(c, "Entry screen", stepEntry);
+      await runStep(c, "Focus card and focusing", stepFocusCard);
+      await runStep(c, "Power saving while focusing", stepPowerSave);
+      await runStep(c, "Check-in after 25 minutes (fake clock)", stepCheckIn);
+      await runStep(c, "Rest: done? -> not yet; the seat is held with props", stepRestNotYet);
+      await runStep(c, "Back to my seat: prefilled, one key to continue, then done", stepReturn);
+      await runStep(c, "The hold expires after 15 minutes", stepHoldExpires);
+      await runStep(c, "Still there? (3 h, then 10 min without an answer)", stepStillThere);
+      await runStep(c, "Closing and reopening the page records the open session", stepReload);
+    });
+    // 番茄钟 25/5：存档里改设置后刷新（设置面板是批次 D）；到点只是一条柔和的提示，不切换状态
+    await withPage(server.url + `/?enter=1&now=${FOCUS_NOW}`, async ({ page, errors }) => {
+      pageErrors = errors;
+      console.log("\nPomodoro (25/5)");
+      await page.evaluate(() => {
+        const k = "seaside-study.v1";
+        const s = JSON.parse(localStorage.getItem(k));
+        s.settings.pomodoro = "25/5";
+        localStorage.setItem(k, JSON.stringify(s));
+      });
+      await page.reload();
+      await page.evaluate(() => window.__ready);
+      const c = makeContext(page, await page.evaluate(() => window.__world()));
+      await runStep(c, "Pomodoro cues", async (c) => {
+        check((await c.save()).settings.pomodoro === "25/5", "the save has pomodoro 25/5 after the reload");
+        await sitAtStudySeat(c, "pomodoro");
+        await startFromCard(c, "");
+        await c.advance(24 * MIN);
+        check(!(await c.visible("toast")), "no cue before 25 minutes");
+        await c.advance(MIN + 1000);
+        const k1 = await page.evaluate(() => document.querySelector('[data-testid="toast"]')?.dataset.key ?? null);
+        check(k1 === "pomoBreak" && (await c.game()).focusing === true, `after 25 minutes a gentle "time for a break" note and focus goes on (note ${k1})`);
+        await c.el("rest").click();
+        await c.sampleUntil((x) => x.phase === "free", { stepMs: 50, limitMs: 15000 });
+        await c.advance(5 * MIN + 1000);
+        const k2 = await page.evaluate(() => document.querySelector('[data-testid="toast"]')?.dataset.key ?? null);
+        check(k2 === "pomoBack", `after a 5-minute break a "back to your seat" note (note ${k2})`);
+      });
+    });
+    // 存档损坏：启动前往存档键里写一段不是 JSON 的东西（只写一次：刷新时不再写）。页面照常进、原始字符串在备份键里、能专注
+    await withPage(
+      server.url + "/?enter=1",
+      async ({ page, errors }) => {
+        pageErrors = errors;
+        console.log("\nCorrupted save");
+        const c = makeContext(page, await page.evaluate(() => window.__world()));
+        await runStep(c, "Corrupted save", async (c) => {
+          const g = await c.game();
+          const backup = g.load.backupKey ? await page.evaluate((k) => localStorage.getItem(k), g.load.backupKey) : null;
+          check(g.load.status === "reset" && backup === "{not json", `a corrupted save is reset and the raw text kept in ${g.load.backupKey} (status ${g.load.status}, backup ${JSON.stringify(backup)})`);
+          const main = await page.evaluate(() => JSON.parse(localStorage.getItem("seaside-study.v1") ?? "null"));
+          check(main?.schemaVersion === 1 && typeof main.profile?.name === "string", "a clean save was written back under the main key");
+          check(!(await c.visible("storage-notice")), "no storage warning (storage works)");
+          await checkFocusWorks(c, "corrupted save");
+        });
+      },
+      {
+        init: () => {
+          if (!sessionStorage.getItem("seeded")) {
+            localStorage.setItem("seaside-study.v1", "{not json");
+            sessionStorage.setItem("seeded", "1");
+          }
+        },
+      },
+    );
+    // localStorage 不可用（隐私模式之类：访问就抛错）：内存存档、提示"关闭页面后记录不会保留"、照样能专注
+    await withPage(
+      server.url + "/?enter=1",
+      async ({ page, errors }) => {
+        pageErrors = errors;
+        console.log("\nlocalStorage unavailable");
+        const c = makeContext(page, await page.evaluate(() => window.__world()));
+        await runStep(c, "localStorage unavailable", async (c) => {
+          const g = await c.game();
+          check(g.load.volatile === true && g.volatile === true, `the page boots on an in-memory save (load.volatile ${g.load.volatile})`);
+          const want = await c.uiText("storageVolatile");
+          const text = await page.evaluate(() => document.querySelector('[data-testid="storage-notice"]')?.textContent ?? null);
+          check(text?.includes(want) === true, `the page says ${JSON.stringify(want)} (${JSON.stringify(text)})`);
+          await checkFocusWorks(c, "no localStorage");
+        });
+      },
+      {
+        init: () => {
+          Object.defineProperty(window, "localStorage", {
+            configurable: true,
+            get() {
+              throw new DOMException("The operation is insecure.", "SecurityError");
+            },
+          });
+        },
+      },
+    );
     // 没有错误：withPage 在 fn 之后若收集到页面错误会抛出
     check(true, "no page errors or console errors/warnings");
   } catch (e) {

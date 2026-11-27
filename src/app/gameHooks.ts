@@ -1,0 +1,66 @@
+/**
+ * M4 批次 B 的测试钩子（玩法）：读专注流程和存档、拨游戏时钟、立刻跑一次 tick、读渲染计数、占座道具、界面截图机位。
+ * 和 hooks.ts 一样只给工具读状态和找坐标用：端到端测试里的动作仍然是真实的点击和按键。
+ */
+import { type SeatHold, type SeatTable } from "../actors/seats";
+import { type Lang } from "../i18n/strings";
+import { type Save } from "../game/save";
+import { type Placement } from "../world/placements";
+import { type FocusFlow } from "./focus";
+import { type Store, type UiState } from "./store";
+import { UI_SHOT_NAMES } from "./uiShots";
+import { clock } from "./clock";
+
+declare global {
+  interface Window {
+    /** 界面和专注流程的状态（store 的快照，外加流程的 status 和读档结果）。 */
+    __game(): UiState & { status: "focus" | "rest"; load: { status: string; backupKey: string | null; volatile: boolean; writeFailed: boolean } };
+    /** 当前存档（深拷贝）。 */
+    __save(): Save;
+    /** 游戏时钟的"现在"。 */
+    __now(): number;
+    /** 把游戏时钟往前拨 ms 毫秒（不自动 tick；要立刻生效再调 __tick）。 */
+    __advanceClock(ms: number): number;
+    /** 立刻跑一次专注流程的 tick（打卡、番茄钟、"还在吗"、心跳、占座到期）并刷新界面和气泡。 */
+    __tick(): void;
+    /** 主循环的渲染计数（限帧检查用）、现在是否限到 30 fps、标签页是否隐藏。 */
+    __perf(): { renders: number; capped: boolean; hidden: boolean; focusFps: 30 | 60 };
+    /** 座位占用表和桌上摆着的占座道具。 */
+    __seats(): { holds: SeatHold[]; props: string[]; placements: Placement[]; meshes: number };
+    __uiShotNames(): string[];
+    /** 界面截图机位：3D 冻在固定机位，界面用固定的假数据（见 uiShots.ts）。返回 false = 名字不认识。 */
+    __uiShot(name: string, lang?: Lang): boolean;
+  }
+}
+
+export type GameHookContext = {
+  flow: FocusFlow;
+  store: Store<UiState>;
+  seats: SeatTable;
+  props: { shown(): string[]; placements(): Placement[]; meshes(): number };
+  load: { status: string; backupKey: string | null; volatile: boolean };
+  writeFailed(): boolean;
+  tick(): void;
+  perf(): { renders: number; capped: boolean };
+  uiShot(name: string, lang: Lang): boolean;
+};
+
+const NAMES = ["__game", "__save", "__now", "__advanceClock", "__tick", "__perf", "__seats", "__uiShotNames", "__uiShot"] as const;
+
+export function installGameHooks(ctx: GameHookContext): () => void {
+  window.__game = () => ({ ...ctx.store.get(), status: ctx.flow.status(), load: { ...ctx.load, writeFailed: ctx.writeFailed() } });
+  window.__save = () => JSON.parse(JSON.stringify(ctx.flow.save)) as Save;
+  window.__now = () => clock.now();
+  window.__advanceClock = (ms) => {
+    clock.advance(ms);
+    return clock.now();
+  };
+  window.__tick = () => ctx.tick();
+  window.__perf = () => ({ ...ctx.perf(), hidden: document.hidden, focusFps: ctx.flow.save.settings.focusFps });
+  window.__seats = () => ({ holds: ctx.seats.all(clock.now()), props: ctx.props.shown(), placements: ctx.props.placements(), meshes: ctx.props.meshes() });
+  window.__uiShotNames = () => [...UI_SHOT_NAMES];
+  window.__uiShot = (name, lang = "zh") => ctx.uiShot(name, lang);
+  return () => {
+    for (const n of NAMES) delete (window as unknown as Record<string, unknown>)[n];
+  };
+}

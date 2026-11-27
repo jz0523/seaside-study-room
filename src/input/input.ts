@@ -22,6 +22,11 @@ export class Input {
   onHoverEnd: (() => void) | null = null;
   onWheel: ((deltaPixels: number) => void) | null = null;
   onKey: ((code: string) => void) | null = null;
+  /**
+   * 现在是否不接收键盘（M4：进入画面、专注卡片等面板盖在 3D 画面上时为 true）：按键不记、不触发 onKey，axis() 恒为 0。
+   * 点击和拖拽不用它挡——面板的遮罩盖住了画布，指针事件本来就落不到画布上。
+   */
+  blocked: () => boolean = () => false;
 
   private readonly keys = new Set<string>();
   private pointer: { x: number; y: number; dragging: boolean } | null = null;
@@ -50,7 +55,7 @@ export class Input {
         this.keys.clear(); // macOS 按住 Cmd 时会丢其他键的 keyup
         return;
       }
-      if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e) || this.blocked()) return;
       this.keys.add(e.code);
       if (!e.repeat) this.onKey?.(e.code);
     });
@@ -111,6 +116,7 @@ export class Input {
 
   /** x：右为正；z：前为正。 */
   axis(): Axis {
+    if (this.blocked()) return { x: 0, z: 0 };
     const has = (...codes: string[]) => codes.some((c) => this.keys.has(c));
     return {
       x: (has("KeyD", "ArrowRight") ? 1 : 0) - (has("KeyA", "ArrowLeft") ? 1 : 0),
