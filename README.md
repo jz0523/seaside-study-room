@@ -11,10 +11,6 @@ while a few classmates quietly do the same.
 
 three.js · Preact · TypeScript · Vite · Blender (scripted, headless)
 
-<sub>Above: cover art. Below: the game itself — the view from a window seat, rendered live in the browser.</sub>
-
-![In the game: sitting at the window seat, looking out at the sea](docs/screenshots/hero.jpg)
-
 </div>
 
 ---
