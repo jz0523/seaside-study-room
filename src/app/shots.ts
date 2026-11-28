@@ -1,4 +1,4 @@
-import { DIMS, seatById, type Layout, type RoomId } from "../layout";
+import { DIMS, TERRACE, seatById, type Layout, type RoomId } from "../layout";
 import { SEAT_CAMERA_NAV, firstPersonPose, seatView, thirdPersonPose, type Pose } from "../camera/math";
 import { FOCUS_DROP, SEATED_DEFAULT_PITCH, THIRD_DEFAULT_DIST, THIRD_DEFAULT_PITCH } from "../camera/rig";
 import { buildNav, type Nav } from "../nav/nav";
@@ -103,13 +103,18 @@ export function seatCameraNav(layout: Layout): Nav {
 }
 
 /**
- * 坐在 seatId 上、镜头距离 dist 时第三人称镜头的方向和俯仰（math.ts 的 seatView）：避开墙、门洞、高家具和别的座位上（可能坐着人）的头。
+ * 坐在 seatId 上、镜头距离 dist 时第三人称镜头的方向和俯仰（math.ts 的 seatView）：避开墙、门洞、1.2 m 以上的家具（书架、梯子、落地灯、龟背竹）、
+ * 阳伞的杆和别的座位上（可能坐着人）的头。
  * main.ts 入座时和 seated-third-* 机位都用它，所以截图里的机位就是游戏里第三人称坐下后停稳的镜头。
  */
 export function seatedThirdView(seatId: string, dist: number, layout: Layout): { yaw: number; pitch: number } {
   const s = seatById(seatId);
   const heads = layout.seats.filter((o) => o.id !== seatId).map((o) => ({ x: o.pos.x, y: o.seatHeight + DIMS.eyeSeatOffset, z: o.pos.z }));
-  return seatView(seatedFocus(seatId), s.yaw, dist, seatCameraNav(layout), heads);
+  // 阳伞的杆：穿过露台小圆桌的桌心、高过镜头，但不是布局里的障碍物（小圆桌本身只有 0.45 m）
+  const columns = layout.obstacles
+    .filter((o) => o.id === "patio-table")
+    .map((o) => ({ x: (o.rect.x0 + o.rect.x1) / 2, z: (o.rect.z0 + o.rect.z1) / 2, r: TERRACE.parasol.pole }));
+  return seatView(seatedFocus(seatId), s.yaw, dist, seatCameraNav(layout), heads, columns);
 }
 
 function seatedThird(seatId: string, layout: Layout): Pose {

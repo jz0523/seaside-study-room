@@ -196,9 +196,9 @@ test("seated third-person shots (2026-11-28): the settled in-game camera, behind
     expect(isFree(nav, p.pos.x, p.pos.z), name).toBe(true);
     const eye = { x: seat.pos.x, y: seat.seatHeight + DIMS.eyeSeatOffset, z: seat.pos.z };
     expect(Math.hypot(p.pos.x - eye.x, p.pos.y - eye.y, p.pos.z - eye.z), name).toBeGreaterThan(1.05); // 小人不被藏起来（rig 的 SHOW_AVATAR_BEYOND）
-    // 镜头在身后（视线和座位朝向的水平夹角不超过 80°）
+    // 镜头在身后（视线和座位朝向的水平夹角不超过 80°）；沙发背靠墙、两头是邻座和落地灯，只能从侧前方看（不超过 2.4 rad）
     const yaw = Math.atan2(p.target.x - p.pos.x, p.target.z - p.pos.z);
-    expect(Math.abs(wrapAngle(yaw - seat.yaw)), name).toBeLessThanOrEqual(1.4 + 1e-6);
+    expect(Math.abs(wrapAngle(yaw - seat.yaw)), name).toBeLessThanOrEqual((name === "seated-third-sofa" ? 2.4 : 1.4) + 1e-6);
   }
   // 窗边和长桌：身后有地方，就在正后方
   for (const name of ["seated-third-window", "seated-third-longtable"] as const) {
@@ -216,4 +216,18 @@ test("every seat has a seated third-person view that keeps the figure visible at
     const eye = { x: seat.pos.x, y: seat.seatHeight + DIMS.eyeSeatOffset, z: seat.pos.z };
     expect(Math.hypot(pose.pos.x - eye.x, pose.pos.y - eye.y, pose.pos.z - eye.z), seat.id).toBeGreaterThan(1.05);
   }
+});
+
+test("the seated third-person view of sofa A 2 keeps the floor lamp off the line of sight", () => {
+  const nav = seatCameraNav(LAYOUT);
+  const p = shotPose("seated-third-sofa", LAYOUT, wallNav);
+  const lamp = LAYOUT.obstacles.find((o) => o.id === "floor-lamp")!.rect;
+  const c = { x: (lamp.x0 + lamp.x1) / 2, z: (lamp.z0 + lamp.z1) / 2 };
+  const f = p.target;
+  const len = Math.hypot(p.pos.x - f.x, p.pos.z - f.z);
+  const ux = (p.pos.x - f.x) / len;
+  const uz = (p.pos.z - f.z) / len;
+  const s = Math.max(0, Math.min(len, (c.x - f.x) * ux + (c.z - f.z) * uz));
+  expect(Math.hypot(f.x + ux * s - c.x, f.z + uz * s - c.z)).toBeGreaterThan(0.5);
+  expect(isFree(nav, p.pos.x, p.pos.z)).toBe(true);
 });
