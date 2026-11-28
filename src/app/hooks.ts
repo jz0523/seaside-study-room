@@ -17,7 +17,7 @@ import { type AvatarSpec } from "../avatar/looks";
 import { type PlayerAvatar, type PoseStage } from "../avatar/player";
 import { sceneProbes, seaProbes, sphereProbes, type RefPlacement } from "./probes";
 import { type Store, type UiState } from "./store";
-import { POSE_SHOTS, SHOT_NAMES, isPoseShot, isShotName, shotPose } from "./shots";
+import { POSE_SHOTS, SEATED_THIRD_SHOTS, SHOT_NAMES, isPoseShot, isSeatedThirdShot, isShotName, shotPose } from "./shots";
 import { FRAME_COST, PICK_GRID, frameSync, measurePickCost, median, p95, pickGridPoints, type FrameSync, type PickCost } from "./cost";
 
 type Sample = { r: number; g: number; b: number; luma: number; sd: number; onScreen: boolean };
@@ -29,6 +29,25 @@ declare global {
     __ready: Promise<void>;
     /** WebGL 2 能不能用（不能用时页面是说明页，别的钩子都不装）；forced = ?webgl=fail。M5 批次 C。 */
     __webgl?: () => { available: boolean; forced: boolean; lang: string };
+    /**
+     * 手机与平板（2026-11-28，main.ts）：touch = 触屏设备（input/device.ts）；fov / hfov = 主相机现在的垂直 / 水平视野（度）；
+     * fpsCap = 整体帧率上限（设置的"画面帧率"，没设过跟着设备）；capped = 这一帧在不在 30 fps 限帧下；insets = 安全区（px）；
+     * zone = 摇杆区；stick = 摇杆画在哪、在不在用；axis = 现在的移动输入（键盘或摇杆）；dist = 第三人称镜头距离；bubbles = 小屏的气泡预算（桌面 null）。
+     */
+    __device?: () => {
+      touch: boolean;
+      fov: number;
+      hfov: number;
+      aspect: number;
+      fpsCap: 30 | 60;
+      capped: boolean;
+      insets: { top: number; right: number; bottom: number; left: number };
+      zone: { x0: number; y0: number; x1: number; y1: number };
+      stick: { shown: boolean; active: boolean; base: { x: number; y: number }; thumb: { x: number; y: number } };
+      axis: { x: number; z: number };
+      dist: number;
+      bubbles: { maxShown: number | null; extraSteps: number | null };
+    };
     /** 切到命名机位并冻结模拟。返回 false 表示机位名无效。 */
     __shot(name: string): boolean;
     /** 和 __shot 一样冻结（NPC 回到开局、定在代表帧），但相机放在给定的位置、看向给定的点（M5 最终验收：测"镜头贴着 NPC 的头"）。 */
@@ -51,9 +70,11 @@ declare global {
       z: number;
       yaw: number;
       camYaw: number;
+      /** 坐着时第三人称镜头所在的"身后"方向（视线 yaw，CameraRig.seatViewYaw）；没坐着是 null。 */
+      seatViewYaw: number | null;
       /** 真实 THREE 相机的世界坐标，以及镜头当前的 pitch；dir / right = 真实相机的视线方向和屏幕右方（世界坐标，单位向量，取自 matrixWorld）。 */
       cam: { x: number; y: number; z: number; pitch: number; dir: { x: number; y: number; z: number }; right: { x: number; y: number; z: number } };
-      /** 玩家的小人当前是否可见（第一人称入座时应为 false）。 */
+      /** 玩家的小人当前是否可见（第一人称、或第三人称镜头被墙推到眼前时为 false）。 */
       avatarVisible: boolean;
     };
     /** 玩家的小人：real = 真角色（false = 模型没加载出来，是占位小人）；clip / time = 正在播的片段和它的时刻；look = 外观（占位小人为 null）。 */
@@ -221,9 +242,11 @@ export function installHooks(ctx: HookContext): () => void {
     ctx.uiRoot.style.display = "none";
     ctx.ring.visible = false;
     // 小人的动画冻结在当前状态对应片段的固定时刻（和环境冻结在 STILL_T 是一回事）。第一人称里自己的小人是隐藏的；
-    // avatar-pose-* 机位里场上换成摆好姿势的那几个，玩家自己的也隐藏
+    // avatar-pose-* 机位里场上换成摆好姿势的那几个，玩家自己的也隐藏。seated-third-* 机位：自己的小人坐在那个座位上（只是画面，玩家的状态不动）
     const posing = isShotName(name) && isPoseShot(name);
-    ctx.avatar.freeze(player.state, ctx.eyeY(), !name.startsWith("seated-") && !posing);
+    const seatedThird = isSeatedThirdShot(name) ? seatById(SEATED_THIRD_SHOTS[name]) : null;
+    if (seatedThird) ctx.avatar.freeze({ pos: { ...seatedThird.pos }, yaw: seatedThird.yaw, sit: 1, phase: "seated", seatId: seatedThird.id, moving: false }, seatedThird.seatHeight + DIMS.eyeSeatOffset, true);
+    else ctx.avatar.freeze(player.state, ctx.eyeY(), !name.startsWith("seated-") && !posing);
     ctx.stage?.show(posing ? POSE_SHOTS[name].figures : null);
     ctx.applyPose(pose);
     ctx.outdoor.update(STILL_T); // 云冻结在固定时刻：截图和确定性检查都依赖它
@@ -304,6 +327,7 @@ export function installHooks(ctx: HookContext): () => void {
     z: player.state.pos.z,
     yaw: player.state.yaw,
     camYaw: rig.yaw,
+    seatViewYaw: rig.seatViewYaw,
     cam: (() => {
       const e = camera.matrixWorld.elements; // 列 0 = 相机的 +x（屏幕右方），列 2 = +z（视线的反方向）
       const r = Math.hypot(e[0]!, e[1]!, e[2]!) || 1;

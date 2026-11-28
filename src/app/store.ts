@@ -68,4 +68,6 @@ export type UiState = {
   renderScale: number;
   /** 另一个标签页写了存档（M5 批次 B）：提示"已在别的标签页打开"。 */
   otherTab: boolean;
+  /** 触屏设备（2026-11-28，input/device.ts）：操作提示换成触屏版，设置里多一项"画面帧率"。启动时定，之后不变。 */
+  touch: boolean;
 } & FlowView;

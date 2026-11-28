@@ -74,7 +74,7 @@ export const AVATAR_MANIFEST_URL = import.meta.env.BASE_URL + "assets/models/ava
 export type LoadKind = "furniture" | "avatar";
 
 /** onProgress：两个 GLB 各自的下载进度（0–1；总大小未知时按 0 报，加载结束——成功或失败——报 1）。进入画面的进度条用。 */
-export async function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boolean; forceAssetFail?: boolean; forceAvatarFail?: boolean; avatarPose?: ClipName | null; avatarSpec?: AvatarSpec; onProgress?: (kind: LoadKind, fraction: number) => void }): Promise<SceneHandles> {
+export async function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boolean; forceAssetFail?: boolean; forceAvatarFail?: boolean; avatarPose?: ClipName | null; avatarSpec?: AvatarSpec; shadowMapMax?: number; onProgress?: (kind: LoadKind, fraction: number) => void }): Promise<SceneHandles> {
   const progress = (kind: LoadKind) => (e: ProgressEvent) => opts.onProgress?.(kind, e.total > 0 ? Math.min(1, e.loaded / e.total) : 0);
   // ── 环境层 ──
   const renderer = createRenderer(canvas);
@@ -88,7 +88,8 @@ export async function buildScene(canvas: HTMLCanvasElement, opts: { refMode: boo
   // 非参考模式：窗外的藤架在南墙以南、朝太阳一侧，在建筑包围盒之外，要并进阴影相机的覆盖范围，叶影才会落到地板上。
   // 参考模式不建藤架，也不并包围盒：参考场景的阴影拟合和灯光门的读数保持原样。
   const bounds = opts.refMode ? buildingBounds(LAYOUT) : unionBounds(buildingBounds(LAYOUT), vinesBounds(LAYOUT));
-  const lights = createLights(scene, bounds, { maxMapSize: Math.min(4096, renderer.capabilities.maxTextureSize) });
+  // shadowMapMax（2026-11-28）：触屏设备传 2048（贴图占的显存是 4096 的四分之一；阴影偏移按像素边长跟着变，lights.ts），桌面不传 = 4096
+  const lights = createLights(scene, bounds, { maxMapSize: Math.min(opts.shadowMapMax ?? 4096, renderer.capabilities.maxTextureSize) });
 
   // ── 内容层 ──
   const shell = buildShell(LAYOUT, { planks: !opts.refMode });

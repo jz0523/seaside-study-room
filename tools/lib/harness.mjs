@@ -43,9 +43,13 @@ const GPU_ARGS = process.env.GATE_GPU === "default" ? [] : ["--force_low_power_g
  * bfcache：true = 打开往返缓存（Playwright 默认用 --disable-back-forward-cache 把它关了；M5 批次 B 的端到端测试要真的从缓存里恢复页面）。
  * args：额外的 Chrome 启动参数（M5 批次 C：--disable-webgl 真的关掉 WebGL）。
  * route：async (page) => {…}，在 goto 之前调，用来挂 page.route（M5 批次 C：让某个模型 / 音频文件真的 404）。
+ * locale：浏览器语言（navigator.language 和 Accept-Language；2026-11-28 五种界面语言的检测用 zh-TW / ja-JP / ko-KR 打开）。不给 = Chrome 的默认（en-US）。
  * 返回值里的 messages 是页面的全部控制台消息 { type, text, url }（url = 消息来源，例如浏览器自己报的"Failed to load resource"指向哪个文件）。
+ * device：Playwright 的设备描述（2026-11-28 手机与平板：devices["iPhone 13"] 之类，带 isMobile / hasTouch / userAgent / deviceScaleFactor），
+ * 给了就按它建上下文；width / height 仍是视口（不给就用设备自己的视口）。safeArea：{ top, right, bottom, left }（px），用 CDP 的
+ * Emulation.setSafeAreaInsetsOverride 模拟刘海和底部手势条（页面的 env(safe-area-inset-*) 读到它），在 goto 之前设。
  */
-export async function openPage(url, { width = 1280, height = 720, deviceScaleFactor = 1, init = null, bfcache = false, args = [], route = null } = {}) {
+export async function openPage(url, { width, height, deviceScaleFactor, init = null, bfcache = false, args = [], route = null, locale = undefined, device = null, safeArea = null } = {}) {
   const browser = await chromium.launch({
     channel: "chrome",
     headless: true,
@@ -53,7 +57,16 @@ export async function openPage(url, { width = 1280, height = 720, deviceScaleFac
     ...(bfcache ? { ignoreDefaultArgs: ["--disable-back-forward-cache"] } : {}),
   });
   // bfcache 的那一页还要在同一个上下文里开第二个标签页（同一份 localStorage）：browser.newPage() 的上下文不让再开页，所以显式建上下文
-  const page = bfcache ? await (await browser.newContext({ viewport: { width, height }, deviceScaleFactor })).newPage() : await browser.newPage({ viewport: { width, height }, deviceScaleFactor });
+  const viewport = { width: width ?? device?.viewport?.width ?? 1280, height: height ?? device?.viewport?.height ?? 720 };
+  const scale = deviceScaleFactor ?? device?.deviceScaleFactor ?? 1;
+  const ctxOpts = device ? { ...device, viewport, screen: viewport, deviceScaleFactor: scale, locale } : { viewport, deviceScaleFactor: scale, locale };
+  delete ctxOpts.defaultBrowserType;
+  const page = bfcache || device ? await (await browser.newContext(ctxOpts)).newPage() : await browser.newPage(ctxOpts);
+  if (safeArea) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: safeArea });
+    page.__cdp = cdp;
+  }
   if (init) await page.addInitScript(init);
   if (route) await route(page);
   const errors = [];

@@ -59,3 +59,70 @@ it("a generated name (either spelling) is shown in the current language; a name 
     expect(displayName(own, "en")).toBe(own);
   }
 });
+
+// ── 2026-11-28：繁体、日文、韩文 ──
+const LANGS5 = ["zh", "zh-Hant", "ja", "ko", "en"] as const;
+
+it("five word lists of 24 adjectives and 24 nouns each, paired by index, no duplicates or blanks", () => {
+  for (const list of [NAME_ADJECTIVES, NAME_NOUNS])
+    for (const lang of LANGS5) {
+      expect(list[lang].length, lang).toBe(24);
+      expect(new Set(list[lang]).size, lang).toBe(24);
+      for (const w of list[lang]) expect(w.trim() === w && w.length > 0 && !w.includes(" "), `${lang} ${JSON.stringify(w)}`).toBe(true);
+    }
+  expect(nameOf([0, 0], "zh-Hant")).toBe("睏睏松果");
+  expect(nameOf([0, 0], "ja")).toBe("ねむねむまつぼっくり");
+  expect(nameOf([0, 0], "ko")).toBe("졸린 솔방울");
+});
+
+it("every combination in every language fits NAME_MAX; zh / zh-Hant / ja are written together, ko / en with one space; all 576 differ within a language", () => {
+  for (const lang of LANGS5) {
+    const seen = new Set<string>();
+    for (let a = 0; a < 24; a++)
+      for (let n = 0; n < 24; n++) {
+        const s = nameOf([a, n], lang);
+        expect(graphemeCount(s), s).toBeLessThanOrEqual(NAME_MAX);
+        if (lang === "ko" || lang === "en") expect(s.split(" ").length, s).toBe(2);
+        else expect(s, s).not.toContain(" ");
+        seen.add(s);
+      }
+    expect(seen.size, lang).toBe(576);
+  }
+});
+
+it("a generated name in any of the five spellings is shown in the current language", () => {
+  for (const parts of [[0, 0], [5, 17], [23, 23], [14, 21], [20, 11]] as const) {
+    const all = LANGS5.map((l) => nameOf(parts, l));
+    for (const stored of all) {
+      expect(parseGeneratedName(stored), stored).toEqual(parts);
+      for (const lang of LANGS5) expect(displayName(stored, lang)).toBe(nameOf(parts, lang));
+    }
+  }
+  expect(displayName("ねむねむまつぼっくり", "zh")).toBe("困困松果");
+  expect(displayName("졸린 솔방울", "zh-Hant")).toBe("睏睏松果");
+  expect(displayName("睏睏松果", "ko")).toBe("졸린 솔방울");
+  for (const own of ["ねむねむ", "졸린솔방울", "졸린  솔방울", "まつぼっくりねむねむ"]) expect(parseGeneratedName(own)).toBeNull();
+});
+
+it("a string spelled the same in two languages (Traditional / Simplified look-alikes) maps to one fixed pair: the same pair in both", () => {
+  const owners = new Map<string, Array<{ lang: string; parts: readonly [number, number] }>>();
+  for (const lang of LANGS5)
+    for (let a = 0; a < 24; a++)
+      for (let n = 0; n < 24; n++) {
+        const s = nameOf([a, n], lang);
+        owners.set(s, [...(owners.get(s) ?? []), { lang, parts: [a, n] }]);
+      }
+  const shared = [...owners.entries()].filter(([, o]) => o.length > 1);
+  // 繁简同形的词不少（"暖暖"、"松果"……），所以确实有撞车的名字
+  expect(shared.length).toBeGreaterThan(50);
+  for (const [s, o] of shared) {
+    // 只在简体和繁体之间撞车，且两边是同一对下标：取哪一个结果都一样
+    expect(o.map((x) => x.lang).sort(), s).toEqual(["zh", "zh-Hant"]);
+    expect(o[0]!.parts, s).toEqual(o[1]!.parts);
+    expect(parseGeneratedName(s), s).toEqual(o[0]!.parts);
+  }
+  // 例子："暖暖松果"（简繁同形）= [2, 0]；日文里是"ぽかぽかまつぼっくり"
+  expect(parseGeneratedName("暖暖松果")).toEqual([2, 0]);
+  expect(displayName("暖暖松果", "ja")).toBe("ぽかぽかまつぼっくり");
+  expect(displayName("暖暖松果", "zh-Hant")).toBe("暖暖松果");
+});

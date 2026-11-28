@@ -24,7 +24,7 @@
  * src/game/ 不碰 window / localStorage：调用方把 `() => window.localStorage` 传进来。
  */
 import { type AvatarSpec, DEFAULT_AVATAR, validateLook } from "../avatar/looks";
-import { type Lang, detectLang } from "../i18n/strings";
+import { type Lang, detectLang, isLang } from "../i18n/strings";
 import { type DayKey, isDayKey } from "./calendar";
 import { randomName } from "./names";
 import { graphemeCount, normalizeLine, normalizeMultiline, truncateGraphemes } from "./text";
@@ -61,7 +61,11 @@ export type ActiveSession = { taskId: string | null; startMs: number; lastSeenMs
 /** 画质（M5 批次 B，app/quality.ts）：auto = 卡顿时自动降档、流畅时回升；其余 = 固定在那一档。 */
 export type QualitySetting = "auto" | "high" | "medium" | "low";
 export const QUALITY_SETTINGS: readonly QualitySetting[] = ["auto", "high", "medium", "low"];
-export type Settings = { pomodoro: PomodoroMode; focusFps: 30 | 60; volumes: { music: number; waves: number; rain: number }; quality: QualitySetting };
+/**
+ * fps（2026-11-28 手机与平板适配）：整体的帧率上限（不只是专注时）。不写 = 跟着设备：触屏设备 30、桌面 60（不限）。
+ * 只有在设置里点过才写进存档，所以桌面的存档和以前逐字节相同；旧存档没有这个字段，读进来也不补。
+ */
+export type Settings = { pomodoro: PomodoroMode; focusFps: 30 | 60; volumes: { music: number; waves: number; rain: number }; quality: QualitySetting; fps?: 30 | 60 };
 export type Profile = { name: string; avatar: AvatarSpec; lang: Lang };
 
 export type Save = {
@@ -136,7 +140,8 @@ type Ctx = { problems: string[]; random: () => number; browserLang?: string };
 
 function validateProfile(x: unknown, ctx: Ctx): Profile {
   const o = isObj(x) ? x : (ctx.problems.push("profile: not an object"), {} as Record<string, unknown>);
-  const lang: Lang = o.lang === "zh" || o.lang === "en" ? o.lang : (ctx.problems.push("profile.lang"), detectLang(ctx.browserLang));
+  // 五种语言（2026-11-28）；旧存档的 "zh" / "en" 原样读。未知值 → 按浏览器语言检测，记为问题（备份、回写）
+  const lang: Lang = isLang(o.lang) ? o.lang : (ctx.problems.push("profile.lang"), detectLang(ctx.browserLang));
   const name = isValidName(o.name) ? normalizeLine(o.name) : (ctx.problems.push("profile.name"), randomName(lang, ctx.random));
   const avatar = validateLook(o.avatar);
   const raw = isObj(o.avatar) ? o.avatar : {};
@@ -158,6 +163,10 @@ function validateSettings(x: unknown, ctx: Ctx): Settings {
   // M5 加的字段：M4 及更早的存档没有它，补默认值、不算损坏（不备份、照常 "loaded"）；有但不认识才算要修的
   const quality =
     o.quality === undefined ? DEFAULT_SETTINGS.quality : QUALITY_SETTINGS.includes(o.quality as QualitySetting) ? (o.quality as QualitySetting) : (ctx.problems.push("settings.quality"), DEFAULT_SETTINGS.quality);
+  // 2026-11-28：fps 可以不写（= 跟着设备）；写了但不是 30 / 60 → 去掉（跟着设备），记一个问题
+  if (o.fps === undefined) return { pomodoro, focusFps, volumes, quality };
+  if (o.fps === 30 || o.fps === 60) return { pomodoro, focusFps, volumes, quality, fps: o.fps };
+  ctx.problems.push("settings.fps");
   return { pomodoro, focusFps, volumes, quality };
 }
 

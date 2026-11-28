@@ -4,10 +4,14 @@ import { PlayerController, type Phase } from "../player/controller";
 import { CameraRig } from "../camera/rig";
 import { type Pose } from "../camera/math";
 import { Input } from "../input/input";
+import { isTouchDevice } from "../input/device";
+import { NO_INSETS, TOUCH, stickRest, stickZone, type Insets, type Rect, type StickState } from "../input/touch";
+import { createJoystick } from "../ui/joystick";
+import { verticalFovFor } from "../camera/math";
 import { HOVER_RING_Y, hoverRingAnchor } from "../world/hover";
 import { Picker, seatFurnitureIds } from "../world/picking";
 import { createSeatProps } from "../world/seatProps";
-import { detectLang, t, type Lang } from "../i18n/strings";
+import { HTML_LANG, detectLang, t, type Lang } from "../i18n/strings";
 import { mountUi, unmountUi } from "../ui/mount";
 import { mountWebglNotice, unmountWebglNotice } from "../ui/WebglNotice";
 import { hasWebGL2 } from "../env/webgl";
@@ -36,14 +40,14 @@ import { wallBetween } from "../actors/sight";
 import { generateNpcProfiles } from "../game/npcs";
 import { localCalendar } from "../game/calendar";
 import { SAVE_KEY, createSaveWriter, loadSave, type StorageLike } from "../game/save";
-import { QUALITY, createQualityController, tierPixelRatio, type QualityTier } from "./quality";
+import { createQualityController, qualityTable, tierPixelRatio, type QualityTier } from "./quality";
 import { installQualityHooks } from "./qualityHooks";
 import { recoverOnLoad } from "../game/timer";
 import { isUiShotName, uiShotSpec } from "./uiShots";
-import { isPoseShot, isShotName } from "./shots";
+import { isPoseShot, isShotName, seatCameraNav, seatedThirdView } from "./shots";
 import { type UiServices } from "../ui/App";
 import { escapeTop } from "../ui/common";
-import { declutterBubbles, type BubbleBox, type BubbleShift, type DeclutterView, type ScreenRect } from "../ui/declutter";
+import { declutterBubbles, declutterBudget, type BubbleBox, type BubbleShift, type DeclutterView, type ScreenRect } from "../ui/declutter";
 import { displayName } from "../game/names";
 import { createAvatarPreview } from "../avatar/preview";
 import { setLang, setLook, setName, setSettings } from "../game/profile";
@@ -83,6 +87,8 @@ const EMPTY_VIEW: FlowView = {
 const TICK_MS = 1000;
 /** 入座专注、设置为 30 fps 时两次渲染之间至少隔多久（比 1000 / 30 少一点：60 Hz 的显示器上正好隔一帧画一帧）。 */
 const FOCUS_FRAME_MS = 1000 / 30 - 1.5;
+/** 视口的短边不到这么多（CSS px）算小屏：头顶气泡少一点、不往上叠太高（ui/declutter.ts 的 declutterBudget；style.css 里同一条线把气泡的字缩小）。 */
+const SMALL_VIEW_PX = 600;
 
 async function boot(): Promise<App> {
   const params = new URLSearchParams(location.search);
@@ -94,6 +100,10 @@ async function boot(): Promise<App> {
   if (refMode || params.get("paint") === "0") setPaint(false);
   const canvas = document.getElementById("scene") as HTMLCanvasElement;
   const uiRoot = document.getElementById("ui") as HTMLElement;
+  // 触屏设备（2026-11-28；input/device.ts）：<html class="touch"> 让 style.css 换成触屏的尺寸（触控目标 ≥ 44 px），界面换触屏版的提示，
+  // 再加摇杆、整体限帧 30 fps、画质从"中"起步、更低的像素比封顶和小一档的阴影贴图。桌面（鼠标）什么都不变
+  const touch = isTouchDevice(params);
+  document.documentElement.classList.toggle("touch", touch);
 
   // ── 存档（规格 7.3）：读取（损坏 → 备份并重来；存储不可用 → 内存存档）→ 补记上次没结束的专注段 → 交给节流写入 ──
   const cal = localCalendar();
@@ -126,7 +136,7 @@ async function boot(): Promise<App> {
   const webglForced = params.get("webgl") === "fail";
   const lang0 = save0.profile.lang ?? detectLang(navigator.language);
   if (webglForced || !hasWebGL2()) {
-    document.documentElement.lang = lang0;
+    document.documentElement.lang = HTML_LANG[lang0];
     canvas.style.display = "none";
     mountWebglNotice(uiRoot, lang0);
     console.warn(`WebGL 2 is not available${webglForced ? " (?webgl=fail)" : ""}; showing the notice page instead of the 3D room`);
@@ -164,17 +174,18 @@ async function boot(): Promise<App> {
     qualityTier: "high",
     renderScale: 1,
     otherTab: false,
+    touch,
     ...EMPTY_VIEW,
   });
   // 语言变了（批次 D 的设置）：NPC 的名字和专注内容跟着变。场景建好之前是空实现
   let onLangChange = () => {};
   const offLang = (() => {
-    document.documentElement.lang = store.get().lang;
+    document.documentElement.lang = HTML_LANG[store.get().lang];
     let lang = store.get().lang;
     return store.subscribe((s) => {
       if (s.lang !== lang) {
         lang = s.lang;
-        document.documentElement.lang = lang;
+        document.documentElement.lang = HTML_LANG[lang];
         onLangChange();
       }
     });
@@ -217,6 +228,7 @@ async function boot(): Promise<App> {
     forceAvatarFail: params.get("avatar") === "fail",
     avatarPose: pose && isClipName(pose) ? pose : null,
     avatarSpec: params.get("look") ? parseLook(params.get("look")) : save0.profile.avatar,
+    shadowMapMax: touch ? 2048 : 4096,
     onProgress: (kind, f) => {
       progress[kind] = Math.max(progress[kind], f);
       store.set({ progress: (progress.furniture + progress.avatar) / 2 });
@@ -226,6 +238,7 @@ async function boot(): Promise<App> {
   // ── 应用层 ──
   const nav = buildNav(LAYOUT);
   const wallNav = buildNav(LAYOUT, { radius: 0.2, wallsOnly: true });
+  const seatNav = seatCameraNav(LAYOUT); // 坐着的第三人称镜头：墙、门洞、高家具都避让
   const player = new PlayerController(nav, LAYOUT);
   const rig = new CameraRig();
   rig.yaw = LAYOUT.spawn.yaw;
@@ -307,11 +320,15 @@ async function boot(): Promise<App> {
   // ── 画质自适应（M5 批次 B，app/quality.ts）：控制器只在设置为"自动"时换档；截图 / gate 冻结时固定在 high（帧哈希不变）。
   // 换档 = 改像素比（resize 里的 setPixelRatio；描边宽度按画面高度的比例定义，只依赖宽高比，像素比变了 setOutlineAspect 照旧）
   // + NPC 的描边距离和动画频率（crowd.setDetail；view 每帧按镜头开关）。
-  const quality = createQualityController(save0.settings.quality);
+  // 触屏设备：自动从"中"起步，用触屏的档表（像素比封顶更低，low 档少画远处 NPC 的描边；app/quality.ts 的 TOUCH_QUALITY）
+  const QUALITY = qualityTable(touch);
+  const quality = createQualityController(save0.settings.quality, touch ? "medium" : "high");
   /** 测试钩子：喂假帧间隔时真实的不再交给控制器（?qfake=1 从启动起就这样：端到端测试要一个确定的起点）；量帧代价时强制某一档。 */
   let qualityFake = params.get("qfake") === "1";
   let forcedTier: QualityTier | null = null;
-  const currentTier = (): QualityTier => forcedTier ?? (sim.frozen ? "high" : quality.tier);
+  // 冻结（截图 / gate）：桌面固定 high（帧哈希不变）；触屏设备固定 medium（手机截图里看到的就是手机默认的样子）
+  const frozenTier: QualityTier = touch ? "medium" : "high";
+  const currentTier = (): QualityTier => forcedTier ?? (sim.frozen ? frozenTier : quality.tier);
   let appliedTier: QualityTier | null = null;
   const applyQuality = () => {
     const tier = currentTier();
@@ -327,20 +344,29 @@ async function boot(): Promise<App> {
   /** 设置页显示的"现在"：档和内部分辨率比例（窗口拖到另一块屏幕时设备像素比变了，比例也跟着变：resize 里也调）。 */
   const publishQuality = () => {
     const tier = currentTier();
-    if (!uiShotMode) store.set({ qualityTier: tier, renderScale: tierPixelRatio(tier, window.devicePixelRatio) / (window.devicePixelRatio || 1) });
+    if (!uiShotMode) store.set({ qualityTier: tier, renderScale: tierPixelRatio(tier, window.devicePixelRatio, QUALITY) / (window.devicePixelRatio || 1) });
   };
   const onResize = () => {
     resize();
     publishQuality();
   };
   const resize = () => {
-    renderer.setPixelRatio(tierPixelRatio(currentTier(), window.devicePixelRatio)); // 窗口拖到另一块屏幕时 devicePixelRatio 会变
+    renderer.setPixelRatio(tierPixelRatio(currentTier(), window.devicePixelRatio, QUALITY)); // 窗口拖到另一块屏幕时 devicePixelRatio 会变
     renderer.setSize(window.innerWidth, window.innerHeight, false);
     camera.aspect = window.innerWidth / window.innerHeight;
+    // 竖屏时放大垂直视野，保证水平视野不小于下限（camera/math.ts 的 verticalFovFor）；桌面和横屏还是 60°
+    camera.fov = verticalFovFor(camera.aspect);
     camera.updateProjectionMatrix();
     setOutlineAspect(camera.aspect); // 描边宽度按画面高度定义，只需要宽高比
     rect = canvas.getBoundingClientRect();
     hudDirty = true;
+    // 小屏的气泡预算（2026-11-28）：桌面（短边 ≥ 600 px）不给，和以前完全一样
+    if (Math.min(rect.width, rect.height) < SMALL_VIEW_PX) Object.assign(screen, declutterBudget(rect.width, rect.height));
+    else {
+      delete screen.maxShown;
+      delete screen.extraSteps;
+    }
+    measureInsets();
   };
   const pickAt = (clientX: number, clientY: number) =>
     picker.pick(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
@@ -469,6 +495,56 @@ async function boot(): Promise<App> {
   input.onKey = (code) => {
     if (code === "KeyV" && !sim.frozen) rig.toggle();
   };
+  // ── 触屏（2026-11-28）：双指捏合 = 第三人称拉近拉远（镜头距离乘以 factor，和滚轮同一个范围）；左下角的虚拟摇杆 ──
+  input.onPinch = (factor) => {
+    if (!sim.frozen && rig.mode === "third") rig.zoom((factor - 1) * 1000);
+  };
+  // 安全区（刘海、底部手势条）：style.css 里一个看不见的探针元素的 padding 就是 env(safe-area-inset-*)，缩放 / 旋转时量一次
+  const stickRoot = document.createElement("div");
+  stickRoot.id = "stick";
+  uiRoot.before(stickRoot);
+  const insetProbe = document.createElement("div");
+  insetProbe.className = "inset-probe";
+  stickRoot.append(insetProbe);
+  let insets: Insets = NO_INSETS;
+  let zone: Rect = stickZone(window.innerWidth, window.innerHeight);
+  const measureInsets = () => {
+    const cs = getComputedStyle(insetProbe);
+    const px = (v: string) => Number.parseFloat(v) || 0;
+    insets = { top: px(cs.paddingTop), right: px(cs.paddingRight), bottom: px(cs.paddingBottom), left: px(cs.paddingLeft) };
+    zone = stickZone(rect.width, rect.height, insets);
+  };
+  const joystick = createJoystick(stickRoot);
+  let stickState: StickState | null = null;
+  input.onStick = (st) => {
+    stickState = st;
+    joystick.update(stickShown(), stickRest(zone), stickState); // 拇指跟着手指画，不等下一次渲染（30 fps 限帧时也跟手）
+  };
+  /** 现在该不该有摇杆（画面上的状态：截图冻结时也按 store 画，所以界面截图里出生点那张有摇杆）：触屏、进入了、站着或在走、没有专注、没有面板。 */
+  const stickShown = () => {
+    if (!touch || !uiShown()) return false;
+    const st = store.get();
+    return st.entered && !st.focusing && st.panel === null && st.overlay === null && (st.phase === "free" || st.phase === "path");
+  };
+  const stickLive = () => stickShown() && !sim.frozen && !input.blocked();
+  input.stickZone = () => (stickLive() ? zone : null);
+  /** 每帧：摇杆该收起时松开按着它的手指（坐下了、面板开了），再把底盘和拇指画到位。 */
+  const updateStick = () => {
+    if (stickState && !stickLive()) input.dropStick();
+    joystick.update(stickShown(), stickRest(zone), stickState);
+  };
+  // 虚拟键盘（2026-11-28）：viewport 的 interactive-widget=resizes-visual 让键盘不改布局视口（画布不变形、视野不跳），
+  // 只缩可见区域（visualViewport）。触屏设备上把可见区域写成 CSS 变量，面板（专注卡片、主页、便利贴面板）按它居中，键盘弹出时跟着上移
+  const vv = window.visualViewport;
+  const onVisualViewport = () => {
+    if (!vv || !touch) return;
+    const root = document.documentElement.style;
+    root.setProperty("--vv-top", `${Math.max(0, vv.offsetTop).toFixed(1)}px`);
+    root.setProperty("--vv-h", `${Math.min(window.innerHeight, vv.height).toFixed(1)}px`);
+  };
+  vv?.addEventListener("resize", onVisualViewport);
+  vv?.addEventListener("scroll", onVisualViewport);
+  onVisualViewport();
   // Esc 关最上层的面板（卡片 = 跳过，完成询问 = 还没，"还在吗" = 还在；M4 批次 D：面板里的"确定删除？"= 取消，主页 / 便利贴面板 = 关闭）；文本框里按 Esc 也算
   const onEscape = (e: KeyboardEvent) => {
     if (e.key !== "Escape" || sim.frozen || !store.get().entered) return;
@@ -539,7 +615,9 @@ async function boot(): Promise<App> {
   // HUD 的矩形不每帧量：界面状态变了（store）、窗口缩放时标脏，下一次摆气泡时量一次；另外每 HUD_REMEASURE 帧补量一次（淡入动画、文字变长）。
   const HUD_SELECTOR = ".hud .view, .hud .corner-tl > *, .hud .dock > *, .hud .toast, .hud .stamp";
   const HUD_REMEASURE = 30;
-  const hudBlocks: ScreenRect[] = Array.from({ length: 8 }, () => ({ x0: 0, y0: 0, x1: 0, y1: 0 }));
+  // 最多 HUD_MAX 块界面；触屏设备另加一块摇杆的底盘
+  const HUD_MAX = 8;
+  const hudBlocks: ScreenRect[] = Array.from({ length: HUD_MAX + 1 }, () => ({ x0: 0, y0: 0, x1: 0, y1: 0 }));
   const screen: DeclutterView = { view: { x0: 0, y0: 0, x1: 0, y1: 0 }, blocks: hudBlocks, nBlocks: 0 };
   let hudDirty = true;
   let hudAge = 0;
@@ -550,7 +628,7 @@ async function boot(): Promise<App> {
     screen.nBlocks = 0;
     if (!uiShown()) return;
     for (const el of uiRoot.querySelectorAll<HTMLElement>(HUD_SELECTOR)) {
-      if (screen.nBlocks >= hudBlocks.length) break;
+      if (screen.nBlocks >= HUD_MAX) break;
       const r = el.getBoundingClientRect();
       if (r.width < 1 || r.height < 1) continue;
       const b = hudBlocks[screen.nBlocks++]!;
@@ -558,6 +636,15 @@ async function boot(): Promise<App> {
       b.y0 = r.top;
       b.x1 = r.right;
       b.y1 = r.bottom;
+    }
+    // 摇杆不在用时的底盘（触屏）：气泡也不压在它上面（按下时底盘会浮走，那时不重量）
+    if (touch && stickShown()) {
+      const c = stickRest(zone);
+      const b = hudBlocks[screen.nBlocks++]!;
+      b.x0 = c.x - TOUCH.stickRadius;
+      b.y0 = c.y - TOUCH.stickRadius;
+      b.x1 = c.x + TOUCH.stickRadius;
+      b.y1 = c.y + TOUCH.stickRadius;
     }
   };
   /** 面板或遮罩（进入画面、专注卡片、完成询问、"还在吗"、主页、便利贴面板）打开着：所有气泡都收起（规格没要求那时显示它们）。截图冻结、HUD 隐藏时不算。 */
@@ -575,14 +662,15 @@ async function boot(): Promise<App> {
     screen.view.x1 = rect.right;
     screen.view.y1 = rect.bottom;
     const hideAll = panelOpen();
-    // 专注时 NPC 的气泡全部收起（规格 3.1 第 4 条"其余界面全部收起"；M4 界面 critic 定稿的"专注画面只有左上一条计时条、没有气泡"）。
-    // M4 时这是贴边隐藏顺带做到的；M5 批次 B 的水平推回会让贴边的邻座气泡露出来，所以写成明确的规则。玩家自己的气泡照旧（第三人称看得到）
-    const hideNpc = store.get().focusing;
+    // 专注时气泡全部收起（规格 3.1 第 4 条"其余界面全部收起"；M4 界面 critic 定稿的"专注画面只有左上一条计时条、没有气泡"）。
+    // M4 时 NPC 的是贴边隐藏顺带做到的；M5 批次 B 的水平推回会让贴边的邻座气泡露出来，所以写成明确的规则。
+    // 2026-11-28 起坐下保持第三人称：玩家自己的气泡也收起（左上的计时条已经写着同样的内容），第三人称的专注画面同样只有计时条
+    const hideFocus = store.get().focusing;
     cullNpcBubbles();
     for (let i = 0; i < bubbleIds.length; i++) {
       const b = bubbleBoxes[i]!;
       const size = bubbles.size(bubbleIds[i]!);
-      const at = size && !hideAll && !(hideNpc && bubbleIds[i] !== PLAYER_ID) ? bubbleAnchors[i]!(anchorAt) : null;
+      const at = size && !hideAll && !hideFocus ? bubbleAnchors[i]!(anchorAt) : null;
       b.visible = false;
       if (!at || !size) continue;
       placeBubble(at, viewProjection.elements, camera.position, rect, BUBBLE.maxDistance, bubblePlace);
@@ -880,11 +968,13 @@ async function boot(): Promise<App> {
     const f = forward(rig.yaw);
     player.setMoveInput(f.x * a.z - Math.cos(rig.yaw) * a.x, f.z * a.z + Math.sin(rig.yaw) * a.x);
     player.update(dt);
-    // 镜头跟着动作一起走：坐下 / 起身一开始就切视角，不等动作结束。
+    // 镜头跟着动作一起走：坐下 / 起身一开始就转镜头，不等动作结束。视角（第一 / 第三人称）保持玩家当前的选择。
     const phase = player.state.phase;
     if (phase !== prevPhase) {
       if (phase === "sitting") {
-        rig.enterSeat(seatById(player.state.seatId!).yaw);
+        // 保持当前视角（2026-11-28）：第三人称镜头转到坐着的人身后；身后贴墙或隔着邻座时偏到一侧、抬高（shots.ts 的 seatedThirdView）
+        const seat = seatById(player.state.seatId!);
+        rig.enterSeat(seat.yaw, seatedThirdView(seat.id, rig.dist, LAYOUT));
         audio.playSfx("sit");
       } else if (phase === "standing") {
         rig.leaveSeat();
@@ -908,7 +998,7 @@ async function boot(): Promise<App> {
     }
     updateHover();
     const y = eyeY();
-    const cam = rig.update(dt, { pos: player.state.pos, eyeY: y }, wallNav);
+    const cam = rig.update(dt, { pos: player.state.pos, eyeY: y }, wallNav, seatNav);
     applyPose(cam.pose);
     crowd?.view(camera); // 画质档：按这一帧的镜头开关远处 NPC 的描边、记下谁的动画减帧
     avatar.update(player.state, y, !cam.hideAvatar, dt);
@@ -932,6 +1022,8 @@ async function boot(): Promise<App> {
     window.__shot(spec.pose);
     uiRoot.style.display = "";
     store.set(spec.state);
+    // 触屏：设置页的画质行写手机上冻结时的那一档和它真实的分辨率比例（桌面照旧是假数据里的 high · 100 %）
+    if (touch) store.set({ qualityTier: frozenTier, renderScale: tierPixelRatio(frozenTier, window.devicePixelRatio, QUALITY) / (window.devicePixelRatio || 1) });
     // 玩家的气泡：这一张要的，或者没有（不能留着上一张的：先截中文再截英文时，英文的进入画面上挂着中文的气泡）
     setBubble(PLAYER_ID, spec.bubble?.text ?? null, spec.bubble?.title ?? null, bubbleMax(lang));
     return true;
@@ -980,6 +1072,21 @@ async function boot(): Promise<App> {
     },
   });
   const removeAudioHooks = installAudioHooks(audio);
+  // 手机与平板（2026-11-28）：设备判断、镜头视野、限帧、安全区、摇杆的状态（端到端测试读）
+  window.__device = () => ({
+    touch,
+    fov: camera.fov,
+    hfov: (2 * Math.atan(Math.tan((camera.fov * Math.PI) / 360) * camera.aspect) * 180) / Math.PI,
+    aspect: camera.aspect,
+    fpsCap: fpsCap(),
+    capped: focusCapped(),
+    insets: { ...insets },
+    zone: { ...zone },
+    stick: joystick.info(),
+    axis: input.axis(),
+    dist: rig.dist,
+    bubbles: { maxShown: screen.maxShown ?? null, extraSteps: screen.extraSteps ?? null },
+  });
   const removeQualityHooks = installQualityHooks({
     view: () => {
       const gl = renderer.getContext();
@@ -1025,7 +1132,7 @@ async function boot(): Promise<App> {
     load: { status: loaded.status, backupKey: loaded.backupKey, volatile: loaded.volatile },
     writeFailed: () => writer.failed,
     tick,
-    perf: () => ({ renders, capped: focusCapped() }),
+    perf: () => ({ renders, capped: focusCapped(), fpsCap: fpsCap(), touch }),
     npcs: () => npcs?.info().map((n, i) => ({ ...n, name: npcs.actors[i]!.name, focusText: npcs.actors[i]!.focusText, focusStartMs: npcs.actors[i]!.focusStartMs })) ?? [],
     crowd: () => crowd?.info() ?? [],
     uiShot,
@@ -1047,8 +1154,12 @@ async function boot(): Promise<App> {
   let raf = 0;
   // 环境时间：只在未冻结时累计；__shot 把环境冻结在 STILL_T（见 hooks.ts），所以冻结后这里不能再动云
   let envTime = 0;
-  /** 省电（规格 10）：入座专注、设置为 30 fps 时限帧。截图 / gate 冻结后不限（它们自己调 render）。 */
-  const focusCapped = () => !sim.frozen && flow.focusing && flow.save.settings.focusFps === 30;
+  /**
+   * 省电（规格 10）：入座专注、设置为 30 fps 时限帧。截图 / gate 冻结后不限（它们自己调 render）。
+   * 2026-11-28：另有整体的帧率上限（设置里的"画面帧率"，存档 settings.fps；没设过 = 跟着设备：触屏 30、桌面 60 即不限）。同一套限帧。
+   */
+  const fpsCap = (): 30 | 60 => flow.save.settings.fps ?? (touch ? 30 : 60);
+  const focusCapped = () => !sim.frozen && ((flow.focusing && flow.save.settings.focusFps === 30) || fpsCap() === 30);
   const frame = (now: number) => {
     raf = requestAnimationFrame(frame);
     // 标签页隐藏：不渲染（浏览器通常也不再调 rAF）。计时按时间戳，不受影响
@@ -1069,6 +1180,7 @@ async function boot(): Promise<App> {
       envTime += dt;
       outdoor.update(envTime);
     }
+    updateStick();
     render();
   };
   raf = requestAnimationFrame(frame);
@@ -1086,6 +1198,11 @@ async function boot(): Promise<App> {
       window.removeEventListener("storage", onStorage);
       document.removeEventListener("visibilitychange", onVisibility);
       input.dispose();
+      joystick.dispose();
+      stickRoot.remove();
+      vv?.removeEventListener("resize", onVisualViewport);
+      vv?.removeEventListener("scroll", onVisualViewport);
+      delete window.__device;
       canvas.removeEventListener("webglcontextrestored", onContextRestored);
       unmountUi(uiRoot);
       bubbles.dispose();

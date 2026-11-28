@@ -17,7 +17,7 @@ describe("UI shots (M4 batch D additions)", () => {
 
   test("the demo save is a valid save with a few days of records, done and in-progress tasks and own notes", () => {
     const cal = localCalendar();
-    for (const lang of ["zh", "en"] as const) {
+    for (const lang of ["zh", "zh-Hant", "ja", "ko", "en"] as const) {
       const s = demoSave(lang);
       expect(validateSave(JSON.parse(JSON.stringify(s)), { random: () => 0 }).problems).toEqual([]);
       expect(demoSave(lang)).toEqual(s); // 确定的
@@ -34,7 +34,7 @@ describe("UI shots (M4 batch D additions)", () => {
 
 describe("UI shots carry their own player (critic round 1: state leaked from the previous shot)", () => {
   test("every shot, in both languages, sets the demo save, the player's name and (where shown) a bubble with that same name", () => {
-    for (const lang of ["zh", "en"] as const) {
+    for (const lang of ["zh", "zh-Hant", "ja", "ko", "en"] as const) {
       const save = demoSave(lang);
       for (const n of UI_SHOT_NAMES) {
         const spec = uiShotSpec(n, lang, 7);
@@ -47,5 +47,20 @@ describe("UI shots carry their own player (critic round 1: state leaked from the
     expect(demoSave("en").profile.name).toBe("Sleepy Pine");
     // 两种语言是同一个人：同一身外观
     expect(demoSave("en").profile.avatar).toEqual(demoSave("zh").profile.avatar);
+  });
+});
+
+describe("UI shots in five languages (2026-11-28)", () => {
+  test("the demo player's name is the same generated name [0, 0] in each spelling; tasks and notes are in that language", () => {
+    expect(["zh", "zh-Hant", "ja", "ko", "en"].map((l) => demoSave(l as "zh").profile.name)).toEqual(["困困松果", "睏睏松果", "ねむねむまつぼっくり", "졸린 솔방울", "Sleepy Pine"]);
+    for (const lang of ["zh-Hant", "ja", "ko"] as const) {
+      const s = demoSave(lang);
+      expect(s.profile.lang).toBe(lang);
+      expect(s.profile.avatar).toEqual(demoSave("zh").profile.avatar);
+      expect(s.tasks.map((t) => t.text)).not.toEqual(demoSave("zh").tasks.map((t) => t.text));
+    }
+    expect(uiShotSpec("ui-return-seat", "ja", 1).bubble).toEqual({ title: "ねむねむまつぼっくり", text: "☕ 休憩中" });
+    expect(uiShotSpec("ui-return-seat", "zh", 1).bubble).toEqual({ title: "困困松果", text: "☕ 休息中" });
+    expect(uiShotSpec("ui-return-seat", "en", 1).bubble).toEqual({ title: "Sleepy Pine", text: "☕ On a break" });
   });
 });

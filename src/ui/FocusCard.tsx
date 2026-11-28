@@ -10,7 +10,7 @@ import { Modal, press, translator } from "./common";
  * "开始"（回车）和"跳过"（Esc，由 main.ts 统一处理）。预填没改动时按钮写"继续"——回座的一键继续。
  * 输入框聚焦时 WASD / V 不动角色（Input 看事件目标是不是文本输入）。
  */
-export function FocusCard({ lang, prefill, onStart, onSkip }: { lang: Lang; prefill: string; onStart(text: string): void; onSkip(): void }) {
+export function FocusCard({ lang, prefill, onStart, onSkip, touch = false }: { lang: Lang; prefill: string; onStart(text: string): void; onSkip(): void; touch?: boolean }) {
   const tr = translator(lang);
   const [text, setText] = useState(prefill);
   const input = useRef<HTMLInputElement>(null);
@@ -52,7 +52,8 @@ export function FocusCard({ lang, prefill, onStart, onSkip }: { lang: Lang; pref
         />
       </label>
       <div class="field-meta">
-        <span class={check.ok ? "" : "warn"}>{check.ok ? tr("cardKeys") : tr("cardTooLong")}</span>
+        {/* 触屏没有 Esc：不写"回车开始 · Esc 跳过"（按钮就在下面） */}
+        <span class={check.ok ? "" : "warn"}>{check.ok ? (touch ? "" : tr("cardKeys")) : tr("cardTooLong")}</span>
         <span class={`count${check.ok ? "" : " warn"}`} data-testid="focus-count">
           {count}/{TASK_TEXT_MAX}
         </span>

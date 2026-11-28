@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ADAPT, QUALITY, QUALITY_TIERS, createQualityController, tierPixelRatio, type QualityController, type QualityTier } from "./quality";
+import { ADAPT, QUALITY, QUALITY_TIERS, TOUCH_QUALITY, createQualityController, qualityTable, tierPixelRatio, type QualityController, type QualityTier } from "./quality";
 import { PIXEL_RATIO_CAP } from "../env/renderer";
 
 /** 喂 ms 毫秒的帧，每帧间隔 frameMs；返回期间发生的换档（第几毫秒换到哪一档）。 */
@@ -195,5 +195,31 @@ describe("the auto quality controller", () => {
     expect(q.setSetting("auto")).toBe("low");
     expect(feed(q, 16.7, 21_000).map((x) => x.to)).toEqual(["medium"]);
     expect(q.setSetting("high")).toBe("high");
+  });
+});
+
+describe("touch-device tiers (2026-11-28)", () => {
+  it("phones (DPR 3) render at 1.25 / 1.0 / 0.75; the desktop table is untouched", () => {
+    expect(QUALITY_TIERS.map((t) => tierPixelRatio(t, 3, TOUCH_QUALITY))).toEqual([1.25, 1.0, 0.75]);
+    expect(QUALITY_TIERS.map((t) => tierPixelRatio(t, 3))).toEqual([1.25, 1.0, 0.8]);
+    expect(qualityTable(false)).toBe(QUALITY);
+    expect(qualityTable(true)).toBe(TOUCH_QUALITY);
+    // a DPR 1 touch screen still scales like the desktop one
+    expect(tierPixelRatio("medium", 1, TOUCH_QUALITY)).toBeCloseTo(0.85);
+  });
+  it("never sharper than the desktop tier, low draws fewer NPC outlines", () => {
+    for (const t of QUALITY_TIERS) expect(TOUCH_QUALITY[t].pixelCap).toBeLessThanOrEqual(QUALITY[t].pixelCap);
+    expect(TOUCH_QUALITY.low.npcOutlineM).toBeLessThan(QUALITY.low.npcOutlineM);
+    expect(TOUCH_QUALITY.high.npcOutlineM).toBe(Infinity);
+  });
+  it("the auto controller can start on medium and judges against 30 fps when capped", () => {
+    const q = createQualityController("auto", "medium");
+    expect(q.tier).toBe("medium");
+    // 30 fps frames under a 30 fps cap are on time: rises after 20 s
+    expect(untilChange(q, 1000 / 30, 25_000, true)).toEqual({ at: expect.any(Number), to: "high" });
+    const q2 = createQualityController("auto", "medium");
+    // 60 ms frames under the 30 fps cap are slow (> 50 ms): drops after 3 s
+    const d = untilChange(q2, 60, 10_000, true);
+    expect(d?.to).toBe("low");
   });
 });

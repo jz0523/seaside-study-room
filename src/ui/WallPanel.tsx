@@ -21,7 +21,7 @@ const NPCS = generateNpcProfiles();
  * 便利贴面板（规格 6.4）：分享墙的 2D 版。上面是全部便利贴（卡片网格：文字、颜色、署名——预置的署名是写它的 NPC，玩家的是"我"；
  * 自己的有"撕掉"按钮，二次确认），下面是张贴区（≤ 100 字的多行输入、5 个颜色圆点、"贴上去"、字数）。贴上去之后 3D 墙上马上多一张（main.ts 重建贴片）。
  */
-export function WallPanel({ lang, save, actions: a }: { lang: Lang; save: Save; actions: WallActions }) {
+export function WallPanel({ lang, save, actions: a, touch = false }: { lang: Lang; save: Save; actions: WallActions; touch?: boolean }) {
   const tr = translator(lang);
   const items = useMemo(() => wallItems(save, lang), [save, lang]);
   const [text, setText] = useState("");
@@ -44,7 +44,7 @@ export function WallPanel({ lang, save, actions: a }: { lang: Lang; save: Save; 
   };
   const warn = tooLong ? tr("wallTooLong") : full || error === "full" ? tr("wallFull") : null;
   return (
-    <Sheet label={tr("wallTitle")} testid="wall" onClose={a.onClose} closeLabel={tr("close")} class="wall" initialFocus={box}>
+    <Sheet label={tr("wallTitle")} testid="wall" onClose={a.onClose} closeLabel={tr("close")} class="wall" initialFocus={touch ? undefined : box}>
       <header class="wall-head">
         <h2>{tr("wallTitle")}</h2>
         <p class="sub">

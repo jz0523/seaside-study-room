@@ -13,7 +13,8 @@ describe("share wall (spec 6.4)", () => {
     expect(PRESET_NOTES.length).toBeLessThanOrEqual(17);
     expect(new Set(PRESET_NOTES.map((n) => n.id)).size).toBe(PRESET_NOTES.length);
     for (const n of PRESET_NOTES) {
-      for (const lang of ["zh", "en"] as const) {
+      // 2026-11-28：五种语言都查（原来只查中英）
+      for (const lang of ["zh", "zh-Hant", "ja", "ko", "en"] as const) {
         expect(n.text[lang].trim().length).toBeGreaterThan(0);
         expect(graphemeCount(n.text[lang])).toBeLessThanOrEqual(WALL_TEXT_MAX);
       }
@@ -34,6 +35,7 @@ describe("share wall (spec 6.4)", () => {
     expect(items.length).toBe(PRESET_NOTES.length + 1);
     expect(items[1]).toMatchObject({ mine: false, text: PRESET_NOTES[0]!.text.en, createdMs: null });
     expect(wallItems(r.save, "zh")[1]!.text).toBe(PRESET_NOTES[0]!.text.zh);
+    for (const lang of ["zh-Hant", "ja", "ko"] as const) expect(wallItems(r.save, lang)[1]!.text).toBe(PRESET_NOTES[0]!.text[lang]);
     expect(addWallNote(s, "🌊".repeat(WALL_TEXT_MAX), 0, NOW).ok).toBe(true);
   });
 

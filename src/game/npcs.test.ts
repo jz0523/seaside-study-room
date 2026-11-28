@@ -64,3 +64,30 @@ describe("NPC profiles (for batch C)", () => {
     }
   });
 });
+
+describe("NPC profiles in five languages (2026-11-28)", () => {
+  const LANGS5 = ["zh", "zh-Hant", "ja", "ko", "en"] as const;
+  it("22 focus texts in every language, distinct, within the task limit; names spelled per language", () => {
+    for (const lang of LANGS5) {
+      expect(NPC_FOCUS_TEXTS[lang].length, lang).toBe(NPC_FOCUS_TEXTS.zh.length);
+      expect(new Set(NPC_FOCUS_TEXTS[lang]).size, lang).toBe(NPC_FOCUS_TEXTS[lang].length);
+      for (const t of NPC_FOCUS_TEXTS[lang]) {
+        expect(t.trim()).toBe(t);
+        expect(graphemeCount(t)).toBeLessThanOrEqual(TASK_TEXT_MAX);
+      }
+    }
+    for (const p of generateNpcProfiles(20261126, NPC_COUNT_MAX)) {
+      expect(npcName(p, "zh-Hant")).not.toContain(" ");
+      expect(npcName(p, "ja")).not.toContain(" ");
+      expect(npcName(p, "ko").split(" ").length).toBe(2);
+      for (const lang of LANGS5) expect(npcFocusText(p, lang)).toBe(NPC_FOCUS_TEXTS[lang][p.focus]);
+    }
+  });
+
+  it("the CJK lists are about local students (Taiwan, Japan, Korea)", () => {
+    const has = (lang: "zh-Hant" | "ja" | "ko", words: string[]) => words.every((w) => NPC_FOCUS_TEXTS[lang].some((t) => t.includes(w)));
+    expect(has("zh-Hant", ["學測", "多益", "期末報告"])).toBe(true);
+    expect(has("ja", ["TOEIC", "漢字検定", "レポート"])).toBe(true);
+    expect(has("ko", ["토익", "수능", "과제"])).toBe(true);
+  });
+});

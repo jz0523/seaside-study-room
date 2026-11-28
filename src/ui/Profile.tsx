@@ -11,7 +11,7 @@ import { completedByDay, inProgressTasks } from "../game/tasks";
 import { addDays } from "../game/calendar";
 import { graphemeCount, normalizeLine } from "../game/text";
 import { displayName } from "../game/names";
-import { type Lang, type StringKey } from "../i18n/strings";
+import { HTML_LANG, LANGS, LANG_NAMES, type Lang, type StringKey } from "../i18n/strings";
 import { ConfirmDelete, Sheet, translator } from "./common";
 import { durationText, fill } from "./format";
 import { Heatmap, shortDate } from "./Heatmap";
@@ -56,6 +56,7 @@ export function Profile({
   preview,
   quality,
   actions: a,
+  touch = false,
 }: {
   lang: Lang;
   save: Save;
@@ -64,6 +65,8 @@ export function Profile({
   preview: PreviewFactory | null;
   quality: QualityNow;
   actions: ProfileActions;
+  /** 触屏设备（2026-11-28）：设置里多一项"画面帧率"。 */
+  touch?: boolean;
 }) {
   const tr = translator(lang);
   const [tab, setTab] = useState<ProfileTab>(initialTab);
@@ -84,7 +87,7 @@ export function Profile({
             ))}
           </div>
           <div class="pf-scroll" role="tabpanel">
-            {tab === "records" ? <Records lang={lang} save={save} nowMs={nowMs} actions={a} /> : <Settings lang={lang} save={save} quality={quality} onLang={a.onLang} onSettings={a.onSettings} />}
+            {tab === "records" ? <Records lang={lang} save={save} nowMs={nowMs} actions={a} /> : <Settings lang={lang} save={save} quality={quality} touch={touch} onLang={a.onLang} onSettings={a.onSettings} />}
           </div>
         </section>
       </div>
@@ -354,11 +357,15 @@ function Records({ lang, save, nowMs, actions: a }: { lang: Lang; save: Save; no
   );
 }
 
-function Segmented<T extends string | number>({ label, value, options, onPick, testid }: { label: string; value: T; options: ReadonlyArray<{ v: T; text: string }>; onPick(v: T): void; testid: string }) {
+/**
+ * wide：选项多（五种语言）时用的紧凑排法（style.css 的 .seg.wide：按钮不设最小宽度、两边留白小一点）。
+ * 选项的 lang：这个选项的文字是哪种语言（语言按钮"日本語""繁體中文"按各自的字形和字体显示，style.css 的 .seg button[lang]）。
+ */
+function Segmented<T extends string | number>({ label, value, options, onPick, testid, wide = false }: { label: string; value: T; options: ReadonlyArray<{ v: T; text: string; lang?: string }>; onPick(v: T): void; testid: string; wide?: boolean }) {
   return (
-    <div class="seg" role="radiogroup" aria-label={label}>
+    <div class={wide ? "seg wide" : "seg"} role="radiogroup" aria-label={label}>
       {options.map((o) => (
-        <button key={String(o.v)} role="radio" aria-checked={o.v === value} class={o.v === value ? "on" : ""} data-testid={`${testid}-${o.v}`} onClick={() => o.v !== value && onPick(o.v)}>
+        <button key={String(o.v)} lang={o.lang} role="radio" aria-checked={o.v === value} class={o.v === value ? "on" : ""} data-testid={`${testid}-${o.v}`} onClick={() => o.v !== value && onPick(o.v)}>
           {o.text}
         </button>
       ))}
@@ -366,7 +373,7 @@ function Segmented<T extends string | number>({ label, value, options, onPick, t
   );
 }
 
-function Settings({ lang, save, quality, onLang, onSettings }: { lang: Lang; save: Save; quality: QualityNow; onLang(l: Lang): void; onSettings(p: SettingsPatch): void }) {
+function Settings({ lang, save, quality, touch, onLang, onSettings }: { lang: Lang; save: Save; quality: QualityNow; touch: boolean; onLang(l: Lang): void; onSettings(p: SettingsPatch): void }) {
   const tr = translator(lang);
   const s = save.settings;
   const vols: Array<["music" | "waves" | "rain", StringKey]> = [
@@ -382,10 +389,8 @@ function Settings({ lang, save, quality, onLang, onSettings }: { lang: Lang; sav
           label={tr("setLang")}
           testid="set-lang"
           value={lang}
-          options={[
-            { v: "zh", text: "中文" },
-            { v: "en", text: "English" },
-          ]}
+          wide
+          options={LANGS.map((l) => ({ v: l, text: LANG_NAMES[l], lang: HTML_LANG[l] }))}
           onPick={onLang}
         />
       </div>
@@ -393,6 +398,25 @@ function Settings({ lang, save, quality, onLang, onSettings }: { lang: Lang; sav
         <span class="set-label">{tr("setPomodoro")}</span>
         <Segmented label={tr("setPomodoro")} testid="set-pomo" value={s.pomodoro} options={POMODORO_MODES.map((m) => ({ v: m, text: POMO_LABEL[m] ?? tr("pomoOff") }))} onPick={(m) => onSettings({ pomodoro: m })} />
       </div>
+      {touch && (
+        <div class="set-row">
+          {/* 整体帧率（2026-11-28）：触屏设备默认 30（没点过时跟着设备：存档里没有 fps）。桌面不显示这一项（桌面不限） */}
+          <span class="set-label">
+            {tr("setFpsAll")}
+            <small>{tr("setFpsAllHint")}</small>
+          </span>
+          <Segmented
+            label={tr("setFpsAll")}
+            testid="set-fps-all"
+            value={s.fps ?? 30}
+            options={[
+              { v: 30, text: "30" },
+              { v: 60, text: "60" },
+            ]}
+            onPick={(v) => onSettings({ fps: v as 30 | 60 })}
+          />
+        </div>
+      )}
       <div class="set-row">
         <span class="set-label">
           {tr("setFps")}

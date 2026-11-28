@@ -6,6 +6,10 @@ export type NavOptions = {
   radius?: number;
   /** 只保留全高墙：给相机避墙用，忽略家具和矮栏杆。 */
   wallsOnly?: boolean;
+  /** 和 wallsOnly 一起用：门洞也当墙（坐着的第三人称镜头不穿过门洞到别的房间去）。 */
+  solidDoors?: boolean;
+  /** 和 wallsOnly 一起用：高度不低于它（米）的家具也挡（书架、梯子、落地灯：坐着的第三人称镜头不贴进去）。 */
+  tallObstacles?: number;
 };
 
 const CELL = 0.1;
@@ -19,6 +23,7 @@ const inRect = (r: Rect, x: number, z: number, pad = 0) =>
 export function buildNav(layout: Layout, opts: NavOptions = {}): Nav {
   const radius = opts.radius ?? DIMS.playerRadius;
   const wallsOnly = opts.wallsOnly ?? false;
+  const tall = wallsOnly ? opts.tallObstacles : undefined;
   const cols = Math.round(Math.max(...layout.rooms.map((r) => r.rect.x1)) / CELL);
   const rows = Math.round(Math.max(...layout.rooms.map((r) => r.rect.z1)) / CELL);
   const blocked = new Uint8Array(cols * rows);
@@ -33,7 +38,7 @@ export function buildNav(layout: Layout, opts: NavOptions = {}): Nav {
     if (wallsOnly && w.height < 2) continue;
     let cursor = w.from;
     for (const o of w.openings) {
-      if (o.kind !== "door") continue;
+      if (o.kind !== "door" || opts.solidDoors) continue;
       if (o.from > cursor) spans.push({ axis: w.axis, at: w.at, from: cursor, to: o.from });
       cursor = o.to;
     }
@@ -56,6 +61,7 @@ export function buildNav(layout: Layout, opts: NavOptions = {}): Nav {
         }
       }
       if (!b && !wallsOnly) b = layout.obstacles.some((o) => inRect(o.rect, x, z, obstaclePad));
+      else if (!b && tall !== undefined) b = layout.obstacles.some((o) => o.height >= tall && inRect(o.rect, x, z, obstaclePad));
       blocked[j * cols + i] = b ? 1 : 0;
     }
   }

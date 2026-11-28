@@ -1,6 +1,6 @@
-import { useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { type HeatDay } from "../game/checkin";
-import { type Lang } from "../i18n/strings";
+import { type Lang, intlLocale } from "../i18n/strings";
 import { translator } from "./common";
 import { durationText } from "./format";
 
@@ -9,7 +9,8 @@ export const dateOfKey = (key: string): Date => {
   const [y, m, d] = key.split("-").map(Number);
   return new Date(y!, m! - 1, d!);
 };
-const locale = (lang: Lang) => (lang === "zh" ? "zh-CN" : "en-GB");
+// 月份和日期：简体 zh-CN、繁体 zh-TW、日文 ja-JP、韩文 ko-KR（"11月" / "11월"），英文 en-GB（"Nov"）
+const locale = (lang: Lang) => intlLocale(lang, "en-GB");
 export const shortDate = (lang: Lang, key: string) => dateOfKey(key).toLocaleDateString(locale(lang), { month: "short", day: "numeric" });
 
 /** 格子边长和间距（像素）：26 周 × 7 天。和 style.css 的 .hm-grid 一致。 */
@@ -37,8 +38,14 @@ export function Heatmap({ lang, days }: { lang: Lang; days: readonly HeatDay[] }
   }
   const tpl = { m: tr("durM"), h: tr("durH"), hm: tr("durHM") };
   const step = CELL + GAP;
+  // 窄屏（手机竖屏，2026-11-28）：日历比卡片宽时横向滚动（style.css），一打开就滚到最右边——最近的几周。放得下时 scrollLeft 本来就是 0
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (el && el.scrollWidth > el.clientWidth) el.scrollLeft = el.scrollWidth;
+  }, [weeks]);
   return (
-    <div class="hm" data-testid="heatmap">
+    <div ref={box} class="hm" data-testid="heatmap">
       <div class="hm-months" style={{ width: `${weeks * step}px` }}>
         {months.map((m) => (
           <span key={m.week} style={{ left: `${m.week * step}px` }}>

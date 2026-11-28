@@ -36,7 +36,7 @@ node tools/serve-dist.mjs                          # http://127.0.0.1:4173/
 node tools/serve-dist.mjs --base /some/sub/path/   # http://127.0.0.1:4173/some/sub/path/
 ```
 
-**首屏下载（不含音频）**：2026-11-27 实测 2.71 MB（预算 8 MB）——`index-*.js` 960 KB、`furniture.glb` 1220 KB、`avatar.glb` 543 KB、CSS 24 KB、英文界面多两个 Nunito 字重各 16 KB（中文界面不下载字体）。数字由 `npm run e2e` 的"子路径"一页量出（页面实际请求过的文件大小之和），每次跑都会打印。音频在点"进入"之后才开始流式加载（一次只取当前那首），不算在首屏里。
+**首屏下载（不含音频）**：2026-11-27 实测 2.71 MB（预算 8 MB）——`index-*.js` 960 KB、`furniture.glb` 1220 KB、`avatar.glb` 543 KB、CSS 24 KB、英文界面多两个 Nunito 字重各 16 KB（简体、繁体、日文、韩文界面不下载字体）。数字由 `npm run e2e` 的"子路径"一页量出（页面实际请求过的文件大小之和），每次跑都会打印。音频在点"进入"之后才开始流式加载（一次只取当前那首），不算在首屏里。
 
 ## 操作
 
@@ -44,15 +44,47 @@ node tools/serve-dist.mjs --base /some/sub/path/   # http://127.0.0.1:4173/some/
 |---|---|
 | `W` `A` `S` `D` 或方向键 | 走路（相对镜头方向） |
 | 点击地面 | 走到那里 |
-| 点击座位 | 走过去坐下；学习座位会弹出专注卡片 |
+| 点击座位 | 走过去坐下；学习座位会弹出专注卡片。坐下、起身都保持当前视角（2026-11-28）：第一人称坐下视线转到座位方向、限制在桌前；第三人称坐下镜头转到身后（见下文"坐着的第三人称镜头"） |
 | 按住拖拽 | 转动视角，视线跟着鼠标走：往右拖往右看、往下拖往下看（坐着时环顾四周） |
-| 滚轮 | 第三人称时拉近 / 拉远镜头 |
-| `V` | 切换第一人称 / 第三人称 |
+| 滚轮 | 第三人称时拉近 / 拉远镜头（坐着也行） |
+| `V` | 切换第一人称 / 第三人称；坐着时也能切：切到第一人称套用座位视线限制，切回第三人称回到身后 |
 | `Esc` | 关掉最上层的面板（专注卡片 = 跳过，"完成了吗" = 还没，"还在吗" = 还在，主页 / 分享墙 = 关闭） |
 | `Enter` | 专注卡片里开始；改名时保存 |
 | `Ctrl` / `⌘` + `Enter` | 分享墙里贴出便利贴 |
 | 点击茶水台 / 软木板 | 走过去喝茶 / 打开分享墙 |
 | 左上角的头像 | 打开我的主页（记录、日历、换装、设置） |
+
+手机和平板（触屏，2026-11-28）：
+
+| 操作 | 作用 |
+|---|---|
+| 左下角的摇杆 | 走路（相对镜头方向，和 WASD 一样）：小幅度慢走、推满正常速度。按下点在左下一块区域里，摇杆就浮到那里 |
+| 点按地面 / 座位 / 茶水台 / 软木板 | 和鼠标点击一样（走过去、坐下、喝茶、打开分享墙） |
+| 单指拖动 | 转视角，视线跟着手指走（和鼠标拖拽同一个方向） |
+| 双指捏合 | 第三人称拉近 / 拉远 |
+| 一指摇杆 + 一指拖动 | 边走边环顾 |
+| 右上角的视角按钮 | 切换第一人称 / 第三人称（坐着也行；专注时和其余 HUD 一起收起，桌面上的 `V` 照样能用） |
+
+## 坐着的第三人称镜头（2026-11-28）
+
+坐下、起身都保持玩家当前的视角（原来坐下一律切第一人称、起身一律回第三人称）。`src/camera/rig.ts`：第三 / 第一人称各存一对视线角度，入座、起身、切换时各自缓动（`BLEND_TIME` 0.7 s），画面不跳。
+
+- **第三人称坐下**：镜头在 0.7 s 内绕到坐着的人身后、朝座位方向，俯仰回第三人称默认（−0.25），距离是玩家当前的缩放（默认 3.6 m）；拖动照常绕着转（俯仰范围同第三人称，不受座位视线限制），滚轮 / 双指照常缩放。
+- **方向怎么定**（`src/camera/math.ts` 的 `seatView`，`src/app/shots.ts` 的 `seatedThirdView`）：默认正后方；镜头离注视点不到 1.8 m（`SEAT_VIEW_CLEAR`，缩放更近时按缩放）就往一侧偏 0.35 / 0.7 / 1.05 / 1.4 rad，取第一个够远的；默认俯仰都不够远再抬到 −0.5 找一遍；身后、侧后方都放不下（背靠墙的沙发）才转到侧前方 1.75 / 2.1 / 2.4 rad，从前侧方看四分之三侧脸。"够远"看墙和高家具（见下一条）、阳伞的杆，以及别的座位上（可能坐着人）的头（按半径 0.4 m 的球算，镜头连线不穿过它）。结果：窗边、长桌、吧台凳、懒人沙发在正后方；长桌 A 北 1 号偏 0.35（身后是阅读角的扶手椅）；躺椅偏 0.7（背后是玻璃立面）；阅读角靠墙的两把扶手椅、沙发 A 1 号、沙发 B 2 号偏 1.4（阅读角西边那把被龟背竹挡着，镜头停在 1.8 m）；沙发 A 2 号（西边 1 号开局坐着人、东头是落地灯）和沙发 B 1 号转到侧前方 2.1。
+- **坐着时镜头避让什么**（`SEAT_CAMERA_NAV`）：全高的墙、门洞也算墙（不穿过门洞跑到别的房间）、1.2 m 以上的家具（书架、梯子、落地灯、两盆龟背竹；长桌北侧座位身后 3.5 m 就是书架立面，细高的灯和植物挡在连线上时画面正中会竖着一根杆）。走路时的镜头照旧只避墙。起身后换回只避墙的那张图，镜头按原来的速度慢慢退回。
+- **气泡**：专注时自己的气泡也收起（计时条已写着同样的内容），和 NPC 的一样；不专注时照旧。
+- 截图：`seated-third-window` / `-longtable` / `-sofa` / `-lounger`（和四个第一人称 `seated-*` 同一座位，玩家的小人坐在上面），手机竖屏 `m-portrait-seated-third`。
+
+## 手机和平板（2026-11-28）
+
+- **设备判断**（`src/input/device.ts`）：只看能力，不看 UA。主要指针是"粗"的（`(pointer: coarse)`）= 触屏设备：`<html class="touch">`、摇杆、触屏版的操作提示、手机的默认值。`?touch=1` / `?touch=0` 强制。触屏笔记本（主要指针是鼠标）还是桌面那一套，只是用手指点画面时触屏手势照样生效（`Input` 按每个事件的 `pointerType` 分流）。布局不看设备，看视口：`style.css` 末尾的三段 media query——竖屏手机（宽 ≤ 600）、横屏手机（高 ≤ 500）、竖屏平板（601–820 宽）；平板横屏（1024 × 768）就是桌面布局。
+- **手势**（`src/input/touch.ts`，纯逻辑，有单测）：点按 = 按下到抬起 ≤ 300 ms、离按下点始终 < 10 px；超过 10 px 就是拖动（第一次的位移从按下点算起）；画面上两根手指 = 捏合（镜头距离乘以两指距离之比）；按下点在左下的摇杆区（视口宽 42 %、夹在 140–260 px，高 42 %、夹在 140–300 px，让开安全区）= 摇杆：半径 48 px 推满，死区 12 %，之后线性。坐着、专注中、面板打开时没有摇杆（那块区域的点按照常是点按）。
+- **镜头**（`src/camera/math.ts` 的 `verticalFovFor`）：水平视野不小于 64°，竖屏时垂直视野相应放大，上限 100°。桌面和横屏（宽高比 ≥ 约 1.11）还是 60°。390 × 844 的竖屏：垂直 100°、水平 57.7°；768 × 1024：垂直 79.6°、水平 64°。
+- **限帧和画质**：触屏设备整体限到 30 fps（和专注时的限帧同一套；设置里"画面帧率 30 / 60"，存档 `settings.fps`，没点过就不写、跟着设备）；"自动"画质从"中"起步，用触屏的档表（`src/app/quality.ts` 的 `TOUCH_QUALITY`：像素比封顶 high 1.25 / medium 1.0 / low 0.75；low 档 6 m 外的 NPC 不描边、8 m 外动画每 4 帧推一次）；阴影贴图长边 2048（桌面 4096）。冻结截图时触屏固定在 medium（桌面固定 high，帧哈希不变）。
+- **界面**：触控目标 ≥ 44 × 44 px、输入框 16 px 字（iOS 聚焦时不放大页面）；`viewport-fit=cover` + `env(safe-area-inset-*)` 让开刘海和手势条；`interactive-widget=resizes-visual` 让虚拟键盘不改布局视口，面板按 `visualViewport`（`--vv-top` / `--vv-h`）居中，键盘弹出时专注卡片跟着上移；画布 `touch-action: none`、页面 `overscroll-behavior: none`、高度 `100dvh`。竖屏时主页和便利贴面板铺满屏（主页一栏、整页滚动；便利贴板自己滚动、写便利贴的地方固定在下面）。小屏（短边 < 600 px）头顶气泡小一号、同时最多 3 个、往上只多挪 1 次（`src/ui/declutter.ts` 的 `declutterBudget`）。
+- **音频**：等手势时也听 `pointerup` / `touchend` / `click`（触屏的 `pointerdown` 不算用户激活）。
+- **测试**：`npm run e2e` 在桌面那一套之后跑 `tools/e2e-mobile.mjs`（`npm run e2e:mobile` 只跑它）：Playwright 的 `devices["iPhone 13"]`（竖屏 390 × 844、横屏版）和 `devices["Pixel 7"]`，触摸全部是 CDP 的 `Input.dispatchTouchEvent`（真的触摸事件，多指也是），安全区用 CDP 的 `Emulation.setSafeAreaInsetsOverride`（竖屏上 47 / 下 34，横屏左右 47、下 21）。`npm run shots` 多两组 `m-portrait-*.png` / `m-landscape-*.png`（iPhone 13，设备像素比 3；中文、英文全套，日文、韩文各一张设置页）；`node tools/capture.mjs --mobile` 只截这两组。测试钩子 `__device()`：触屏、视野、限帧、安全区、摇杆。
+- **移动设备模拟下的帧代价**（2026-11-28，Playwright 的 iPhone 13 模拟、设备像素比 3，这台开发机的集显；GPU 是电脑的，只作参考，真手机要慢几倍）：竖屏 library-overview high / medium / low = 4.5 / 3.4 / 3.0 ms（后备缓冲 487 × 1055 / 390 × 844 / 292 × 633，绘制调用 97 / 88 / 86），横屏 5.9 / 5.3 / 3.4 ms；同一台机器上桌面 1280 × 720 high 是 6.0 ms（102 次）。
 
 ## 项目结构
 
@@ -65,6 +97,7 @@ node tools/serve-dist.mjs --base /some/sub/path/   # http://127.0.0.1:4173/some/
 - `src/audio/`：混音器与音频的纯函数（选曲、交叉淡化、房间滤波、音效表）。
 - `src/app/`：启动与主循环（`main.ts`）、场景组装、专注流程、画质自适应、测试 / 截图钩子。
 - `src/ui/`：Preact 界面（进入画面、专注卡片、主页、分享墙、WebGL 说明页……）；颜色只在 `style.css`，文字只在 `src/i18n/strings.ts`。
+- 界面语言五种（2026-11-28）：简体中文 `zh`、繁体中文 `zh-Hant`（台湾用语）、日文 `ja`、韩文 `ko`、英文 `en`。首次进入按浏览器语言选（`zh-TW` / `zh-HK` / `zh-MO` / `zh-Hant*` → 繁体，其他 `zh*` → 简体，`ja*`、`ko*`，其余 → 英文），之后在主页的"设置"里改、存进存档。`<html lang>` 写 `zh-CN` / `zh-TW` / `ja` / `ko` / `en`（汉字字形按它选）。加一条界面文字要五种都写（`strings.test.ts` 检查键和占位符一致）；生成的名字、NPC 的专注内容、预置便利贴、截图用的演示存档也各有五份（`src/game/names.ts`、`npcs.ts`、`wall.ts`、`src/app/uiShots.ts`）。
 - `tools/`：构建前的音频复制、截图、灯光与预算门、端到端测试、静态服务器。`blender/`：家具资产的 Blender 工具链。`docs/`：设计、计划、critic 简报。
 
 ## 测试
@@ -74,8 +107,8 @@ node tools/serve-dist.mjs --base /some/sub/path/   # http://127.0.0.1:4173/some/
 | `npx vitest run`（= `npm test`） | 单元测试 |
 | `npx tsc --noEmit` | 类型检查（`npm run build` 也会做） |
 | `npm run gate` | 构建后跑灯光门与预算门（亮度、帧哈希、绘制调用、三角面、拾取代价、帧代价） |
-| `npm run e2e` | 构建后用本机 Chrome 跑端到端测试（全部玩法、降级路径、子路径下的静态站点） |
-| `npm run shots` | 构建后截取全部机位和界面截图到 `shots/` |
+| `npm run e2e` | 构建后用本机 Chrome 跑端到端测试（全部玩法、降级路径、子路径下的静态站点；之后是手机和平板的模拟：`tools/e2e-mobile.mjs`） |
+| `npm run shots` | 构建后截取全部机位和界面截图到 `shots/`（界面截图每张五种语言：简体无后缀，`-en`、`-zht`、`-ja`、`-ko`；外加五种语言的 `webgl-notice*.png`；手机的 `m-portrait-*.png` / `m-landscape-*.png`） |
 
 `gate` / `e2e` / `shots` 都要本机装有 Chrome（Playwright 用 `channel: "chrome"`），一次只跑一个。
 
@@ -87,7 +120,7 @@ node tools/serve-dist.mjs --base /some/sub/path/   # http://127.0.0.1:4173/some/
 |---|---|
 | 家具模型加载失败（重试一次后） | 家具换成灰盒占位，照样能坐、能专注 |
 | 角色模型加载失败（重试一次后） | 玩家和 NPC 是淡紫色的占位小人，照样能走、能坐 |
-| WebGL 不可用 | 一张和进入画面同样画风的说明页（中英文）：为什么打不开、怎么办，加一个"刷新"按钮 |
+| WebGL 不可用 | 一张和进入画面同样画风的说明页（五种界面语言）：为什么打不开、怎么办，加一个"刷新"按钮 |
 | 存档损坏 | 原始内容备份到 `seaside-study.v1.backup-<时间>`，从新存档开始 |
 | localStorage 不可用 / 满了 | 左上角提示"关闭页面后记录不会保留"，本次的记录留在内存里；腾出空间后下一次写入成功、提示消失 |
 | 音频不可用 / 文件 404 | 静默，没有声音，别的照常 |
@@ -102,7 +135,8 @@ node tools/serve-dist.mjs --base /some/sub/path/   # http://127.0.0.1:4173/some/
 | `npm run build` | 类型检查（`tsc --noEmit`）并打包到 `dist/` |
 | `npm run shots` | 先构建，再用本机已安装的 Chrome 截取各机位图到 `shots/` |
 | `npm run gate` | 先构建，再用本机 Chrome 跑灯光门与预算门（亮度读数、帧哈希、draw call、三角形数、悬停拾取代价、帧代价） |
-| `npm run e2e` | 先构建，再用本机 Chrome 跑端到端流程测试 |
+| `npm run e2e` | 先构建，再用本机 Chrome 跑端到端流程测试（桌面，然后手机和平板的模拟） |
+| `npm run e2e:mobile` | 先构建，只跑手机和平板的端到端测试（`tools/e2e-mobile.mjs`） |
 | `npm run stats` | 整幅统计（均值亮度、sd、R−B 等）：参考图和 `shots/` 下的截图并排对比 |
 | `node tools/patch.mjs <图> x y [边长]` | 量一块像素的颜色；`--split x y [48]` 给均值 / 细 sd / 粗 sd；`--crop x y w h out.png [倍数]` 放大裁切 |
 | `npm run audio` | 把 `bgm/`、`sound/`、`sfx/` 的音频复制到 `public/assets/audio/` 并写清单（见下文"音频"；`dev` / `build` 前自动跑） |
@@ -119,6 +153,7 @@ URL 参数：
 - `?avatar=fail`：只让角色模型加载失败（占位小人）。
 - `?audio=fail`：模拟音频不可用（静默，其余照常；端到端测试用）。
 - `?webgl=fail`：模拟 WebGL 不可用，显示说明页（端到端测试用；真的关掉 WebGL 用 Chrome 的 `--disable-webgl`）。
+- `?touch=1` / `?touch=0`：强制按触屏设备 / 桌面处理（调试；测试用真的设备模拟）。
 - `?enter=1`：跳过进入画面；`?now=<毫秒时间戳>`：游戏时钟从这一刻开始（测试和截图用）。
 
 两个代价读数（页面上的测量钩子，`gate` 读它们；说明在 `src/app/hooks.ts`，阈值和实测值在 `tools/gate.json` 的 `changelog`）：
@@ -169,4 +204,4 @@ URL 参数：
 
 ## 字体许可
 
-英文界面用 [Nunito](https://github.com/googlefonts/nunito)（作者 Vernon Adams、Cyreal、Jacques Le Bailly），通过 npm 包 `@fontsource/nunito` 自托管：只打包 latin 子集的 400 / 600 / 700 三个字重的 woff2（`src/ui/fonts.css`，各约 16 KB），只在界面语言为英文时使用。Nunito 以 [SIL Open Font License 1.1](https://openfontlicense.org) 发布，可以自由使用、随软件分发；许可全文随包附在 `node_modules/@fontsource/nunito/LICENSE`。中文界面用系统字体，不下载任何字体文件。
+英文界面用 [Nunito](https://github.com/googlefonts/nunito)（作者 Vernon Adams、Cyreal、Jacques Le Bailly），通过 npm 包 `@fontsource/nunito` 自托管：只打包 latin 子集的 400 / 600 / 700 三个字重的 woff2（`src/ui/fonts.css`，各约 16 KB），只在界面语言为英文时使用。Nunito 以 [SIL Open Font License 1.1](https://openfontlicense.org) 发布，可以自由使用、随软件分发；许可全文随包附在 `node_modules/@fontsource/nunito/LICENSE`。简体、繁体、日文、韩文界面用系统字体，不下载任何字体文件（`src/ui/style.css` 的 `--font-sc` / `--font-tc` / `--font-ja` / `--font-ko`：拉丁字母先落到 Segoe UI，汉字 / 假名 / 谚文落到那种语言自己的字体）。

@@ -352,3 +352,55 @@ test("dispose removes every listener", () => {
   expect(input.axis()).toEqual({ x: 0, z: 0 });
   expect(onClick).not.toHaveBeenCalled();
 });
+
+describe("touch (2026-11-28)", () => {
+  const t = (props: Record<string, unknown>) => ({ pointerType: "touch", button: 0, buttons: 1, ...props });
+  test("touch pointers go to the gesture machine: a quick tap is a click, a drag turns the view, the mouse path is untouched", () => {
+    const { win, el, input } = setup();
+    const onClick = vi.fn();
+    const onDrag = vi.fn();
+    const onHover = vi.fn();
+    input.onClick = onClick;
+    input.onDrag = onDrag;
+    input.onHover = onHover;
+    fire(el, "pointerdown", t({ pointerId: 7, clientX: 100, clientY: 100 }));
+    fire(el, "pointermove", t({ pointerId: 7, clientX: 101, clientY: 100 }));
+    fire(win, "pointerup", t({ pointerId: 7, clientX: 101, clientY: 100 }));
+    expect(onClick.mock.calls).toEqual([[101, 100]]);
+    expect(onHover).not.toHaveBeenCalled(); // no hover from fingers
+    fire(el, "pointerdown", t({ pointerId: 8, clientX: 100, clientY: 100 }));
+    fire(win, "pointermove", t({ pointerId: 8, clientX: 140, clientY: 90 }));
+    fire(win, "pointerup", t({ pointerId: 8, clientX: 140, clientY: 90 }));
+    expect(onDrag.mock.calls).toEqual([[40, -10]]);
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
+  test("two fingers pinch; a finger in the stick zone drives axis() until it lifts or the stick is dropped", () => {
+    const { win, el, input } = setup();
+    const onPinch = vi.fn();
+    input.onPinch = onPinch;
+    input.stickZone = () => ({ x0: 0, y0: 500, x1: 160, y1: 800 });
+    fire(el, "pointerdown", t({ pointerId: 1, clientX: 200, clientY: 300 }));
+    fire(el, "pointerdown", t({ pointerId: 2, clientX: 300, clientY: 300 }));
+    fire(win, "pointermove", t({ pointerId: 2, clientX: 400, clientY: 300 }));
+    expect(onPinch.mock.calls[0]![0]).toBeCloseTo(0.5);
+    fire(win, "pointerup", t({ pointerId: 1, clientX: 200, clientY: 300 }));
+    fire(win, "pointerup", t({ pointerId: 2, clientX: 400, clientY: 300 }));
+    fire(el, "pointerdown", t({ pointerId: 3, clientX: 80, clientY: 700 }));
+    fire(win, "pointermove", t({ pointerId: 3, clientX: 80, clientY: 600 }));
+    expect(input.axis().z).toBeCloseTo(1);
+    // the keyboard still wins while a key is held
+    fire(win, "keydown", { code: "KeyD" });
+    expect(input.axis()).toEqual({ x: 1, z: 0 });
+    fire(win, "keyup", { code: "KeyD" });
+    input.dropStick();
+    expect(input.axis()).toEqual({ x: 0, z: 0 });
+    fire(el, "pointerdown", t({ pointerId: 4, clientX: 80, clientY: 700 }));
+    fire(win, "pointermove", t({ pointerId: 4, clientX: 130, clientY: 700 }));
+    expect(input.axis().x).toBeCloseTo(1);
+    fire(win, "pointerup", t({ pointerId: 4, clientX: 130, clientY: 700 }));
+    expect(input.axis()).toEqual({ x: 0, z: 0 });
+    input.blocked = () => true;
+    expect(input.axis()).toEqual({ x: 0, z: 0 });
+  });
+});

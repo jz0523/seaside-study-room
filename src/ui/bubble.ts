@@ -1,3 +1,4 @@
+import { type Lang } from "../i18n/strings";
 import { clockText } from "./format";
 
 /**
@@ -11,8 +12,9 @@ export const BUBBLE = { lift: 0.25, maxDistance: 15, maxChars: 12, maxCharsEn: 1
 /**
  * 一行最多多宽（全角字符数）：中文 12；英文 16（界面 critic 第 1 轮：英文的专注内容在 12 里只剩 7 个全角 = 14 个字母，
  * "Coding assig…"、"Interview p…" 全被截断。16 = 状态行里内容能放下约 22 个字母；中文版不变宽）。
+ * 繁体、日文、韩文和简体同一套（12）：汉字、假名、谚文都是全角，宽度按 charWidth 算。
  */
-export const bubbleMax = (lang: "zh" | "en"): number => (lang === "en" ? BUBBLE.maxCharsEn : BUBBLE.maxChars);
+export const bubbleMax = (lang: Lang): number => (lang === "en" ? BUBBLE.maxCharsEn : BUBBLE.maxChars);
 
 /** 一串文字有多宽（全角字符数，见 charWidth）。 */
 export const textWidth = (text: string): number => Array.from(text).reduce((w, ch) => w + charWidth(ch), 0);

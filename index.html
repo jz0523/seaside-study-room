@@ -1,10 +1,36 @@
 <!doctype html>
-<html lang="zh">
+<html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- viewport-fit=cover：画面铺到刘海和圆角下面（按钮用 env(safe-area-inset-*) 让开）；interactive-widget=resizes-visual：虚拟键盘不改布局视口（画布不变形） -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-visual" />
     <link rel="icon" href="data:," />
     <title>Seaside Study Room</title>
+    <!-- 启动失败兜底：主模块解析失败、加载失败或启动时抛出未捕获的错误，都把原因写在屏幕上，而不是留一张白屏（普通脚本，在主模块之前运行；平时什么都不做） -->
+    <script>
+      (function () {
+        var shown = null;
+        function show(msg) {
+          if (!document.body) return void setTimeout(function () { show(msg); }, 50);
+          if (!shown) {
+            shown = document.createElement("pre");
+            shown.id = "boot-error";
+            shown.style.cssText = "position:fixed;left:12px;right:12px;top:calc(env(safe-area-inset-top,0px) + 12px);z-index:99999;margin:0;padding:12px 14px;max-height:70vh;overflow:auto;white-space:pre-wrap;word-break:break-word;font:13px/1.45 ui-monospace,Menlo,Consolas,monospace;color:#5a3a22;background:#fff8ec;border:1px solid rgba(92,48,12,.32);border-radius:12px;box-shadow:0 6px 22px rgba(92,48,12,.16)";
+            document.body.appendChild(shown);
+          }
+          shown.textContent += (shown.textContent ? "\n\n" : "") + msg;
+        }
+        window.addEventListener("error", function (e) {
+          var t = e.target;
+          if (t && t !== window && (t.tagName === "SCRIPT" || t.tagName === "LINK")) show("Could not load " + (t.src || t.href));
+          else if (e.message) show(e.message + (e.filename ? "\n  at " + e.filename + ":" + e.lineno + ":" + e.colno : "") + (e.error && e.error.stack ? "\n" + e.error.stack : ""));
+        }, true);
+        window.addEventListener("unhandledrejection", function (e) {
+          var r = e.reason;
+          show("Unhandled: " + (r && (r.stack || r.message) ? r.stack || r.message : String(r)));
+        });
+      })();
+    </script>
   </head>
   <body>
     <canvas id="scene"></canvas>

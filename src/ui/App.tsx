@@ -57,11 +57,28 @@ export function App({ store, actions: a, services }: { store: Store<UiState>; ac
   const showHint = calm && (s.phase === "free" || s.phase === "seated");
   // 头像：专注时收起（规格 3.1 第 4 条"其余界面全部收起"）；坐下 / 起身的那一下也不显示（那时打开主页会和专注卡片叠在一起）
   const showAvatar = calm && (s.phase === "free" || s.phase === "path" || s.phase === "seated");
-  const hint: StringKey = s.phase === "seated" ? "hintSeated" : s.hover ? "hintSit" : s.hoverSpot === "tea" ? "hintTea" : s.hoverSpot === "wall" ? "hintWall" : s.hoverTaken ? "seatTaken" : "hintMove";
+  // 触屏（2026-11-28）：没有悬停，提示只有两种——走动时和坐着时，各用触屏版的说法
+  const hint: StringKey = s.touch
+    ? s.phase === "seated"
+      ? "hintSeatedTouch"
+      : "hintMoveTouch"
+    : s.phase === "seated"
+      ? "hintSeated"
+      : s.hover
+        ? "hintSit"
+        : s.hoverSpot === "tea"
+          ? "hintTea"
+          : s.hoverSpot === "wall"
+            ? "hintWall"
+            : s.hoverTaken
+              ? "seatTaken"
+              : "hintMove";
   const close = { onClose: a.onCloseOverlay };
+  // 触屏、摇杆在画面上（站着或在走、没有面板）：style.css 让底部的提示条让开左下角的摇杆
+  const stick = s.touch && calm && (s.phase === "free" || s.phase === "path");
   return (
-    <div class={root}>
-      {calm && <ViewButton lang={lang} mode={s.mode} onToggle={a.onToggleView} />}
+    <div class={stick ? `${root} stick` : root}>
+      {calm && <ViewButton lang={lang} mode={s.mode} onToggle={a.onToggleView} touch={s.touch} />}
       <div class="corner-tl">
         {showAvatar && <AvatarButton lang={lang} name={s.playerName} onOpen={a.onOpenProfile} />}
         {s.focusing && s.focusStartMs !== null && <FocusHud lang={lang} text={s.focusText} startMs={s.focusStartMs} nowMs={s.nowMs} onRest={a.onRest} />}
@@ -75,13 +92,13 @@ export function App({ store, actions: a, services }: { store: Store<UiState>; ac
       </Dock>
       <Toast lang={lang} seq={s.toastSeq} toastKey={s.toastKey} />
       <Stamp lang={lang} seq={s.stampSeq} nowMs={s.nowMs} />
-      {s.panel === "card" && <FocusCard key={s.cardSeq} lang={lang} prefill={s.cardPrefill} onStart={a.onStart} onSkip={a.onSkip} />}
+      {s.panel === "card" && <FocusCard key={s.cardSeq} lang={lang} prefill={s.cardPrefill} onStart={a.onStart} onSkip={a.onSkip} touch={s.touch} />}
       {s.panel === "doneAsk" && <DoneAsk lang={lang} text={s.doneText ?? ""} seconds={s.doneSeconds} onAnswer={a.onDone} />}
       {s.panel === "stillThere" && s.askExpireMs !== null && <StillThere lang={lang} expireMs={s.askExpireMs} nowMs={s.nowMs} onHere={a.onStillHere} />}
       {s.overlay === "profile" && (
-        <Profile key={s.overlaySeq} lang={lang} save={s.save} nowMs={s.nowMs} tab={s.profileTab} preview={services.preview} quality={{ tier: s.qualityTier, scale: s.renderScale }} actions={{ ...a, ...close }} />
+        <Profile key={s.overlaySeq} lang={lang} save={s.save} nowMs={s.nowMs} tab={s.profileTab} preview={services.preview} quality={{ tier: s.qualityTier, scale: s.renderScale }} touch={s.touch} actions={{ ...a, ...close }} />
       )}
-      {s.overlay === "wall" && <WallPanel key={s.overlaySeq} lang={lang} save={s.save} actions={{ ...a, ...close }} />}
+      {s.overlay === "wall" && <WallPanel key={s.overlaySeq} lang={lang} save={s.save} actions={{ ...a, ...close }} touch={s.touch} />}
     </div>
   );
 }
