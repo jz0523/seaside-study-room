@@ -24,7 +24,7 @@ export function setLang(save: Save, lang: Lang): Save {
   return lang === save.profile.lang ? save : { ...save, profile: { ...save.profile, lang } };
 }
 
-export type SettingsPatch = { pomodoro?: PomodoroMode; focusFps?: 30 | 60; volumes?: Partial<Settings["volumes"]>; quality?: QualitySetting };
+export type SettingsPatch = { pomodoro?: PomodoroMode; focusFps?: 30 | 60; volumes?: Partial<Settings["volumes"]>; quality?: QualitySetting; fps?: 30 | 60 };
 
 /** 改设置：不合法的项忽略；音量夹到 [0, 1]。 */
 export function setSettings(save: Save, patch: SettingsPatch): Save {
@@ -40,5 +40,8 @@ export function setSettings(save: Save, patch: SettingsPatch): Save {
     },
     quality: patch.quality && QUALITY_SETTINGS.includes(patch.quality) ? patch.quality : s.quality,
   };
+  // 整体帧率（2026-11-28）：只有点过才有这个字段
+  const fps = patch.fps === 30 || patch.fps === 60 ? patch.fps : s.fps;
+  if (fps !== undefined) next.fps = fps;
   return { ...save, settings: next };
 }

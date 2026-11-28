@@ -136,6 +136,22 @@ describe("loadSave", () => {
     expect(backups(s)).toEqual([]);
   });
 
+  it("settings.fps (2026-11-28) is optional: absent stays absent (no repair), 30 / 60 load as is, anything else is dropped as a repair", () => {
+    const none = loadSave(memStorage({ [SAVE_KEY]: raw(fullSave()) }), opts());
+    expect(none.status).toBe("loaded");
+    expect("fps" in none.save.settings).toBe(false);
+    const with60 = fullSave() as unknown as { settings: Record<string, unknown> };
+    with60.settings.fps = 60;
+    const r60 = loadSave(memStorage({ [SAVE_KEY]: raw(with60) }), opts());
+    expect(r60).toMatchObject({ status: "loaded", problems: [] });
+    expect(r60.save.settings.fps).toBe(60);
+    with60.settings.fps = 120;
+    const bad = loadSave(memStorage({ [SAVE_KEY]: raw(with60) }), opts());
+    expect(bad.status).toBe("repaired");
+    expect(bad.problems).toContain("settings.fps");
+    expect("fps" in bad.save.settings).toBe(false);
+  });
+
   it("raw is the text on disk after loading: what was read (even an M4 save that differs from the in-memory save), or what was written back", () => {
     const old = fullSave() as unknown as { settings: Record<string, unknown> };
     delete old.settings.quality;

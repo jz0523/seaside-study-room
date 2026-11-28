@@ -1,5 +1,5 @@
 ﻿import { describe, expect, test } from "vitest";
-import { DECLUTTER, declutterBubbles, type BubbleBox, type BubbleShift } from "./declutter";
+import { DECLUTTER, declutterBubbles, declutterBudget, type BubbleBox, type BubbleShift } from "./declutter";
 
 const box = (x: number, y: number, depth: number, w = 120, h = 40, visible = true): BubbleBox => ({ visible, x, y, w, h, depth });
 const run = (boxes: BubbleBox[]) => {
@@ -252,5 +252,34 @@ describe("declutterBubbles", () => {
     expect(out).toEqual(first);
     expect(out.every((s, i) => s === refs[i])).toBe(true);
     expect(order).toEqual([0, 2, 1]);
+  });
+});
+
+describe("small screens (2026-11-28)", () => {
+  test("the budget scales with the canvas: phones show 3 and lift once, tablets and desktops 6 and lift twice", () => {
+    expect(declutterBudget(390, 844)).toEqual({ maxShown: 3, extraSteps: 1 });
+    expect(declutterBudget(844, 390)).toEqual({ maxShown: 3, extraSteps: 1 });
+    expect(declutterBudget(768, 1024)).toEqual({ maxShown: 6, extraSteps: DECLUTTER.extraSteps });
+    expect(declutterBudget(1280, 720)).toEqual({ maxShown: 6, extraSteps: DECLUTTER.extraSteps });
+    expect(declutterBudget(200, 200).maxShown).toBe(2);
+  });
+  test("maxShown keeps the nearest ones and hides the rest; without it nothing changes", () => {
+    const boxes = [box(100, 300, 9), box(400, 300, 3), box(700, 300, 5), box(1000, 300, 7)];
+    const view = { view: { x0: 0, y0: 0, x1: 1200, y1: 700 }, blocks: [], nBlocks: 0 };
+    const out: BubbleShift[] = boxes.map(() => ({ dx: 0, dy: 0, hidden: false }));
+    declutterBubbles(boxes, boxes.length, [], out, { ...view, maxShown: 2 });
+    expect(out.map((s) => s.hidden)).toEqual([true, false, false, true]);
+    declutterBubbles(boxes, boxes.length, [], out, view);
+    expect(out.every((s) => !s.hidden)).toBe(true);
+  });
+  test("extraSteps 1 gives up sooner than the desktop's 2", () => {
+    // 三个叠在一起：第三个要挪两次才让得开
+    const boxes = [box(400, 300, 3), box(400, 300, 5), box(400, 300, 7)];
+    const view = { view: { x0: 0, y0: 0, x1: 1200, y1: 700 }, blocks: [], nBlocks: 0 };
+    const out: BubbleShift[] = boxes.map(() => ({ dx: 0, dy: 0, hidden: false }));
+    declutterBubbles(boxes, boxes.length, [], out, view);
+    const desk = out.map((s) => s.hidden);
+    declutterBubbles(boxes, boxes.length, [], out, { ...view, extraSteps: 0 });
+    expect(out.filter((s) => s.hidden).length).toBeGreaterThanOrEqual(desk.filter(Boolean).length);
   });
 });

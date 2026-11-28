@@ -50,9 +50,27 @@ export const QUALITY: Readonly<Record<QualityTier, QualitySpec>> = Object.freeze
   low: Object.freeze({ id: "low", pixelScale: 0.7, pixelCap: 0.8, npcOutlineM: 10, npcAnimFullM: 15, npcAnimEvery: 3, msaa: true }),
 } as const satisfies Record<QualityTier, QualitySpec>);
 
-/** 这一档在这块屏上的内部渲染像素比。 */
-export const tierPixelRatio = (tier: QualityTier, devicePixelRatio: number): number => {
-  const q = QUALITY[tier];
+/**
+ * 触屏设备（手机、平板；input/device.ts）上的档（2026-11-28）：手机的设备像素比常是 2.6–3，"比例 × 设备像素比"几乎总是撞到封顶，
+ * 所以封顶就是实际的像素比。目标是中端手机稳定 30 fps、留出发热和耗电的余量：
+ *   high    封顶 1.25（和桌面一样，不更高）：390 × 844 的竖屏手机上后备缓冲 488 × 1055（0.51 MP，原生分辨率的 42 %）。
+ *   medium  封顶 1.0（= CSS 像素）：390 × 844（0.33 MP，33 %）。触屏设备的"自动"从这一档起步（main.ts）。
+ *   low     封顶 0.75：293 × 633（0.19 MP，25 %）；另外离镜头 6 m 外的 NPC 不画描边（桌面的 low 是 10 m）、8 m 外动画每 4 帧推一次。
+ * 不加新的绘制调用；描边少画的 NPC 每人省 2 次。阴影贴图长边在触屏设备上是 2048（所有档；scene.ts 的 shadowMapMax，main.ts 传入）：
+ * 只在启动时定一次，桌面不受影响。4× MSAA 照旧开着（手机的分块 GPU 上它很便宜）。
+ */
+export const TOUCH_QUALITY: Readonly<Record<QualityTier, QualitySpec>> = Object.freeze({
+  high: Object.freeze({ ...QUALITY.high, pixelCap: 1.25 }),
+  medium: Object.freeze({ ...QUALITY.medium, pixelCap: 1.0 }),
+  low: Object.freeze({ ...QUALITY.low, pixelCap: 0.75, npcOutlineM: 6, npcAnimFullM: 8, npcAnimEvery: 4 }),
+} as const satisfies Record<QualityTier, QualitySpec>);
+
+/** 这台设备用哪一张档表。 */
+export const qualityTable = (touch: boolean): Readonly<Record<QualityTier, QualitySpec>> => (touch ? TOUCH_QUALITY : QUALITY);
+
+/** 这一档在这块屏上的内部渲染像素比（table 缺省 = 桌面的档）。 */
+export const tierPixelRatio = (tier: QualityTier, devicePixelRatio: number, table: Readonly<Record<QualityTier, QualitySpec>> = QUALITY): number => {
+  const q = table[tier];
   const dpr = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1;
   return Math.min(dpr * q.pixelScale, q.pixelCap);
 };

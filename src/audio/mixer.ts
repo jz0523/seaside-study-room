@@ -324,6 +324,12 @@ class Layer {
   }
 }
 
+/**
+ * 等"下一次手势"时听的事件。pointerdown 在触屏上不算用户激活（浏览器只认抬起：pointerup / touchend / click），
+ * 所以手机上第一次点按要靠后三个才能解锁音频（2026-11-28）；桌面上 pointerdown 和 keydown 照旧先到。
+ */
+const GESTURE_EVENTS = ["pointerdown", "keydown", "pointerup", "touchend", "click"] as const;
+
 export function createMixer(deps: MixerDeps): Mixer {
   type State = AudioInfo["state"];
   let state: State = "idle";
@@ -346,22 +352,22 @@ export function createMixer(deps: MixerDeps): Mixer {
   let timer = 0;
   /** play() 因为没有用户手势被拒：等下一次点击 / 按键。 */
   let blocked = false;
-  let gestureFn: (() => void) | null = null;
+  let gestureFn: ((e: Event) => void) | null = null;
   let disposed = false;
 
   const onGesture = (fn: () => void) => {
     if (gestureFn) return;
-    gestureFn = () => {
+    gestureFn = (e: Event) => {
+      // 手指按下还不算激活（这时 resume / play 照样被拒）：等它抬起
+      if (e.type === "pointerdown" && (e as PointerEvent).pointerType !== "mouse" && (e as PointerEvent).pointerType !== "pen") return;
       removeGesture();
       fn();
     };
-    window.addEventListener("pointerdown", gestureFn, true);
-    window.addEventListener("keydown", gestureFn, true);
+    for (const type of GESTURE_EVENTS) window.addEventListener(type, gestureFn, true);
   };
   const removeGesture = () => {
     if (!gestureFn) return;
-    window.removeEventListener("pointerdown", gestureFn, true);
-    window.removeEventListener("keydown", gestureFn, true);
+    for (const type of GESTURE_EVENTS) window.removeEventListener(type, gestureFn, true);
     gestureFn = null;
   };
   const unblock = () => {

@@ -26,7 +26,7 @@ declare global {
     /** 立刻跑一次专注流程的 tick（打卡、番茄钟、"还在吗"、心跳、占座到期）并刷新界面和气泡。 */
     __tick(): void;
     /** 主循环的渲染计数（限帧检查用）、现在是否限到 30 fps、标签页是否隐藏。 */
-    __perf(): { renders: number; capped: boolean; hidden: boolean; focusFps: 30 | 60 };
+    __perf(): { renders: number; capped: boolean; hidden: boolean; focusFps: 30 | 60; fpsCap: 30 | 60; touch: boolean };
     /** 座位占用表和桌上摆着的占座道具。 */
     __seats(): { holds: SeatHold[]; props: string[]; placements: Placement[]; meshes: number };
     __uiShotNames(): string[];
@@ -51,7 +51,7 @@ export type GameHookContext = {
   load: { status: string; backupKey: string | null; volatile: boolean };
   writeFailed(): boolean;
   tick(): void;
-  perf(): { renders: number; capped: boolean };
+  perf(): { renders: number; capped: boolean; fpsCap: 30 | 60; touch: boolean };
   npcs(): NpcView[];
   crowd(): CrowdFigureInfo[];
   uiShot(name: string, lang: Lang): boolean;

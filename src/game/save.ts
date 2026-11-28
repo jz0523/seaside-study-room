@@ -61,7 +61,11 @@ export type ActiveSession = { taskId: string | null; startMs: number; lastSeenMs
 /** 画质（M5 批次 B，app/quality.ts）：auto = 卡顿时自动降档、流畅时回升；其余 = 固定在那一档。 */
 export type QualitySetting = "auto" | "high" | "medium" | "low";
 export const QUALITY_SETTINGS: readonly QualitySetting[] = ["auto", "high", "medium", "low"];
-export type Settings = { pomodoro: PomodoroMode; focusFps: 30 | 60; volumes: { music: number; waves: number; rain: number }; quality: QualitySetting };
+/**
+ * fps（2026-11-28 手机与平板适配）：整体的帧率上限（不只是专注时）。不写 = 跟着设备：触屏设备 30、桌面 60（不限）。
+ * 只有在设置里点过才写进存档，所以桌面的存档和以前逐字节相同；旧存档没有这个字段，读进来也不补。
+ */
+export type Settings = { pomodoro: PomodoroMode; focusFps: 30 | 60; volumes: { music: number; waves: number; rain: number }; quality: QualitySetting; fps?: 30 | 60 };
 export type Profile = { name: string; avatar: AvatarSpec; lang: Lang };
 
 export type Save = {
@@ -159,6 +163,10 @@ function validateSettings(x: unknown, ctx: Ctx): Settings {
   // M5 加的字段：M4 及更早的存档没有它，补默认值、不算损坏（不备份、照常 "loaded"）；有但不认识才算要修的
   const quality =
     o.quality === undefined ? DEFAULT_SETTINGS.quality : QUALITY_SETTINGS.includes(o.quality as QualitySetting) ? (o.quality as QualitySetting) : (ctx.problems.push("settings.quality"), DEFAULT_SETTINGS.quality);
+  // 2026-11-28：fps 可以不写（= 跟着设备）；写了但不是 30 / 60 → 去掉（跟着设备），记一个问题
+  if (o.fps === undefined) return { pomodoro, focusFps, volumes, quality };
+  if (o.fps === 30 || o.fps === 60) return { pomodoro, focusFps, volumes, quality, fps: o.fps };
+  ctx.problems.push("settings.fps");
   return { pomodoro, focusFps, volumes, quality };
 }
 

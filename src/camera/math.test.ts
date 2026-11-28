@@ -1,7 +1,7 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, it, test } from "vitest";
 import { LAYOUT } from "../layout";
 import { buildNav, isFree } from "../nav/nav";
-import { CEILING_CLEARANCE, clampSeatedLook, clearDistance, firstPersonPose, lookDir, thirdPersonPose } from "./math";
+import { BASE_VFOV_DEG, CEILING_CLEARANCE, MAX_VFOV_DEG, MIN_HFOV_DEG, clampSeatedLook, clearDistance, firstPersonPose, horizontalFov, lookDir, thirdPersonPose, verticalFovFor } from "./math";
 
 const wallNav = buildNav(LAYOUT, { radius: 0.2, wallsOnly: true });
 
@@ -99,5 +99,31 @@ describe("terrace sweep", () => {
     }
     expect(poses).toBeGreaterThan(100000);
     expect(bad.slice(0, 5)).toEqual([]);
+  });
+});
+
+describe("field of view by aspect (2026-11-28)", () => {
+  it("desktop and landscape keep 60 degrees vertical (shots and frame hashes unchanged)", () => {
+    for (const a of [16 / 9, 1707 / 1067, 4 / 3, 844 / 390, 1024 / 768, 1.12]) expect(verticalFovFor(a)).toBe(BASE_VFOV_DEG);
+  });
+  it("portrait widens the vertical angle until the horizontal one reaches the floor, capped", () => {
+    const tablet = verticalFovFor(768 / 1024);
+    expect(horizontalFov(tablet, 768 / 1024)).toBeCloseTo(MIN_HFOV_DEG, 6);
+    expect(tablet).toBeGreaterThan(60);
+    expect(tablet).toBeLessThan(MAX_VFOV_DEG);
+    const phone = verticalFovFor(390 / 844);
+    expect(phone).toBe(MAX_VFOV_DEG);
+    expect(horizontalFov(phone, 390 / 844)).toBeGreaterThan(55);
+    expect(horizontalFov(60, 390 / 844)).toBeLessThan(31);
+  });
+  it("is monotonic and safe on bad input", () => {
+    let prev = Infinity;
+    for (let a = 0.3; a < 2; a += 0.01) {
+      const v = verticalFovFor(a);
+      expect(v).toBeLessThanOrEqual(prev + 1e-9);
+      prev = v;
+    }
+    expect(verticalFovFor(0)).toBe(BASE_VFOV_DEG);
+    expect(verticalFovFor(Number.NaN)).toBe(BASE_VFOV_DEG);
   });
 });

@@ -1,3 +1,5 @@
+import { TouchGestures, type Rect, type StickState } from "./touch";
+
 export type Axis = { x: number; z: number };
 
 const DRAG_THRESHOLD = 5; // 像素；小于它算点击
@@ -27,8 +29,29 @@ export class Input {
    * 点击和拖拽不用它挡——面板的遮罩盖住了画布，指针事件本来就落不到画布上。
    */
   blocked: () => boolean = () => false;
+  /**
+   * 触屏（2026-11-28）：pointerType 为 "touch" 的指针不走下面鼠标的那一套，交给 TouchGestures（touch.ts）：点按 = onClick（同一套拾取），
+   * 拖动 = onDrag，捏合 = onPinch（镜头距离乘以 factor），摇杆 = onStick（画摇杆用）+ axis()。鼠标和笔的行为完全不变。
+   * stickZone：现在的摇杆区（null = 没有摇杆：坐着、专注、面板打开、不是触屏设备）。
+   */
+  onPinch: ((factor: number) => void) | null = null;
+  onStick: ((s: StickState | null) => void) | null = null;
+  stickZone: () => Rect | null = () => null;
 
   private readonly keys = new Set<string>();
+  private stick: StickState | null = null;
+  private readonly touch = new TouchGestures(
+    {
+      tap: (x, y) => this.onClick?.(x, y),
+      drag: (dx, dy) => this.onDrag?.(dx, dy),
+      pinch: (k) => this.onPinch?.(k),
+      stick: (s) => {
+        this.stick = s;
+        this.onStick?.(s);
+      },
+    },
+    () => this.stickZone(),
+  );
   private pointer: { x: number; y: number; dragging: boolean } | null = null;
   private readonly cleanup: Array<() => void> = [];
 
@@ -47,7 +70,9 @@ export class Input {
     const releaseAll = () => {
       this.keys.clear();
       this.pointer = null;
+      this.touch.reset();
     };
+    const isTouch = (e: PointerEvent) => e.pointerType === "touch";
 
     on<KeyboardEvent>(win, "keydown", (e) => {
       if (!e.code) return;
@@ -64,6 +89,10 @@ export class Input {
     on(win, "visibilitychange", releaseAll);
 
     on<PointerEvent>(el, "pointerdown", (e) => {
+      if (isTouch(e)) {
+        this.touch.down(e.pointerId, e.clientX, e.clientY, e.timeStamp);
+        return;
+      }
       if (e.button !== 0) return;
       this.pointer = { x: e.clientX, y: e.clientY, dragging: false };
       this.onHoverEnd?.();
@@ -74,10 +103,14 @@ export class Input {
       }
     });
     on<PointerEvent>(el, "pointermove", (e) => {
-      if (!this.pointer) this.onHover?.(e.clientX, e.clientY);
+      if (!this.pointer && !isTouch(e)) this.onHover?.(e.clientX, e.clientY);
     });
     on(el, "pointerleave", () => this.onHoverEnd?.());
     on<PointerEvent>(win, "pointermove", (e) => {
+      if (isTouch(e)) {
+        this.touch.move(e.pointerId, e.clientX, e.clientY, e.timeStamp);
+        return;
+      }
       const p = this.pointer;
       if (!p) return;
       if (typeof e.buttons === "number" && (e.buttons & 1) === 0) {
@@ -93,12 +126,20 @@ export class Input {
       this.onDrag?.(dx, dy);
     });
     on<PointerEvent>(win, "pointerup", (e) => {
+      if (isTouch(e)) {
+        this.touch.up(e.pointerId, e.clientX, e.clientY, e.timeStamp);
+        return;
+      }
       if (e.button !== 0) return;
       const p = this.pointer;
       this.pointer = null;
       if (p && !p.dragging) this.onClick?.(e.clientX, e.clientY);
     });
-    on(win, "pointercancel", () => {
+    on<PointerEvent>(win, "pointercancel", (e) => {
+      if (isTouch(e)) {
+        this.touch.cancel(e.pointerId);
+        return;
+      }
       this.pointer = null;
     });
     on<WheelEvent>(
@@ -114,14 +155,19 @@ export class Input {
     );
   }
 
-  /** x：右为正；z：前为正。 */
+  /** x：右为正；z：前为正。键盘优先；没按方向键时是摇杆（模长 0–1：小幅度慢走）。 */
   axis(): Axis {
     if (this.blocked()) return { x: 0, z: 0 };
     const has = (...codes: string[]) => codes.some((c) => this.keys.has(c));
-    return {
-      x: (has("KeyD", "ArrowRight") ? 1 : 0) - (has("KeyA", "ArrowLeft") ? 1 : 0),
-      z: (has("KeyW", "ArrowUp") ? 1 : 0) - (has("KeyS", "ArrowDown") ? 1 : 0),
-    };
+    const x = (has("KeyD", "ArrowRight") ? 1 : 0) - (has("KeyA", "ArrowLeft") ? 1 : 0);
+    const z = (has("KeyW", "ArrowUp") ? 1 : 0) - (has("KeyS", "ArrowDown") ? 1 : 0);
+    if (x === 0 && z === 0 && this.stick) return { x: this.stick.x, z: this.stick.z };
+    return { x, z };
+  }
+
+  /** 摇杆被收起（坐下、专注、面板打开）：按着摇杆的手指松开它（axis 立刻回 0）。 */
+  dropStick(): void {
+    this.touch.dropStick();
   }
 
   dispose(): void {
@@ -129,5 +175,6 @@ export class Input {
     this.cleanup.length = 0;
     this.keys.clear();
     this.pointer = null;
+    this.touch.reset();
   }
 }

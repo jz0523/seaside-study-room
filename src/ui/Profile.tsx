@@ -56,6 +56,7 @@ export function Profile({
   preview,
   quality,
   actions: a,
+  touch = false,
 }: {
   lang: Lang;
   save: Save;
@@ -64,6 +65,8 @@ export function Profile({
   preview: PreviewFactory | null;
   quality: QualityNow;
   actions: ProfileActions;
+  /** 触屏设备（2026-11-28）：设置里多一项"画面帧率"。 */
+  touch?: boolean;
 }) {
   const tr = translator(lang);
   const [tab, setTab] = useState<ProfileTab>(initialTab);
@@ -84,7 +87,7 @@ export function Profile({
             ))}
           </div>
           <div class="pf-scroll" role="tabpanel">
-            {tab === "records" ? <Records lang={lang} save={save} nowMs={nowMs} actions={a} /> : <Settings lang={lang} save={save} quality={quality} onLang={a.onLang} onSettings={a.onSettings} />}
+            {tab === "records" ? <Records lang={lang} save={save} nowMs={nowMs} actions={a} /> : <Settings lang={lang} save={save} quality={quality} touch={touch} onLang={a.onLang} onSettings={a.onSettings} />}
           </div>
         </section>
       </div>
@@ -370,7 +373,7 @@ function Segmented<T extends string | number>({ label, value, options, onPick, t
   );
 }
 
-function Settings({ lang, save, quality, onLang, onSettings }: { lang: Lang; save: Save; quality: QualityNow; onLang(l: Lang): void; onSettings(p: SettingsPatch): void }) {
+function Settings({ lang, save, quality, touch, onLang, onSettings }: { lang: Lang; save: Save; quality: QualityNow; touch: boolean; onLang(l: Lang): void; onSettings(p: SettingsPatch): void }) {
   const tr = translator(lang);
   const s = save.settings;
   const vols: Array<["music" | "waves" | "rain", StringKey]> = [
@@ -395,6 +398,25 @@ function Settings({ lang, save, quality, onLang, onSettings }: { lang: Lang; sav
         <span class="set-label">{tr("setPomodoro")}</span>
         <Segmented label={tr("setPomodoro")} testid="set-pomo" value={s.pomodoro} options={POMODORO_MODES.map((m) => ({ v: m, text: POMO_LABEL[m] ?? tr("pomoOff") }))} onPick={(m) => onSettings({ pomodoro: m })} />
       </div>
+      {touch && (
+        <div class="set-row">
+          {/* 整体帧率（2026-11-28）：触屏设备默认 30（没点过时跟着设备：存档里没有 fps）。桌面不显示这一项（桌面不限） */}
+          <span class="set-label">
+            {tr("setFpsAll")}
+            <small>{tr("setFpsAllHint")}</small>
+          </span>
+          <Segmented
+            label={tr("setFpsAll")}
+            testid="set-fps-all"
+            value={s.fps ?? 30}
+            options={[
+              { v: 30, text: "30" },
+              { v: 60, text: "60" },
+            ]}
+            onPick={(v) => onSettings({ fps: v as 30 | 60 })}
+          />
+        </div>
+      )}
       <div class="set-row">
         <span class="set-label">
           {tr("setFps")}

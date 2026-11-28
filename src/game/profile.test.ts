@@ -42,3 +42,14 @@ it("setLang takes all five languages (2026-11-28)", () => {
   expect(setLang(s, "en")).toBe(s);
   for (const bad of ["zh-TW", "ja-JP", "kr", ""]) expect(setLang(s, bad as "en")).toBe(s);
 });
+
+it("setSettings: the overall frame-rate cap (2026-11-28) is absent until picked, then 30 or 60", () => {
+  const s = deepFreeze(blankSave());
+  expect("fps" in s.settings).toBe(false);
+  expect("fps" in setSettings(s, { pomodoro: "25/5" }).settings).toBe(false);
+  const n = setSettings(s, { fps: 60 });
+  expect(n.settings.fps).toBe(60);
+  expect(setSettings(n, { fps: 30 }).settings.fps).toBe(30);
+  expect(setSettings(n, { fps: 144 as 60 }).settings.fps).toBe(60);
+  expect(setSettings(n, { quality: "low" }).settings.fps).toBe(60);
+});

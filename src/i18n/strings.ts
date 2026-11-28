@@ -156,6 +156,11 @@ const zh = {
   noteMint: "薄荷绿",
   noteSky: "天蓝",
   noteApricot: "杏色",
+  // ── 2026-11-28：手机和平板（触屏操作） ──
+  hintMoveTouch: "拖动摇杆或点按地面移动 · 点按座位坐下 · 拖动画面环顾",
+  hintSeatedTouch: "拖动画面环顾四周",
+  setFpsAll: "画面帧率",
+  setFpsAllHint: "30 更省电、不易发热",
 } as const;
 
 export type StringKey = keyof typeof zh;
@@ -296,6 +301,10 @@ const en: Record<StringKey, string> = {
   noteMint: "Mint",
   noteSky: "Sky blue",
   noteApricot: "Apricot",
+  hintMoveTouch: "Use the stick or tap the floor to move · tap a seat to sit · drag to look around",
+  hintSeatedTouch: "Drag to look around",
+  setFpsAll: "Frame rate",
+  setFpsAllHint: "30 saves battery and runs cooler",
 };
 
 /** 繁体中文：台湾用语（設定、儲存、預設、重新整理、番茄鐘……），不是简体逐字转换。 */
@@ -435,6 +444,10 @@ const zhHant: Record<StringKey, string> = {
   noteMint: "薄荷綠",
   noteSky: "天藍",
   noteApricot: "杏色",
+  hintMoveTouch: "拖動搖桿或點按地面移動 · 點按座位坐下 · 拖動畫面環顧",
+  hintSeatedTouch: "拖動畫面環顧四周",
+  setFpsAll: "畫面更新率",
+  setFpsAllHint: "30 比較省電、不容易發燙",
 };
 
 /** 日文：柔和的です / ます体，按钮用简短的动词。 */
@@ -574,6 +587,10 @@ const ja: Record<StringKey, string> = {
   noteMint: "ミント",
   noteSky: "空色",
   noteApricot: "アプリコット",
+  hintMoveTouch: "スティックか床をタップで移動 · 席をタップで座る · ドラッグで見回す",
+  hintSeatedTouch: "ドラッグで見回す",
+  setFpsAll: "フレームレート",
+  setFpsAllHint: "30は省電力で熱くなりにくい",
 };
 
 /** 韩文：自然的해요체，按钮简短。 */
@@ -713,6 +730,10 @@ const ko: Record<StringKey, string> = {
   noteMint: "민트",
   noteSky: "하늘색",
   noteApricot: "살구색",
+  hintMoveTouch: "스틱이나 바닥 탭으로 이동 · 자리를 탭해 앉기 · 드래그해서 둘러보기",
+  hintSeatedTouch: "드래그해서 둘러보기",
+  setFpsAll: "프레임 속도",
+  setFpsAllHint: "30은 배터리를 아끼고 덜 뜨거워져요",
 };
 
 export const STRINGS: Record<Lang, Record<StringKey, string>> = { zh, "zh-Hant": zhHant, ja, ko, en };

@@ -50,7 +50,26 @@ export type ScreenRect = { x0: number; y0: number; x1: number; y1: number };
 /**
  * 画面和 HUD（可选）：view = 画布在页面上的矩形；blocks[0..nBlocks) = 已经被界面占着的矩形（调用方每帧复用同一个数组，nBlocks 之后的元素不看）。
  */
-export type DeclutterView = { view: ScreenRect; blocks: readonly ScreenRect[]; nBlocks: number };
+export type DeclutterView = {
+  view: ScreenRect;
+  blocks: readonly ScreenRect[];
+  nBlocks: number;
+  /**
+   * 小屏（2026-11-28 手机适配，declutterBudget）：最多显示几个气泡（近的先放，放满了后面的都隐藏）和往上多挪几次。不给 = 不限、DECLUTTER.extraSteps。
+   * 桌面不给这两项，行为和以前完全一样。
+   */
+  maxShown?: number;
+  extraSteps?: number;
+};
+
+/**
+ * 小屏上气泡少一点、不往上叠太高（2026-11-28）：按画布面积，每 11 万 CSS 像素一个气泡（四舍五入）、2 到 6 个；短边不到 600 px（手机）时只多挪 1 次（桌面 2 次）。
+ * 竖屏 390 × 844 / 横屏 844 × 390：3 个、多挪 1 次；平板 768 × 1024：6 个、多挪 2 次；1280 × 720 的桌面：6 个（和场上 NPC 气泡的上限一样，等于不限）。
+ */
+export function declutterBudget(w: number, h: number): { maxShown: number; extraSteps: number } {
+  const maxShown = Math.max(2, Math.min(6, Math.round((w * h) / 110_000)));
+  return { maxShown, extraSteps: Math.min(w, h) < 600 ? 1 : DECLUTTER.extraSteps };
+}
 
 export const DECLUTTER = {
   /** 叠在一个"头"上超过自己面积的这么多算"叠住了"（别的气泡和 HUD：碰到就算）。 */
@@ -140,6 +159,9 @@ export function declutterBubbles(boxes: readonly BubbleBox[], n: number, order: 
     placed++;
   }
   const view = screen?.view ?? null;
+  const steps = screen?.extraSteps ?? DECLUTTER.extraSteps;
+  const maxShown = screen?.maxShown ?? Infinity;
+  let shown = 0;
   const addHead = (b: BubbleBox, fromCrown: boolean) => {
     // 尖角下面"头"的那一块（按没挪过的尖角算：头不会跟着气泡往上挪）。fromCrown：从头顶算起（没有气泡的人，见 headGap）
     const gap = fromCrown ? Math.max(0, b.headGap ?? 0) : 0;
@@ -160,7 +182,7 @@ export function declutterBubbles(boxes: readonly BubbleBox[], n: number, order: 
       addHead(b, true);
       continue;
     }
-    if (view && (b.x < view.x0 || b.x > view.x1 || b.y < view.y0 || b.y > view.y1)) {
+    if ((view && (b.x < view.x0 || b.x > view.x1 || b.y < view.y0 || b.y > view.y1)) || shown >= maxShown) {
       out[i]!.hidden = true;
       continue;
     }
@@ -181,10 +203,10 @@ export function declutterBubbles(boxes: readonly BubbleBox[], n: number, order: 
     let y1 = b.y - DECLUTTER.tail; // 气泡底边
     let y0 = y1 - b.h;
     const limit = Math.max(1, b.w * b.h) * DECLUTTER.overlap;
-    const maxLift = (1 + DECLUTTER.extraSteps) * (b.h + DECLUTTER.gap);
+    const maxLift = (1 + steps) * (b.h + DECLUTTER.gap);
     let dy = 0;
     let clear = false;
-    for (let attempt = 0; attempt <= DECLUTTER.extraSteps; attempt++) {
+    for (let attempt = 0; attempt <= steps; attempt++) {
       let need = 0;
       for (let r = 0; r < placed; r++) need = Math.max(need, conflict(x0, y0, x1, y1, limit, r));
       if (need === 0) {
@@ -218,6 +240,7 @@ export function declutterBubbles(boxes: readonly BubbleBox[], n: number, order: 
     ry1[placed] = y1;
     rk[placed] = BUBBLE_RECT;
     placed++;
+    shown++;
     addHead(b, false);
   }
 }

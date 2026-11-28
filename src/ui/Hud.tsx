@@ -7,10 +7,12 @@ import { nameInitial } from "./format";
 import { displayName } from "../game/names";
 
 /** 视角按钮（右上角）。专注时和面板打开时不显示。 */
-export function ViewButton({ lang, mode, onToggle }: { lang: Lang; mode: CamMode; onToggle(): void }) {
+export function ViewButton({ lang, mode, onToggle, touch = false }: { lang: Lang; mode: CamMode; onToggle(): void; touch?: boolean }) {
+  // 触屏没有键盘：不写快捷键 (V)
   return (
     <button class="btn view" data-testid="view" onClick={press(onToggle)}>
-      {translator(lang)(mode === "third" ? "viewFirst" : "viewThird")} (V)
+      {translator(lang)(mode === "third" ? "viewFirst" : "viewThird")}
+      {touch ? "" : " (V)"}
     </button>
   );
 }

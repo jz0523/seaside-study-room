@@ -27,8 +27,13 @@ export const UI_SHOT_NAMES = [
   "ui-profile-settings",
   "ui-wall",
 ] as const;
-export type UiShotName = (typeof UI_SHOT_NAMES)[number];
-export const isUiShotName = (s: string): s is UiShotName => (UI_SHOT_NAMES as readonly string[]).includes(s);
+/**
+ * 只给手机 / 平板截图用的两张（2026-11-28，tools/capture.mjs 的 m-portrait-* / m-landscape-*）：出生点第三人称（触屏上带摇杆）、
+ * 坐在窗边的第一人称（没在专注：竖屏也要看得到海和帆船）。不在 UI_SHOT_NAMES 里：桌面的界面截图不多出这两张。
+ */
+export const MOBILE_UI_SHOT_NAMES = ["ui-spawn", "ui-seated-window"] as const;
+export type UiShotName = (typeof UI_SHOT_NAMES)[number] | (typeof MOBILE_UI_SHOT_NAMES)[number];
+export const isUiShotName = (s: string): s is UiShotName => (UI_SHOT_NAMES as readonly string[]).includes(s) || (MOBILE_UI_SHOT_NAMES as readonly string[]).includes(s);
 
 /** 截图里的"现在"：2026-11-26 15:30 UTC（从 UTC−10 到 UTC+8 都还是 11 月 26 日：盖章上的日期按本地时区显示）。 */
 export const UI_SHOT_NOW = Date.UTC(2026, 10, 26, 15, 30);
@@ -237,5 +242,9 @@ export function uiShotSpec(name: UiShotName, lang: Lang, seq: number): UiShotSpe
     }
     case "ui-wall":
       return { pose: "wall", state: { ...free, overlay: "wall", overlaySeq: seq }, bubble: null, reserve: null };
+    case "ui-spawn":
+      return { pose: "third-person", state: free, bubble: restBubble, reserve: null };
+    case "ui-seated-window":
+      return { pose: "seated-window", state: seated, bubble: null, reserve: null };
   }
 }

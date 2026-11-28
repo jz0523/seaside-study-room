@@ -74,3 +74,24 @@ export function clampSeatedLook(yaw: number, pitch: number, seatYaw: number): { 
   return { yaw: seatYaw + off, pitch: clamp(pitch, SEATED_PITCH_MIN, SEATED_PITCH_MAX) };
 }
 
+/**
+ * 主相机的垂直视野（2026-11-28 手机与平板适配）：平时 60°；画面窄到水平视野不到 MIN_HFOV_DEG 时（竖屏），垂直视野放大到水平视野正好是下限，
+ * 最多 MAX_VFOV_DEG（再大边上拉伸得厉害）。桌面和横屏（宽高比 ≥ 约 1.11）都还是 60°，桌面的截图和帧哈希不变。
+ * 竖屏手机 390 × 844（宽高比 0.462）：垂直 60° 时水平只有 29.9°，坐在窗边只看得到窗框；按这里算是垂直 MAX_VFOV_DEG、水平约 58°。
+ * 平板竖屏 768 × 1024（0.75）：垂直约 80°、水平 64°。
+ */
+export const BASE_VFOV_DEG = 60;
+export const MIN_HFOV_DEG = 64;
+export const MAX_VFOV_DEG = 100;
+const DEG = Math.PI / 180;
+
+/** 给定垂直视野和宽高比的水平视野（度）。 */
+export const horizontalFov = (vfovDeg: number, aspect: number): number => (2 * Math.atan(Math.tan((vfovDeg * DEG) / 2) * aspect)) / DEG;
+
+/** 这个宽高比下主相机用的垂直视野（度）。 */
+export function verticalFovFor(aspect: number): number {
+  if (!(aspect > 0) || !Number.isFinite(aspect)) return BASE_VFOV_DEG;
+  if (horizontalFov(BASE_VFOV_DEG, aspect) >= MIN_HFOV_DEG) return BASE_VFOV_DEG;
+  const v = (2 * Math.atan(Math.tan((MIN_HFOV_DEG * DEG) / 2) / aspect)) / DEG;
+  return Math.min(MAX_VFOV_DEG, v);
+}

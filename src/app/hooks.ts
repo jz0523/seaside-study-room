@@ -29,6 +29,25 @@ declare global {
     __ready: Promise<void>;
     /** WebGL 2 能不能用（不能用时页面是说明页，别的钩子都不装）；forced = ?webgl=fail。M5 批次 C。 */
     __webgl?: () => { available: boolean; forced: boolean; lang: string };
+    /**
+     * 手机与平板（2026-11-28，main.ts）：touch = 触屏设备（input/device.ts）；fov / hfov = 主相机现在的垂直 / 水平视野（度）；
+     * fpsCap = 整体帧率上限（设置的"画面帧率"，没设过跟着设备）；capped = 这一帧在不在 30 fps 限帧下；insets = 安全区（px）；
+     * zone = 摇杆区；stick = 摇杆画在哪、在不在用；axis = 现在的移动输入（键盘或摇杆）；dist = 第三人称镜头距离；bubbles = 小屏的气泡预算（桌面 null）。
+     */
+    __device?: () => {
+      touch: boolean;
+      fov: number;
+      hfov: number;
+      aspect: number;
+      fpsCap: 30 | 60;
+      capped: boolean;
+      insets: { top: number; right: number; bottom: number; left: number };
+      zone: { x0: number; y0: number; x1: number; y1: number };
+      stick: { shown: boolean; active: boolean; base: { x: number; y: number }; thumb: { x: number; y: number } };
+      axis: { x: number; z: number };
+      dist: number;
+      bubbles: { maxShown: number | null; extraSteps: number | null };
+    };
     /** 切到命名机位并冻结模拟。返回 false 表示机位名无效。 */
     __shot(name: string): boolean;
     /** 和 __shot 一样冻结（NPC 回到开局、定在代表帧），但相机放在给定的位置、看向给定的点（M5 最终验收：测"镜头贴着 NPC 的头"）。 */
