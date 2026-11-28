@@ -24,6 +24,7 @@
 // 静态站点：dist/ 里只有复制后的英文音频名；把 dist/ 挂在 /some/sub/path/ 下（tools/serve-dist.mjs）走一遍主流程，并量首屏下载（不含音频）。
 import fs from "node:fs";
 import path from "node:path";
+import { chromium } from "playwright";
 import { ROOT, openPage, serveDist, withPage } from "./lib/harness.mjs";
 
 // 总时限 120 → 180 s（M2c 批次 A）：多了从图书馆走进休息室的一段、三类座位和茶水台站位点；空闲的机器上整个脚本实测 69 s（含构建），
@@ -260,6 +261,42 @@ async function stepStart(c) {
   check(Math.abs(adiff(s.yaw, sp.yaw)) < 0.02 && Math.abs(adiff(s.camYaw, sp.yaw)) < 0.02, `start: player yaw ${f2(s.yaw)} and camera yaw ${f2(s.camYaw)} equal the spawn yaw ${f2(sp.yaw)}`);
   const a = await c.avatar();
   check(a.real === true && a.clip === "idle" && a.look !== null && s.avatarVisible === true, `start: the player is the real avatar, visible, playing idle (real ${a.real}, clip ${a.clip}, visible ${s.avatarVisible})`);
+  // 启动失败兜底（index.html 里主模块之前的普通脚本）：正常启动时什么都不显示
+  check((await c.page.locator("#boot-error").count()) === 0, "a normal boot shows no boot-error card");
+}
+
+// 启动失败兜底：主 JS 回 404 时屏幕上是一张奶油色的错误卡片（#boot-error），写着哪个文件没加载到，而不是白屏。
+// 用自己的浏览器（openPage 等 window.__ready，这一页永远等不到）
+async function checkBootError(server) {
+  console.log("\nBoot error card (the main JS answers 404)");
+  const browser = await chromium.launch({ channel: "chrome", headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: W, height: H } });
+    const thrown = [];
+    page.on("pageerror", (e) => thrown.push(String(e)));
+    let hit = 0;
+    await page.route("**/assets/index-*.js", (r) => {
+      hit++;
+      return r.fulfill({ status: 404, contentType: "text/plain", body: "not found (e2e)" });
+    });
+    await page.goto(server.url + "/?enter=1");
+    const card = await page
+      .waitForSelector("#boot-error", { timeout: 10000 })
+      .then(() =>
+        page.evaluate(() => {
+          const el = document.getElementById("boot-error");
+          const r = el.getBoundingClientRect();
+          return { text: el.textContent, bg: getComputedStyle(el).backgroundColor, w: r.width, h: r.height, top: document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)?.id };
+        }),
+      )
+      .catch(() => null);
+    check(hit > 0, `the main JS request was answered with 404 (${hit} requests)`);
+    check(card !== null && card.text.includes("Could not load") && /assets\/index-[^/]*\.js/.test(card.text), `the page shows #boot-error naming the file (${JSON.stringify(card?.text)})`);
+    check(card !== null && card.bg === "rgb(255, 248, 236)" && card.w > 100 && card.h > 20 && card.top === "boot-error", `the card is cream and on top, not a white page (${JSON.stringify(card && { bg: card.bg, w: card.w, h: card.h, top: card.top })})`);
+    check(thrown.length === 0, `the boot-error script itself throws nothing (${thrown.join(" | ") || "none"})`);
+  } finally {
+    await browser.close();
+  }
 }
 
 // 坐到每一类家具上播的片段（src/avatar/clips.ts 的 SEAT_FIT；单测核对那张表，这里核对页面上真的播了它）
@@ -397,13 +434,18 @@ async function stepSit(c) {
   await c.watchHint();
   const t0 = Date.now();
   await c.page.mouse.click(p.x, p.y);
+  // 2026-11-28 起坐下保持当前视角。这一页接下来测的是第一人称的座位视线（checkSeatedView、Seated 一步的"视线跟着鼠标走"），
+  // 所以点了座位之后、走过去的路上按 V 切到第一人称；第三人称坐下另有一步（"Sitting keeps the view"）
+  await c.page.keyboard.press("KeyV");
+  const chosen = (await c.state()).mode;
   const samples = await c.sampleUntil((x) => x.phase === "seated", { t0 });
   const hintLog = await c.stopHintWatch();
   const phases = dedupe(samples.map((x) => x.phase));
   check(phases.join(">") === "path>sitting>seated", `phase sequence is path > sitting > seated (saw ${phases.join(" > ")}, ${samples.length} samples)`);
-  // 严格比较是安全的：main.ts 的同一个 step 里先改阶段再 rig.enterSeat，页面不可能观察到“sitting + 旧模式”。
+  // 坐下保持视角：每一个 sitting / seated 样本都是坐下前选的那个模式（这里是第一人称）
   const firstSitting = samples.find((x) => x.phase === "sitting");
-  check(firstSitting?.mode === "first", `mode is first in the first "sitting" sample (${firstSitting ? `at ${firstSitting.t} ms, mode ${firstSitting.mode}` : "no sitting sample"})`);
+  const seatedModes = dedupe(samples.filter((x) => x.phase === "sitting" || x.phase === "seated").map((x) => x.mode));
+  check(chosen === "first" && firstSitting?.mode === "first" && seatedModes.join() === "first", `sitting down keeps the mode chosen before (first): first "sitting" sample ${firstSitting ? `at ${firstSitting.t} ms, mode ${firstSitting.mode}` : "missing"}; modes while sitting / seated: ${seatedModes.join(" > ")}`);
   // 逐帧（不是每 100 ms 一次）、没有 t > 200 的豁免：任何一帧里阶段是 path / sitting 而 HUD 在显示提示都算
   const leaked = hintLog.filter((x) => (x.phase === "path" || x.phase === "sitting") && x.hint);
   const walking = hintLog.filter((x) => x.phase === "path" || x.phase === "sitting").length;
@@ -465,6 +507,12 @@ async function standIfSeated(c) {
     await c.frames(2);
     if (await c.visible("done-ask")) await c.el("done-no").click();
     await c.sampleUntil((x) => x.phase === "free", { stepMs: 50, limitMs: 15000 });
+    await c.page.waitForTimeout(800);
+    s0 = await c.state();
+  }
+  // 2026-11-28 起起身保持视角：第一人称坐下的步骤起身后还是第一人称。后面的步骤从第三人称找座位、找地面，所以切回去
+  if (s0.mode === "first") {
+    await c.page.keyboard.press("KeyV");
     await c.page.waitForTimeout(800);
     s0 = await c.state();
   }
@@ -534,11 +582,23 @@ async function stepSeatClass(c, fixture, what, { walkFirst = false, group = null
   check(hint === expected, `hovering the "${fixture}" seat ${seat.id} shows ${JSON.stringify(expected)}; hint = ${JSON.stringify(hint)}`);
   const t0 = Date.now();
   await c.page.mouse.click(q.x, q.y);
+  // checkSeatedView 测的是第一人称的座位视线（眼高、隐藏自己）：2026-11-28 起坐下保持当前视角，所以点了座位之后、走过去的路上切到第一人称
+  if ((await c.state()).mode === "third") await c.page.keyboard.press("KeyV");
   await c.sampleUntil((x) => x.phase === "seated", { t0 });
   const s = await c.state();
   check(s.phase === "seated" && s.seatId === seat.id, `the "${fixture}" seat ${seat.id} (${what}) is clickable and sit-able (phase ${s.phase}, seat ${s.seatId})`);
   if (c.realAvatar !== false) await checkSeatedClip(c, seat);
   await checkSeatedView(c, seat);
+  // 休息位（没有专注卡片、不专注）：右上角的视角按钮坐着时照样能用，两个方向都行；第三人称时镜头在身后、小人看得见
+  if (seat.kind !== "study" && (await c.viewBtn.isVisible())) {
+    await c.viewBtn.click();
+    const t = await settledBehind(c);
+    check(t.mode === "third" && t.avatarVisible === true && t.seatViewYaw !== null && Math.abs(adiff(t.camYaw, t.seatViewYaw)) < 1e-6, `seated on ${seat.id}, the view button switches to third person: behind the player (view yaw ${f2(t.seatViewYaw)} vs seat ${f2(seat.yaw)}), figure visible ${t.avatarVisible}`);
+    await c.viewBtn.click();
+    await c.page.waitForTimeout(900);
+    const f = await c.state();
+    check(f.mode === "first" && f.avatarVisible === false && Math.abs(adiff(f.camYaw, seat.yaw)) <= SEATED_YAW_RANGE + 1e-6, `and back to first person, within the seat's look limit (yaw off the seat ${f2(adiff(f.camYaw, seat.yaw))})`);
+  }
 }
 
 // 露台的躺椅（M2c 批次 B）：座位在躺椅本体上（和沙发一样没有单独的椅子）。先用真实的点击走上露台，然后同一类座位坐两次——
@@ -583,11 +643,17 @@ async function stepLounger(c) {
     check(cur === "pointer" && hint === expected, `hovering the ${spot.what} of ${hit.s.id} gives a pointer cursor and the sit hint (cursor = ${cur}, hint = ${JSON.stringify(hint)})`);
     const t0 = Date.now();
     await c.page.mouse.click(hit.q.x, hit.q.y);
+    // 第一次测第一人称的座位视线（checkSeatedView）：坐下保持当前视角，所以走过去的路上切到第一人称；第二次留在第三人称
+    if (i === 0 && (await c.state()).mode === "third") await c.page.keyboard.press("KeyV");
     await c.sampleUntil((x) => x.phase === "seated", { t0 });
     const s = await c.state();
     check(s.phase === "seated" && s.seatId === hit.s.id, `clicking the ${spot.what} of the lounger ${hit.s.id} (real model) sits down on it (phase ${s.phase}, seat ${s.seatId})`);
     await checkSeatedClip(c, hit.s);
     if (i === 0) await checkSeatedView(c, hit.s);
+    else {
+      const t = await settledBehind(c);
+      check(t.mode === "third" && t.avatarVisible === true, `sitting on the lounger in third person stays third with the figure visible (mode ${t.mode}, avatarVisible ${t.avatarVisible}, ${f2(Math.hypot(t.cam.x - t.x, t.cam.z - t.z))} m behind)`);
+    }
   }
 }
 
@@ -742,18 +808,11 @@ async function stepStand(c) {
   await c.standBtn.click();
   const stand = await c.sampleUntil((x) => x.phase === "free", { stepMs: 50, limitMs: 15000, t0: t1 });
   const standLog = await c.stopHintWatch();
-  // 点击把阶段改成 standing，leaveSeat 在紧接着的那一帧的 step 里执行（main.ts）。按帧断言、不按毫秒：
-  // 逐帧记录里第一个 standing 帧起最多第 2 帧，模式必须已经是 third，并且此后整个 standing 阶段都保持 third。
-  // （原来是"第一个 standing 样本之后 150 ms 内"：样本是 Node 侧每 50 ms 取一次，独显上一帧偶尔卡 490 ms，窗口里可能一帧都没有。）
+  // 2026-11-28 起起身保持视角（原来是"standing 的头 2 帧内切到 third"）。Seated 一步结束时是第一人称：逐帧记录里每一个 standing 帧、
+  // 以及回到 free 之后都还是 first。按帧断言，不按毫秒（独显上一帧偶尔卡 490 ms）
   const standing = standLog.filter((x) => x.phase === "standing");
-  const thirdAt = standing.findIndex((x) => x.mode === "third");
-  const stays = thirdAt >= 0 && standing.slice(thirdAt).every((x) => x.mode === "third");
-  check(
-    thirdAt >= 0 && thirdAt <= 1 && stays,
-    standing.length
-      ? `mode becomes third within 2 frames of "standing" and stays third until "free" (${thirdAt < 0 ? `never: ${standing.length} standing frames, modes ${dedupe(standing.map((x) => x.mode)).join(" > ")}` : `at standing frame ${thirdAt + 1} of ${standing.length}${stays ? "" : ", but it changed back later"}`})`
-      : "no standing frame observed",
-  );
+  const modes = dedupe(standLog.filter((x) => x.phase === "standing" || x.phase === "free").map((x) => x.mode));
+  check(standing.length > 0 && modes.join() === "first", standing.length ? `standing up in first person stays first on every standing frame and after (modes ${modes.join(" > ")}, ${standing.length} standing frames)` : "no standing frame observed");
   const leaked = standLog.filter((x) => x.phase === "standing" && x.hint);
   const standingFrames = standing.length;
   check(standingFrames >= 10 && leaked.length === 0, `no hint while standing up (${leaked.length} offending of ${standingFrames} frames in standing)`);
@@ -766,9 +825,109 @@ async function stepStand(c) {
   check(!(await c.standBtn.isVisible()), "the stand button is hidden again");
   const off = Math.hypot(free.x - seat.approach.x, free.z - seat.approach.z);
   check(off < 0.1, `stood up at ${seat.id}'s approach point (${f2(free.x)}, ${f2(free.z)}; ${f2(off)} m from (${f2(seat.approach.x)}, ${f2(seat.approach.z)}))`);
+  await c.page.waitForTimeout(800);
+  const still = await c.state();
+  check(still.mode === "first" && still.avatarVisible === false, `after standing up in first person: still first person, the own avatar hidden (mode ${still.mode}, avatarVisible ${still.avatarVisible})`);
+  // 回到第三人称（下一步 HUD 从第三人称开始）：小人又看得见
+  await c.page.keyboard.press("KeyV");
   await c.page.waitForTimeout(800); // 镜头拉回第三人称
   const back = await c.state();
   check(back.mode === "third" && back.avatarVisible === true, `back in third person the avatar is visible again (mode ${back.mode}, avatarVisible ${back.avatarVisible})`);
+}
+
+// ───── 2026-11-28：坐下 / 起身保持当前视角（第三人称这一侧；第一人称那一侧在 Click to sit / Seated / Stand up 里） ─────
+// 第三人称点座位坐下 → 仍是第三人称、小人看得见、镜头停在身后朝座位方向（__state().seatViewYaw：身后贴墙时偏到一侧）；专注后自己的气泡和
+// NPC 的气泡都收起；V 切到第一人称套用座位视线（朝向、眼高、隐藏自己、限制左右），V 切回第三人称回到身后、拖动不受座位限制；起身仍是第三人称。
+const SEATED_YAW_RANGE = 1.75; // src/camera/math.ts
+async function settledBehind(c) {
+  await c.page
+    .waitForFunction(
+      () => {
+        const s = window.__state();
+        if (s.seatViewYaw === null) return false;
+        const d = Math.atan2(Math.sin(s.camYaw - s.seatViewYaw), Math.cos(s.camYaw - s.seatViewYaw));
+        const look = Math.atan2(s.cam.dir.x, s.cam.dir.z);
+        const e = Math.atan2(Math.sin(look - s.seatViewYaw), Math.cos(look - s.seatViewYaw));
+        return Math.abs(d) < 1e-6 && Math.abs(e) < 0.02 && s.avatarVisible;
+      },
+      null,
+      { polling: "raf", timeout: 5000 },
+    )
+    .catch(() => {});
+  return c.state();
+}
+async function stepSitKeepsView(c) {
+  let s0 = await standIfSeated(c);
+  if (s0.mode !== "third") {
+    await c.page.keyboard.press("KeyV");
+    await c.page.waitForTimeout(800);
+    s0 = await c.state();
+  }
+  const seat = await c.withRotation(() => c.clickableSeat({ kind: "study" }), "no study seat is clickable for the third-person sit");
+  const p = await c.seatScreen(seat.id);
+  const t0 = Date.now();
+  await c.page.mouse.click(p.x, p.y);
+  const samples = await c.sampleUntil((x) => x.phase === "seated", { t0, limitMs: 20000 });
+  const modes = dedupe(samples.map((x) => x.mode));
+  check(modes.join() === "third", `clicking ${seat.id} in third person: third person all the way to seated (modes ${modes.join(" > ")})`);
+  const q = await settledBehind(c);
+  const off = adiff(q.seatViewYaw, seat.yaw);
+  const look = Math.atan2(q.cam.dir.x, q.cam.dir.z);
+  const back = Math.hypot(q.cam.x - q.x, q.cam.z - q.z);
+  check(q.mode === "third" && q.avatarVisible === true, `seated in third person: the own figure is visible (mode ${q.mode}, avatarVisible ${q.avatarVisible})`);
+  check(Math.abs(off) <= 1.4 + 1e-6 && Math.abs(adiff(look, q.seatViewYaw)) < 0.02 && back > 0.9, `the camera settles behind the seated player looking the seat's way (view yaw ${f2(q.seatViewYaw)}, seat yaw ${f2(seat.yaw)}, off by ${f2(off)}; real camera looks at ${f2(look)}; ${f2(back)} m behind)`);
+  check(Math.abs(q.cam.pitch - -0.25) < 0.01 || Math.abs(q.cam.pitch - -0.5) < 0.01, `with the third-person seated pitch (${f2(q.cam.pitch)})`);
+  // 专注：卡片 Esc = 跳过 → 专注
+  await c.frames(2);
+  if (await c.visible("focus-card")) {
+    await c.page.keyboard.press("Escape");
+    await c.frames(3);
+  }
+  const g = await c.game();
+  const bubbles = await c.page.evaluate(() => ({ own: window.__bubble(), npc: window.__npcs().filter((n) => window.__bubble(n.id)?.visible).length }));
+  const v1 = await c.state();
+  check(g.focusing === true && bubbles.own !== null && bubbles.own.visible === false && bubbles.npc === 0 && v1.avatarVisible === true, `focusing in third person: the own bubble is hidden too (the corner timer says the same) and no NPC bubble shows; the figure stays visible (focusing ${g.focusing}, own ${JSON.stringify(bubbles.own)}, NPC bubbles shown ${bubbles.npc}, avatarVisible ${v1.avatarVisible})`);
+  // V → 第一人称：座位视线（朝向、眼高、隐藏自己），拖不出座位限制
+  await c.page.keyboard.press("KeyV");
+  check((await c.state()).mode === "first", "seated, V switches to first person");
+  const wantEye = seat.seatHeight + c.world.eyeSeatOffset;
+  await c.page.waitForFunction((eye) => { const s = window.__state(); return !s.avatarVisible && Math.abs(s.cam.y - eye) <= 0.03; }, wantEye, { polling: "raf", timeout: 5000 }).catch(() => {});
+  const fp = await c.state();
+  check(Math.abs(fp.cam.y - wantEye) <= 0.03 && fp.avatarVisible === false && Math.abs(adiff(fp.camYaw, seat.yaw)) <= SEATED_YAW_RANGE + 1e-6, `seated first person: eye height ${f2(fp.cam.y)} (expected ${f2(wantEye)}), own figure hidden (${!fp.avatarVisible}), looking within the seat's limit (${f2(adiff(fp.camYaw, seat.yaw))} rad off)`);
+  let x0 = null;
+  for (const [x, y] of [[640, 360], [640, 300], [520, 360], [760, 360]]) if (await c.reachable(x, y)) { x0 = [x, y]; break; }
+  if (!x0) throw new Abort("no canvas point to drag on while seated");
+  await c.drag(x0[0], x0[1], x0[0] + 300, x0[1]); // 想往右转 1.5 rad
+  await c.drag(x0[0], x0[1], x0[0] + 300, x0[1]); // 再 1.5 rad
+  await c.frames(3);
+  const clamped = await c.state();
+  check(Math.abs(Math.abs(adiff(clamped.camYaw, seat.yaw)) - SEATED_YAW_RANGE) < 0.02, `seated in first person the look is held to the seat (yaw off the seat by ${f2(adiff(clamped.camYaw, seat.yaw))} rad after dragging 3 rad, limit ${SEATED_YAW_RANGE})`);
+  const b1 = await c.page.evaluate(() => window.__bubble());
+  check(b1?.visible === false, `first person while focusing: own bubble hidden (${JSON.stringify(b1)})`);
+  // V → 第三人称：回到身后（不是刚才转头的方向），拖动不受座位限制
+  await c.page.keyboard.press("KeyV");
+  check((await c.state()).mode === "third", "seated, V switches back to third person");
+  const r = await settledBehind(c);
+  check(Math.abs(adiff(r.camYaw, r.seatViewYaw)) < 1e-6 && r.avatarVisible === true, `back in third person the camera returns behind the player (camYaw ${f2(r.camYaw)}, view yaw ${f2(r.seatViewYaw)}, avatarVisible ${r.avatarVisible})`);
+  // 往"离座位朝向更远"的那一边拖 3 rad（往右拖 yaw 减小）
+  const dx = adiff(r.camYaw, seat.yaw) > 0 ? -300 : 300;
+  await c.drag(x0[0], x0[1], x0[0] + dx, x0[1]);
+  await c.drag(x0[0], x0[1], x0[0] + dx, x0[1]);
+  await c.frames(3);
+  const orbit = await c.state();
+  const turned = Math.abs(adiff(orbit.camYaw, r.camYaw));
+  check(orbit.phase === "seated" && Math.abs(adiff(orbit.camYaw, seat.yaw)) > SEATED_YAW_RANGE + 0.1 && Math.abs(turned - 3) < 0.15, `seated in third person dragging orbits freely past the seat limit (turned ${f2(turned)} rad for 3 rad of drag; ${f2(adiff(orbit.camYaw, seat.yaw))} rad off the seat)`);
+  // 起身（休息；没写事项，不问）：仍是第三人称，小人看得见
+  await c.watchHint();
+  await c.standBtn.click();
+  await c.frames(2);
+  if (await c.visible("done-ask")) await c.el("done-no").click();
+  await c.sampleUntil((x) => x.phase === "free", { stepMs: 50, limitMs: 15000 });
+  const log = await c.stopHintWatch();
+  const after = dedupe(log.filter((x) => x.phase === "standing" || x.phase === "free").map((x) => x.mode));
+  await c.page.waitForTimeout(600);
+  const up = await c.state();
+  check(after.join() === "third" && up.mode === "third" && up.avatarVisible === true, `standing up in third person stays third (modes ${after.join(" > ")}; avatarVisible ${up.avatarVisible})`);
 }
 
 async function stepHud(c) {
@@ -939,16 +1098,20 @@ async function stepFocusCard(c) {
   check(!(await c.visible("view")) && !(await c.visible("hint")) && (await c.visible("rest")), "while focusing the other HUD is folded away: no view button, no hint; the rest button is there");
   const sv = await c.save();
   check(sv.tasks.length === 1 && sv.tasks[0].text === "线性代数" && sv.activeSession?.taskId === sv.tasks[0].id, `the save has the task and an active session on it (${sv.tasks.length} tasks)`);
-  // 气泡：第一人称里自己的不显示；切到第三人称显示"名字 + 🎯 线性代数 · m:ss"
-  const b1 = await c.page.evaluate(() => window.__bubble());
-  check(b1?.visible === false && /^🎯 线性代数 · 0:\d\d$/.test(b1?.text ?? ""), `first person: own bubble hidden, text ${JSON.stringify(b1?.text)}`);
-  await c.page.keyboard.press("KeyV");
+  // 气泡（2026-11-28：坐下保持当前视角，这里是第三人称坐下的）：专注时自己的气泡也收起（计时条已经写着同样的内容；"专注画面只有左上计时条"
+  // 在第三人称下也成立），文字照样在更新（名字 + 🎯 线性代数 · m:ss）；小人看得见。切到第一人称同样不显示
   await c.page.waitForTimeout(900);
-  const b2 = await c.page.evaluate(() => window.__bubble());
-  check(b2?.visible === true && b2.title === sv.profile.name, `third person while focusing: the bubble shows with the saved name (${JSON.stringify(b2)})`);
+  const st = await c.state();
+  const b1 = await c.page.evaluate(() => window.__bubble());
+  check(st.mode === "third" && st.avatarVisible === true, `sitting down in third person stays third, the figure visible (mode ${st.mode}, avatarVisible ${st.avatarVisible})`);
+  check(b1?.visible === false && b1.title === sv.profile.name && /^🎯 线性代数 · 0:\d\d$/.test(b1?.text ?? ""), `third person while focusing: own bubble hidden, text ${JSON.stringify(b1?.text)}, name ${JSON.stringify(b1?.title)}`);
   // 专注时 NPC 的气泡全部收起（M5 批次 B 写成明确的规则：水平推回之后贴边的邻座气泡不再"顺带"被藏住）
   const npcShown = await c.page.evaluate(() => window.__npcs().filter((n) => window.__bubble(n.id)?.visible).length);
   check(npcShown === 0, `while focusing no NPC bubble is shown (${npcShown} visible)`);
+  await c.page.keyboard.press("KeyV");
+  await c.page.waitForTimeout(900);
+  const b2 = await c.page.evaluate(() => ({ b: window.__bubble(), m: window.__state().mode }));
+  check(b2.m === "first" && b2.b?.visible === false, `first person while focusing: own bubble hidden (mode ${b2.m}, ${JSON.stringify(b2.b)})`);
   await c.page.keyboard.press("KeyV");
   await c.page.waitForTimeout(300);
 }
@@ -1923,9 +2086,11 @@ async function stepSwitchSeat(c) {
   const a = await sitAtStudySeat(c, "switch seats");
   await startFromCard(c, "换座位");
   await c.advance(2 * MIN);
-  // 第三人称看得到更多座位
-  await c.page.keyboard.press("KeyV");
-  await c.page.waitForTimeout(900);
+  // 第三人称看得到更多座位（2026-11-28 起坐下保持视角：从第三人称坐下的就已经是第三人称）
+  if ((await c.state()).mode === "first") {
+    await c.page.keyboard.press("KeyV");
+    await c.page.waitForTimeout(900);
+  }
   const b = await c.withRotation(() => c.clickableSeat({ kind: "study", exclude: a.id }), `no other study seat is clickable while seated at ${a.id}`);
   const p = await c.seatScreen(b.id);
   await c.page.mouse.click(p.x, p.y);
@@ -2401,6 +2566,9 @@ async function fallbackPage(title, url, opts, fn) {
     const c = makeContext(p.page, await p.page.evaluate(() => window.__world?.() ?? null));
     c.requests = p.requests;
     await runStep(c, title, (c) => fn(p, c));
+    // 启动失败兜底（index.html）不在降级路径上出现：降级是页面自己处理好的，不是启动失败
+    const boot = await p.page.evaluate(() => document.getElementById("boot-error")?.textContent ?? null);
+    check(boot === null, `${title}: no boot-error card (${JSON.stringify(boot)})`);
   } finally {
     await p.browser.close();
   }
@@ -2521,6 +2689,7 @@ try {
       await runStep(c, "HUD", stepHud);
       await runStep(c, "Click to walk", stepClickToWalk);
       await runStep(c, "Wall click", stepWallClick);
+      await runStep(c, "Sitting keeps the view: third person stays third (behind, bubbles folded while focusing), V both ways, standing keeps it", stepSitKeepsView);
       for (const fixture of LIBRARY_FIXTURES) await runStep(c, `Seat class "${fixture}" (real model)`, (c) => stepSeatClass(c, fixture, "real model"));
       for (const fixture of LOUNGE_FIXTURES) await runStep(c, `Seat class "${fixture}" (real model, lounge)`, (c) => stepSeatClass(c, fixture, "real model", { walkFirst: true }));
       // 沙发 B 是转了 90° 摆的那一张（M2c 合并前审查：上一步总是挑到沙发 A）
@@ -2916,6 +3085,7 @@ try {
         note("no audio files in this checkout (bgm/ and sound/ are not here): nothing to 404, skipped");
       } else await fallbackPage("Fallback (every .mp3 404)", server.url + `/?now=${FOCUS_NOW}`, { route: route404("**/assets/audio/*.mp3") }, stepAudioFiles404);
     }
+    await checkBootError(server);
     // ── M5 批次 C2：静态站点。dist/ 的文件名；把 dist/ 挂在子路径下（tools/serve-dist.mjs）走一遍主流程：进入、走、坐下、专注、休息 ──
     stepDistNames();
     {

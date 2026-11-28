@@ -168,6 +168,13 @@ async function captureMobile(server, { tag, width, height, safeArea }) {
     for (const { lang, suffix } of LANG_SHOTS.filter((l) => l.lang === "zh" || l.lang === "en"))
       for (const [name, file, scroll] of MOBILE_SHOTS) await shoot(name, lang, file + suffix, scroll);
     for (const { lang, suffix } of LANG_SHOTS.filter((l) => l.lang === "ja" || l.lang === "ko")) await shoot("ui-profile-settings", lang, "profile-settings" + suffix, tag === "portrait");
+    // 2026-11-28 坐下保持当前视角：竖屏里第三人称坐在窗边（冻结的开局状态，和桌面的 seated-third-window 同一个机位；放在最后，前面的截图不受影响）
+    if (tag === "portrait") {
+      if (!(await page.evaluate(() => window.__shot("seated-third-window")))) throw new Error("shot unavailable: seated-third-window");
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      await page.screenshot({ path: path.join(out, `m-${tag}-seated-third.png`) });
+      console.log("shot", `m-${tag}-seated-third`);
+    }
     const bad = p.errors;
     if (bad.length) throw new Error(`mobile ${tag} page reported errors:\n` + bad.join("\n"));
   } finally {

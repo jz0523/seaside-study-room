@@ -101,10 +101,10 @@ node tools/serve-dist.mjs --base /some/sub/path/  # under a sub-path
 |---|---|
 | `W` `A` `S` `D` / arrow keys | Walk |
 | Click the floor | Walk there |
-| Click a seat | Walk over and sit down (study seats open the focus card) |
+| Click a seat | Walk over and sit down (study seats open the focus card). You keep the view you had: third person stays third, with the camera behind you |
 | Drag | Look around (the view follows the mouse) |
 | Mouse wheel | Zoom (third person) |
-| `V` | Switch first / third person |
+| `V` | Switch first / third person, also while seated (in first person the look stays at the desk; in third person the camera goes back behind you) |
 | `Esc` | Close the top panel |
 | `Enter` | Start focusing · save your name |
 | `Ctrl` / `⌘` + `Enter` | Pin a sticky note |
@@ -117,12 +117,12 @@ On a phone or tablet:
 |---|---|
 | Joystick (bottom left) | Walk: a small push walks slowly, a full push at normal speed (camera-relative, like `WASD`) |
 | Tap the floor | Walk there |
-| Tap a seat | Walk over and sit down (study seats open the focus card) |
+| Tap a seat | Walk over and sit down (study seats open the focus card), keeping the view you had |
 | Tap the tea counter / cork board | Have tea / open the share wall |
 | Drag with one finger | Look around (the view follows your finger) |
 | Pinch | Zoom (third person) |
 | One finger on the joystick, one dragging | Walk and look around at the same time |
-| View button (top right) | Switch first / third person |
+| View button (top right) | Switch first / third person, also while seated (it is folded away while you focus, like the rest of the HUD) |
 
 ## Tests
 

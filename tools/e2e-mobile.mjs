@@ -370,10 +370,15 @@ async function iphonePortrait(server) {
       }
       if (!found) throw new Abort("no study seat can be tapped from here");
       console.log(`  info seat ${found.seat.id}`);
+      const before = (await state(page)).mode;
       await t.tap(found.p.x, found.p.y);
       await until(page, (s) => s.phase === "seated", 20000);
       await t.frames(3);
       check(await visible(page, "focus-card"), "sitting opens the focus card");
+      // 2026-11-28：坐下保持当前视角（触屏同样）：第三人称点座位坐下仍是第三人称，小人看得见
+      await sleep(900);
+      const seated = await state(page);
+      check(before === "third" && seated.mode === "third" && seated.avatarVisible === true, `tapping a seat in third person sits down in third person with the figure visible (mode ${before} -> ${seated.mode}, avatarVisible ${seated.avatarVisible})`);
       const d = await dev(page);
       check(!d.stick.shown, "the joystick is hidden while seated");
       await sleep(400);
@@ -383,6 +388,8 @@ async function iphonePortrait(server) {
       await t.frames(3);
       const g = await game(page);
       check(g.focusing === true && g.focusText === "线性代数", `tapping Start begins focusing (focusing ${g.focusing}, text ${g.focusText})`);
+      const bub = await page.evaluate(() => ({ own: window.__bubble(), npc: window.__npcs().filter((n) => window.__bubble(n.id)?.visible).length, v: window.__state().avatarVisible }));
+      check(bub.own?.visible === false && bub.npc === 0 && bub.v === true, `focusing in third person on the phone: own bubble and NPC bubbles hidden, the figure visible (own ${JSON.stringify(bub.own)}, NPC shown ${bub.npc}, avatarVisible ${bub.v})`);
       check(!(await dev(page)).stick.shown, "the joystick is hidden while focusing");
       await sleep(400);
       await checkLayout(page, "focus timer");
@@ -394,6 +401,7 @@ async function iphonePortrait(server) {
       await t.tapEl("done-yes");
       await until(page, (s) => s.phase === "free", 15000);
       await t.frames(3);
+      check((await state(page)).mode === "third", "standing up keeps third person");
       const sv = await page.evaluate(() => window.__save());
       check(sv.tasks.length === 1 && sv.tasks[0].doneMs !== null && sv.activeSession === null, `the task is recorded as done (${JSON.stringify(sv.tasks.map((x) => [x.text, x.doneMs !== null]))})`);
       check((await dev(page)).stick.shown, "the joystick is back after standing up");

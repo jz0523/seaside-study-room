@@ -1,7 +1,8 @@
 import { describe, expect, it, test } from "vitest";
 import { LAYOUT } from "../layout";
 import { buildNav, isFree } from "../nav/nav";
-import { BASE_VFOV_DEG, CEILING_CLEARANCE, MAX_VFOV_DEG, MIN_HFOV_DEG, clampSeatedLook, clearDistance, firstPersonPose, horizontalFov, lookDir, thirdPersonPose, verticalFovFor } from "./math";
+import { BASE_VFOV_DEG, CEILING_CLEARANCE, MAX_VFOV_DEG, MIN_HFOV_DEG, SEAT_CAMERA_NAV, SEAT_VIEW_CLEAR, SEAT_VIEW_HEAD_R, SEAT_VIEW_PITCHES, clampSeatedLook, clearDistance, firstPersonPose, horizontalFov, lookDir, seatView, thirdPersonPose, verticalFovFor, wrapAngle } from "./math";
+import { THIRD_DEFAULT_PITCH } from "./rig";
 
 const wallNav = buildNav(LAYOUT, { radius: 0.2, wallsOnly: true });
 
@@ -125,5 +126,57 @@ describe("field of view by aspect (2026-11-28)", () => {
     }
     expect(verticalFovFor(0)).toBe(BASE_VFOV_DEG);
     expect(verticalFovFor(Number.NaN)).toBe(BASE_VFOV_DEG);
+  });
+});
+
+describe("seatView (seated third-person camera, 2026-11-28)", () => {
+  const seatNav = buildNav(LAYOUT, SEAT_CAMERA_NAV);
+  const focus = { x: 7, y: 0.87, z: 7 };
+
+  test("the first pitch tried is the third-person default", () => {
+    expect(SEAT_VIEW_PITCHES[0]).toBe(THIRD_DEFAULT_PITCH);
+  });
+
+  test("with room behind, the camera is straight behind at the default pitch", () => {
+    expect(seatView(focus, Math.PI / 2, 3.6, seatNav)).toEqual({ yaw: Math.PI / 2, pitch: THIRD_DEFAULT_PITCH });
+  });
+
+  test("with a wall right behind, it turns to the smallest side angle that has room, and that view really has room", () => {
+    // 休息室里背靠北墙（z = 0），面朝 +z
+    const f = { x: 21.5, y: 0.87, z: 0.8 };
+    const v = seatView(f, 0, 3.6, seatNav);
+    const off = Math.abs(wrapAngle(v.yaw));
+    expect(off).toBeGreaterThan(0.3);
+    expect(off).toBeLessThanOrEqual(1.4 + 1e-9);
+    expect(thirdPersonPose(f, v.yaw, v.pitch, 3.6, seatNav).dist).toBeGreaterThanOrEqual(SEAT_VIEW_CLEAR - 1e-6);
+  });
+
+  test("a head on the line behind (someone sitting there) pushes the camera to one side", () => {
+    const head = { x: focus.x, y: focus.y + 0.3, z: focus.z - 1.2 }; // 身后 1.2 m，略高
+    const v = seatView(focus, 0, 3.6, seatNav, [head]);
+    expect(Math.abs(wrapAngle(v.yaw))).toBeGreaterThan(0);
+    const d = lookDir(v.yaw, v.pitch);
+    // 镜头连线离那个头至少 SEAT_VIEW_HEAD_R
+    const t = -((head.x - focus.x) * d.x + (head.y - focus.y) * d.y + (head.z - focus.z) * d.z);
+    const p = { x: focus.x - d.x * t, y: focus.y - d.y * t, z: focus.z - d.z * t };
+    expect(Math.hypot(p.x - head.x, p.y - head.y, p.z - head.z)).toBeGreaterThanOrEqual(SEAT_VIEW_HEAD_R);
+  });
+
+  test("a zoomed-in player needs less room: no turn when the zoom fits", () => {
+    const f = { x: 21.5, y: 0.87, z: 2.1 }; // 身后的墙让镜头只能退到约 1.7 m
+    expect(Math.abs(wrapAngle(seatView(f, 0, 3.6, seatNav).yaw))).toBeGreaterThan(0);
+    expect(Math.abs(wrapAngle(seatView(f, 0, 1.6, seatNav).yaw))).toBe(0);
+  });
+
+  test("the seat nav blocks doorways and tall furniture but not the floor lamp", () => {
+    const lib = LAYOUT.obstacles.find((o) => o.id === "bookshelf")!.rect;
+    expect(isFree(seatNav, (lib.x0 + lib.x1) / 2, lib.z1 + 0.1)).toBe(false);
+    expect(isFree(wallNav, (lib.x0 + lib.x1) / 2, lib.z1 + 0.1)).toBe(true);
+    const lamp = LAYOUT.obstacles.find((o) => o.id === "floor-lamp")!.rect;
+    expect(isFree(seatNav, (lamp.x0 + lamp.x1) / 2, (lamp.z0 + lamp.z1) / 2)).toBe(true);
+    const mid = LAYOUT.walls.find((w) => w.id === "mid")!;
+    const door = mid.openings.find((o) => o.kind === "door")!;
+    expect(isFree(wallNav, mid.at, (door.from + door.to) / 2)).toBe(true);
+    expect(isFree(seatNav, mid.at, (door.from + door.to) / 2)).toBe(false);
   });
 });

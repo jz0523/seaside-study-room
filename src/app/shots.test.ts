@@ -5,7 +5,9 @@ import { createNpcSim } from "../actors/npc";
 import { createSeatTable } from "../actors/seats";
 import { generateNpcProfiles } from "../game/npcs";
 import { projectToFrame } from "./probes";
-import { SHOT_NAMES, shotPose } from "./shots";
+import { SEATED_THIRD_SHOTS, SHOT_NAMES, seatCameraNav, seatedFocus, seatedThirdView, shotPose } from "./shots";
+import { thirdPersonPose, wrapAngle } from "../camera/math";
+import { THIRD_DEFAULT_DIST } from "../camera/rig";
 
 const wallNav = buildNav(LAYOUT, { radius: 0.2, wallsOnly: true });
 
@@ -181,5 +183,37 @@ test("the opening still has people studying in view: from the spawn (third-perso
       return Math.abs(n.x) < 0.95 && Math.abs(n.y) < 0.95;
     });
     expect(seen.length, `${name}: ${seen.map((a) => a.seatId).join(", ")}`).toBeGreaterThanOrEqual(3);
+  }
+});
+
+test("seated third-person shots (2026-11-28): the settled in-game camera, behind the seated player, not in a wall or a bookshelf, far enough to show the figure", () => {
+  const nav = seatCameraNav(LAYOUT);
+  for (const [name, seatId] of Object.entries(SEATED_THIRD_SHOTS)) {
+    const seat = seatById(seatId);
+    const p = shotPose(name as keyof typeof SEATED_THIRD_SHOTS, LAYOUT, wallNav);
+    const f = seatedFocus(seatId);
+    expect(p.target, name).toEqual(f);
+    expect(isFree(nav, p.pos.x, p.pos.z), name).toBe(true);
+    const eye = { x: seat.pos.x, y: seat.seatHeight + DIMS.eyeSeatOffset, z: seat.pos.z };
+    expect(Math.hypot(p.pos.x - eye.x, p.pos.y - eye.y, p.pos.z - eye.z), name).toBeGreaterThan(1.05); // 小人不被藏起来（rig 的 SHOW_AVATAR_BEYOND）
+    // 镜头在身后（视线和座位朝向的水平夹角不超过 80°）
+    const yaw = Math.atan2(p.target.x - p.pos.x, p.target.z - p.pos.z);
+    expect(Math.abs(wrapAngle(yaw - seat.yaw)), name).toBeLessThanOrEqual(1.4 + 1e-6);
+  }
+  // 窗边和长桌：身后有地方，就在正后方
+  for (const name of ["seated-third-window", "seated-third-longtable"] as const) {
+    const seat = seatById(SEATED_THIRD_SHOTS[name]);
+    const p = shotPose(name, LAYOUT, wallNav);
+    expect(Math.abs(wrapAngle(Math.atan2(p.target.x - p.pos.x, p.target.z - p.pos.z) - seat.yaw)), name).toBeLessThan(1e-9);
+  }
+});
+
+test("every seat has a seated third-person view that keeps the figure visible at the default zoom", () => {
+  const nav = seatCameraNav(LAYOUT);
+  for (const seat of LAYOUT.seats) {
+    const v = seatedThirdView(seat.id, THIRD_DEFAULT_DIST, LAYOUT);
+    const pose = thirdPersonPose(seatedFocus(seat.id), v.yaw, v.pitch, THIRD_DEFAULT_DIST, nav);
+    const eye = { x: seat.pos.x, y: seat.seatHeight + DIMS.eyeSeatOffset, z: seat.pos.z };
+    expect(Math.hypot(pose.pos.x - eye.x, pose.pos.y - eye.y, pose.pos.z - eye.z), seat.id).toBeGreaterThan(1.05);
   }
 });

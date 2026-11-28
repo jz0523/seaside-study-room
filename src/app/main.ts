@@ -44,7 +44,7 @@ import { createQualityController, qualityTable, tierPixelRatio, type QualityTier
 import { installQualityHooks } from "./qualityHooks";
 import { recoverOnLoad } from "../game/timer";
 import { isUiShotName, uiShotSpec } from "./uiShots";
-import { isPoseShot, isShotName } from "./shots";
+import { isPoseShot, isShotName, seatCameraNav, seatedThirdView } from "./shots";
 import { type UiServices } from "../ui/App";
 import { escapeTop } from "../ui/common";
 import { declutterBubbles, declutterBudget, type BubbleBox, type BubbleShift, type DeclutterView, type ScreenRect } from "../ui/declutter";
@@ -238,6 +238,7 @@ async function boot(): Promise<App> {
   // ── 应用层 ──
   const nav = buildNav(LAYOUT);
   const wallNav = buildNav(LAYOUT, { radius: 0.2, wallsOnly: true });
+  const seatNav = seatCameraNav(LAYOUT); // 坐着的第三人称镜头：墙、门洞、高家具都避让
   const player = new PlayerController(nav, LAYOUT);
   const rig = new CameraRig();
   rig.yaw = LAYOUT.spawn.yaw;
@@ -661,14 +662,15 @@ async function boot(): Promise<App> {
     screen.view.x1 = rect.right;
     screen.view.y1 = rect.bottom;
     const hideAll = panelOpen();
-    // 专注时 NPC 的气泡全部收起（规格 3.1 第 4 条"其余界面全部收起"；M4 界面 critic 定稿的"专注画面只有左上一条计时条、没有气泡"）。
-    // M4 时这是贴边隐藏顺带做到的；M5 批次 B 的水平推回会让贴边的邻座气泡露出来，所以写成明确的规则。玩家自己的气泡照旧（第三人称看得到）
-    const hideNpc = store.get().focusing;
+    // 专注时气泡全部收起（规格 3.1 第 4 条"其余界面全部收起"；M4 界面 critic 定稿的"专注画面只有左上一条计时条、没有气泡"）。
+    // M4 时 NPC 的是贴边隐藏顺带做到的；M5 批次 B 的水平推回会让贴边的邻座气泡露出来，所以写成明确的规则。
+    // 2026-11-28 起坐下保持第三人称：玩家自己的气泡也收起（左上的计时条已经写着同样的内容），第三人称的专注画面同样只有计时条
+    const hideFocus = store.get().focusing;
     cullNpcBubbles();
     for (let i = 0; i < bubbleIds.length; i++) {
       const b = bubbleBoxes[i]!;
       const size = bubbles.size(bubbleIds[i]!);
-      const at = size && !hideAll && !(hideNpc && bubbleIds[i] !== PLAYER_ID) ? bubbleAnchors[i]!(anchorAt) : null;
+      const at = size && !hideAll && !hideFocus ? bubbleAnchors[i]!(anchorAt) : null;
       b.visible = false;
       if (!at || !size) continue;
       placeBubble(at, viewProjection.elements, camera.position, rect, BUBBLE.maxDistance, bubblePlace);
@@ -966,11 +968,13 @@ async function boot(): Promise<App> {
     const f = forward(rig.yaw);
     player.setMoveInput(f.x * a.z - Math.cos(rig.yaw) * a.x, f.z * a.z + Math.sin(rig.yaw) * a.x);
     player.update(dt);
-    // 镜头跟着动作一起走：坐下 / 起身一开始就切视角，不等动作结束。
+    // 镜头跟着动作一起走：坐下 / 起身一开始就转镜头，不等动作结束。视角（第一 / 第三人称）保持玩家当前的选择。
     const phase = player.state.phase;
     if (phase !== prevPhase) {
       if (phase === "sitting") {
-        rig.enterSeat(seatById(player.state.seatId!).yaw);
+        // 保持当前视角（2026-11-28）：第三人称镜头转到坐着的人身后；身后贴墙或隔着邻座时偏到一侧、抬高（shots.ts 的 seatedThirdView）
+        const seat = seatById(player.state.seatId!);
+        rig.enterSeat(seat.yaw, seatedThirdView(seat.id, rig.dist, LAYOUT));
         audio.playSfx("sit");
       } else if (phase === "standing") {
         rig.leaveSeat();
@@ -994,7 +998,7 @@ async function boot(): Promise<App> {
     }
     updateHover();
     const y = eyeY();
-    const cam = rig.update(dt, { pos: player.state.pos, eyeY: y }, wallNav);
+    const cam = rig.update(dt, { pos: player.state.pos, eyeY: y }, wallNav, seatNav);
     applyPose(cam.pose);
     crowd?.view(camera); // 画质档：按这一帧的镜头开关远处 NPC 的描边、记下谁的动画减帧
     avatar.update(player.state, y, !cam.hideAvatar, dt);

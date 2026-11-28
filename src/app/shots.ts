@@ -1,7 +1,7 @@
 import { DIMS, seatById, type Layout, type RoomId } from "../layout";
-import { firstPersonPose, thirdPersonPose, type Pose } from "../camera/math";
+import { SEAT_CAMERA_NAV, firstPersonPose, seatView, thirdPersonPose, type Pose } from "../camera/math";
 import { FOCUS_DROP, SEATED_DEFAULT_PITCH, THIRD_DEFAULT_DIST, THIRD_DEFAULT_PITCH } from "../camera/rig";
-import { type Nav } from "../nav/nav";
+import { buildNav, type Nav } from "../nav/nav";
 import { type StageFigure } from "../avatar/player";
 import { LINEUP_LOOKS } from "../avatar/looks";
 
@@ -12,6 +12,10 @@ export const SHOT_NAMES = [
   "seated-longtable",
   "seated-sofa",
   "seated-lounger",
+  "seated-third-window",
+  "seated-third-longtable",
+  "seated-third-sofa",
+  "seated-third-lounger",
   "reading-corner",
   "bookshelf",
   "lounge-window",
@@ -72,6 +76,47 @@ function seated(seatId: string): Pose {
   return firstPersonPose({ x: s.pos.x, y: s.seatHeight + DIMS.eyeSeatOffset, z: s.pos.z }, s.yaw, SEATED_DEFAULT_PITCH);
 }
 
+/**
+ * 坐着的第三人称机位（2026-11-28：坐下保持当前视角）：玩家的小人坐在这个座位上（冻结在座位片段的代表帧），镜头在身后，
+ * 和游戏里第三人称坐下后停稳的镜头完全一样（seatedThirdView 挑方向和俯仰、默认距离、遇墙推近）。座位和第一人称的四个 seated-* 机位相同。
+ */
+export const SEATED_THIRD_SHOTS = {
+  "seated-third-window": "win-4",
+  "seated-third-longtable": "tblA-n-2",
+  "seated-third-sofa": "sofaA-2",
+  "seated-third-lounger": "lounger-2",
+} as const satisfies Partial<Record<ShotName, string>>;
+export type SeatedThirdShotName = keyof typeof SEATED_THIRD_SHOTS;
+export const isSeatedThirdShot = (name: string): name is SeatedThirdShotName => name in SEATED_THIRD_SHOTS;
+
+/** 坐在 seatId 上时第三人称镜头的注视点（坐着的眼睛往下 FOCUS_DROP）。 */
+export function seatedFocus(seatId: string): { x: number; y: number; z: number } {
+  const s = seatById(seatId);
+  return { x: s.pos.x, y: s.seatHeight + DIMS.eyeSeatOffset - FOCUS_DROP, z: s.pos.z };
+}
+
+let seatNavOf: { layout: Layout; nav: Nav } | null = null;
+/** 坐着的第三人称镜头避让的那张图（SEAT_CAMERA_NAV：墙、门洞、高家具），每个布局建一次。 */
+export function seatCameraNav(layout: Layout): Nav {
+  if (seatNavOf?.layout !== layout) seatNavOf = { layout, nav: buildNav(layout, SEAT_CAMERA_NAV) };
+  return seatNavOf.nav;
+}
+
+/**
+ * 坐在 seatId 上、镜头距离 dist 时第三人称镜头的方向和俯仰（math.ts 的 seatView）：避开墙、门洞、高家具和别的座位上（可能坐着人）的头。
+ * main.ts 入座时和 seated-third-* 机位都用它，所以截图里的机位就是游戏里第三人称坐下后停稳的镜头。
+ */
+export function seatedThirdView(seatId: string, dist: number, layout: Layout): { yaw: number; pitch: number } {
+  const s = seatById(seatId);
+  const heads = layout.seats.filter((o) => o.id !== seatId).map((o) => ({ x: o.pos.x, y: o.seatHeight + DIMS.eyeSeatOffset, z: o.pos.z }));
+  return seatView(seatedFocus(seatId), s.yaw, dist, seatCameraNav(layout), heads);
+}
+
+function seatedThird(seatId: string, layout: Layout): Pose {
+  const v = seatedThirdView(seatId, THIRD_DEFAULT_DIST, layout);
+  return thirdPersonPose(seatedFocus(seatId), v.yaw, v.pitch, THIRD_DEFAULT_DIST, seatCameraNav(layout));
+}
+
 export function shotPose(name: ShotName, layout: Layout, wallNav: Nav): Pose {
   const room = (id: RoomId) => layout.rooms.find((r) => r.id === id)!.rect;
   if (isPoseShot(name)) return { pos: POSE_SHOTS[name].pos, target: POSE_SHOTS[name].target };
@@ -91,6 +136,11 @@ export function shotPose(name: ShotName, layout: Layout, wallNav: Nav): Pose {
       return seated("sofaA-2");
     case "seated-lounger":
       return seated("lounger-2");
+    case "seated-third-window":
+    case "seated-third-longtable":
+    case "seated-third-sofa":
+    case "seated-third-lounger":
+      return seatedThird(SEATED_THIRD_SHOTS[name], layout);
     case "reading-corner": {
       const seats = layout.seats.filter((s) => s.group === "read");
       const cx = seats.reduce((a, s) => a + s.pos.x, 0) / seats.length;
