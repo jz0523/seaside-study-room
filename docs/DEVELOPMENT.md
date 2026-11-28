@@ -54,6 +54,28 @@ node tools/serve-dist.mjs --base /some/sub/path/   # http://127.0.0.1:4173/some/
 | 点击茶水台 / 软木板 | 走过去喝茶 / 打开分享墙 |
 | 左上角的头像 | 打开我的主页（记录、日历、换装、设置） |
 
+手机和平板（触屏，2026-11-28）：
+
+| 操作 | 作用 |
+|---|---|
+| 左下角的摇杆 | 走路（相对镜头方向，和 WASD 一样）：小幅度慢走、推满正常速度。按下点在左下一块区域里，摇杆就浮到那里 |
+| 点按地面 / 座位 / 茶水台 / 软木板 | 和鼠标点击一样（走过去、坐下、喝茶、打开分享墙） |
+| 单指拖动 | 转视角，视线跟着手指走（和鼠标拖拽同一个方向） |
+| 双指捏合 | 第三人称拉近 / 拉远 |
+| 一指摇杆 + 一指拖动 | 边走边环顾 |
+| 右上角的视角按钮 | 切换第一人称 / 第三人称 |
+
+## 手机和平板（2026-11-28）
+
+- **设备判断**（`src/input/device.ts`）：只看能力，不看 UA。主要指针是"粗"的（`(pointer: coarse)`）= 触屏设备：`<html class="touch">`、摇杆、触屏版的操作提示、手机的默认值。`?touch=1` / `?touch=0` 强制。触屏笔记本（主要指针是鼠标）还是桌面那一套，只是用手指点画面时触屏手势照样生效（`Input` 按每个事件的 `pointerType` 分流）。布局不看设备，看视口：`style.css` 末尾的三段 media query——竖屏手机（宽 ≤ 600）、横屏手机（高 ≤ 500）、竖屏平板（601–820 宽）；平板横屏（1024 × 768）就是桌面布局。
+- **手势**（`src/input/touch.ts`，纯逻辑，有单测）：点按 = 按下到抬起 ≤ 300 ms、离按下点始终 < 10 px；超过 10 px 就是拖动（第一次的位移从按下点算起）；画面上两根手指 = 捏合（镜头距离乘以两指距离之比）；按下点在左下的摇杆区（视口宽 42 %、夹在 140–260 px，高 42 %、夹在 140–300 px，让开安全区）= 摇杆：半径 48 px 推满，死区 12 %，之后线性。坐着、专注中、面板打开时没有摇杆（那块区域的点按照常是点按）。
+- **镜头**（`src/camera/math.ts` 的 `verticalFovFor`）：水平视野不小于 64°，竖屏时垂直视野相应放大，上限 100°。桌面和横屏（宽高比 ≥ 约 1.11）还是 60°。390 × 844 的竖屏：垂直 100°、水平 57.7°；768 × 1024：垂直 79.6°、水平 64°。
+- **限帧和画质**：触屏设备整体限到 30 fps（和专注时的限帧同一套；设置里"画面帧率 30 / 60"，存档 `settings.fps`，没点过就不写、跟着设备）；"自动"画质从"中"起步，用触屏的档表（`src/app/quality.ts` 的 `TOUCH_QUALITY`：像素比封顶 high 1.25 / medium 1.0 / low 0.75；low 档 6 m 外的 NPC 不描边、8 m 外动画每 4 帧推一次）；阴影贴图长边 2048（桌面 4096）。冻结截图时触屏固定在 medium（桌面固定 high，帧哈希不变）。
+- **界面**：触控目标 ≥ 44 × 44 px、输入框 16 px 字（iOS 聚焦时不放大页面）；`viewport-fit=cover` + `env(safe-area-inset-*)` 让开刘海和手势条；`interactive-widget=resizes-visual` 让虚拟键盘不改布局视口，面板按 `visualViewport`（`--vv-top` / `--vv-h`）居中，键盘弹出时专注卡片跟着上移；画布 `touch-action: none`、页面 `overscroll-behavior: none`、高度 `100dvh`。竖屏时主页和便利贴面板铺满屏（主页一栏、整页滚动；便利贴板自己滚动、写便利贴的地方固定在下面）。小屏（短边 < 600 px）头顶气泡小一号、同时最多 3 个、往上只多挪 1 次（`src/ui/declutter.ts` 的 `declutterBudget`）。
+- **音频**：等手势时也听 `pointerup` / `touchend` / `click`（触屏的 `pointerdown` 不算用户激活）。
+- **测试**：`npm run e2e` 在桌面那一套之后跑 `tools/e2e-mobile.mjs`（`npm run e2e:mobile` 只跑它）：Playwright 的 `devices["iPhone 13"]`（竖屏 390 × 844、横屏版）和 `devices["Pixel 7"]`，触摸全部是 CDP 的 `Input.dispatchTouchEvent`（真的触摸事件，多指也是），安全区用 CDP 的 `Emulation.setSafeAreaInsetsOverride`（竖屏上 47 / 下 34，横屏左右 47、下 21）。`npm run shots` 多两组 `m-portrait-*.png` / `m-landscape-*.png`（iPhone 13，设备像素比 3；中文、英文全套，日文、韩文各一张设置页）；`node tools/capture.mjs --mobile` 只截这两组。测试钩子 `__device()`：触屏、视野、限帧、安全区、摇杆。
+- **移动设备模拟下的帧代价**（2026-11-28，Playwright 的 iPhone 13 模拟、设备像素比 3，这台开发机的集显；GPU 是电脑的，只作参考，真手机要慢几倍）：竖屏 library-overview high / medium / low = 4.5 / 3.4 / 3.0 ms（后备缓冲 487 × 1055 / 390 × 844 / 292 × 633，绘制调用 97 / 88 / 86），横屏 5.9 / 5.3 / 3.4 ms；同一台机器上桌面 1280 × 720 high 是 6.0 ms（102 次）。
+
 ## 项目结构
 
 - `src/layout.ts`：场景的唯一数据源（房间、墙、开口、家具、座位、出生点）。
@@ -75,8 +97,8 @@ node tools/serve-dist.mjs --base /some/sub/path/   # http://127.0.0.1:4173/some/
 | `npx vitest run`（= `npm test`） | 单元测试 |
 | `npx tsc --noEmit` | 类型检查（`npm run build` 也会做） |
 | `npm run gate` | 构建后跑灯光门与预算门（亮度、帧哈希、绘制调用、三角面、拾取代价、帧代价） |
-| `npm run e2e` | 构建后用本机 Chrome 跑端到端测试（全部玩法、降级路径、子路径下的静态站点） |
-| `npm run shots` | 构建后截取全部机位和界面截图到 `shots/`（界面截图每张五种语言：简体无后缀，`-en`、`-zht`、`-ja`、`-ko`；外加五种语言的 `webgl-notice*.png`） |
+| `npm run e2e` | 构建后用本机 Chrome 跑端到端测试（全部玩法、降级路径、子路径下的静态站点；之后是手机和平板的模拟：`tools/e2e-mobile.mjs`） |
+| `npm run shots` | 构建后截取全部机位和界面截图到 `shots/`（界面截图每张五种语言：简体无后缀，`-en`、`-zht`、`-ja`、`-ko`；外加五种语言的 `webgl-notice*.png`；手机的 `m-portrait-*.png` / `m-landscape-*.png`） |
 
 `gate` / `e2e` / `shots` 都要本机装有 Chrome（Playwright 用 `channel: "chrome"`），一次只跑一个。
 
@@ -103,7 +125,8 @@ node tools/serve-dist.mjs --base /some/sub/path/   # http://127.0.0.1:4173/some/
 | `npm run build` | 类型检查（`tsc --noEmit`）并打包到 `dist/` |
 | `npm run shots` | 先构建，再用本机已安装的 Chrome 截取各机位图到 `shots/` |
 | `npm run gate` | 先构建，再用本机 Chrome 跑灯光门与预算门（亮度读数、帧哈希、draw call、三角形数、悬停拾取代价、帧代价） |
-| `npm run e2e` | 先构建，再用本机 Chrome 跑端到端流程测试 |
+| `npm run e2e` | 先构建，再用本机 Chrome 跑端到端流程测试（桌面，然后手机和平板的模拟） |
+| `npm run e2e:mobile` | 先构建，只跑手机和平板的端到端测试（`tools/e2e-mobile.mjs`） |
 | `npm run stats` | 整幅统计（均值亮度、sd、R−B 等）：参考图和 `shots/` 下的截图并排对比 |
 | `node tools/patch.mjs <图> x y [边长]` | 量一块像素的颜色；`--split x y [48]` 给均值 / 细 sd / 粗 sd；`--crop x y w h out.png [倍数]` 放大裁切 |
 | `npm run audio` | 把 `bgm/`、`sound/`、`sfx/` 的音频复制到 `public/assets/audio/` 并写清单（见下文"音频"；`dev` / `build` 前自动跑） |
@@ -120,6 +143,7 @@ URL 参数：
 - `?avatar=fail`：只让角色模型加载失败（占位小人）。
 - `?audio=fail`：模拟音频不可用（静默，其余照常；端到端测试用）。
 - `?webgl=fail`：模拟 WebGL 不可用，显示说明页（端到端测试用；真的关掉 WebGL 用 Chrome 的 `--disable-webgl`）。
+- `?touch=1` / `?touch=0`：强制按触屏设备 / 桌面处理（调试；测试用真的设备模拟）。
 - `?enter=1`：跳过进入画面；`?now=<毫秒时间戳>`：游戏时钟从这一刻开始（测试和截图用）。
 
 两个代价读数（页面上的测量钩子，`gate` 读它们；说明在 `src/app/hooks.ts`，阈值和实测值在 `tools/gate.json` 的 `changelog`）：
