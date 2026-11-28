@@ -7,7 +7,7 @@ import { Input } from "../input/input";
 import { HOVER_RING_Y, hoverRingAnchor } from "../world/hover";
 import { Picker, seatFurnitureIds } from "../world/picking";
 import { createSeatProps } from "../world/seatProps";
-import { detectLang, t, type Lang } from "../i18n/strings";
+import { HTML_LANG, detectLang, t, type Lang } from "../i18n/strings";
 import { mountUi, unmountUi } from "../ui/mount";
 import { mountWebglNotice, unmountWebglNotice } from "../ui/WebglNotice";
 import { hasWebGL2 } from "../env/webgl";
@@ -126,7 +126,7 @@ async function boot(): Promise<App> {
   const webglForced = params.get("webgl") === "fail";
   const lang0 = save0.profile.lang ?? detectLang(navigator.language);
   if (webglForced || !hasWebGL2()) {
-    document.documentElement.lang = lang0;
+    document.documentElement.lang = HTML_LANG[lang0];
     canvas.style.display = "none";
     mountWebglNotice(uiRoot, lang0);
     console.warn(`WebGL 2 is not available${webglForced ? " (?webgl=fail)" : ""}; showing the notice page instead of the 3D room`);
@@ -169,12 +169,12 @@ async function boot(): Promise<App> {
   // 语言变了（批次 D 的设置）：NPC 的名字和专注内容跟着变。场景建好之前是空实现
   let onLangChange = () => {};
   const offLang = (() => {
-    document.documentElement.lang = store.get().lang;
+    document.documentElement.lang = HTML_LANG[store.get().lang];
     let lang = store.get().lang;
     return store.subscribe((s) => {
       if (s.lang !== lang) {
         lang = s.lang;
-        document.documentElement.lang = lang;
+        document.documentElement.lang = HTML_LANG[lang];
         onLangChange();
       }
     });

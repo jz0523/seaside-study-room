@@ -1469,6 +1469,117 @@ async function stepLangName(c) {
   await closeByEsc(c, "profile");
 }
 
+// ── 2026-11-28：五种界面语言 ──
+const LANGS5 = ["zh", "zh-Hant", "ja", "ko", "en"];
+/** 词表里同一对下标 [0, 0] 的五种拼法 */
+const GEN_NAME = { zh: "困困松果", "zh-Hant": "睏睏松果", ja: "ねむねむまつぼっくり", ko: "졸린 솔방울", en: "Sleepy Pine" };
+const NAME_SHAPE = {
+  zh: /^\p{Script=Han}{4}$/u,
+  "zh-Hant": /^\p{Script=Han}{4}$/u,
+  ja: /^[\p{Script=Hiragana}\p{Script=Katakana}ー]+$/u,
+  ko: /^\p{Script=Hangul}+ \p{Script=Hangul}+$/u,
+  en: /^[A-Z][a-z]+ [A-Z][a-z]+$/,
+};
+const ENTRY_TEXT = {
+  zh: { title: "海景自习室", enter: "进入" },
+  "zh-Hant": { title: "海景自習室", enter: "進入" },
+  ja: { title: "海の見える自習室", enter: "入る" },
+  ko: { title: "바닷가 자습실", enter: "들어가기" },
+  en: { title: "Seaside Study Room", enter: "Enter" },
+};
+const htmlLangOf = (c) => c.page.evaluate(() => document.documentElement.lang);
+
+// 新的浏览器（没有存档），浏览器语言 = locale：检测出 lang、<html lang> 对、进入画面的文字是那种语言、生成的名字是那种拼法、字体栈是那种语言的
+async function stepBrowserLang(c, locale, lang) {
+  const nav = await c.page.evaluate(() => navigator.language);
+  const g = await c.game();
+  const sv = await c.save();
+  check(nav === locale && g.lang === lang && sv.profile.lang === lang, `navigator.language ${nav} is detected as ${lang} and saved (game ${g.lang}, save ${sv.profile.lang})`);
+  const html = await htmlLangOf(c);
+  check(html === HTML_LANG[lang], `<html lang> is ${HTML_LANG[lang]} (${html})`);
+  const entry = await c.page.evaluate(() => ({ text: document.querySelector('[data-testid="entry"]')?.textContent ?? "", btn: document.querySelector('[data-testid="enter"]')?.textContent ?? "" }));
+  const want = ENTRY_TEXT[lang];
+  check((await c.visible("entry")) && entry.text.includes(want.title) && entry.btn.trim() === want.enter, `the entry screen is in ${lang}: ${want.title} / ${want.enter} (${JSON.stringify(entry.text.slice(0, 60))}, button ${JSON.stringify(entry.btn)})`);
+  check(NAME_SHAPE[lang].test(sv.profile.name), `the generated name is spelled in ${lang} (${sv.profile.name})`);
+  const font = await c.page.evaluate(() => getComputedStyle(document.body).fontFamily);
+  if (lang === "en") check(/^"?Nunito"?,/.test(font), `the English page uses Nunito first (${font.slice(0, 40)})`);
+  else {
+    check(/^"?Segoe UI"?,/.test(font) && font.includes(CJK_FONT[lang]) && !/Nunito/.test(font), `the ${lang} page uses Segoe UI for Latin, then ${CJK_FONT[lang]}; no web font (${font.slice(0, 90)})`);
+    const nunito = c.requests.filter((u) => /nunito/i.test(u)).length;
+    check(nunito === 0, `no font is downloaded for ${lang} (${nunito} Nunito requests)`);
+  }
+  await c.el("enter").click();
+  await c.frames(3);
+  const b = await c.page.evaluate(() => window.__bubble());
+  const resting = await c.uiText("resting");
+  check(b?.title === sv.profile.name && b?.text === "☕ " + resting, `after entering, the player's bubble is in ${lang} (${JSON.stringify(b)})`);
+}
+
+/** 打开主页的设置页，点一种语言（主页还开着） */
+async function pickLang(c, lang) {
+  await openProfile(c);
+  await c.el("profile-tab-settings").click();
+  await c.frames(1);
+  await c.el(`set-lang-${lang}`).click();
+  await c.frames(2);
+}
+
+async function stepFiveLangs(c) {
+  const avatarLetter = () => c.page.evaluate(() => document.querySelector('[data-testid="avatar-btn"] .avatar-initial')?.textContent ?? null);
+  const playerTitle = () => c.page.evaluate(() => window.__bubble()?.title ?? null);
+  const own = (await c.save()).profile.name;
+  const lang0 = (await c.game()).lang;
+  // 名字设成词表生成的那一个（[0, 0]，用当前语言的拼法）
+  await openProfile(c);
+  await c.el("profile-name").fill(GEN_NAME[lang0]);
+  await c.el("profile-name").press("Enter");
+  await c.frames(2);
+  check((await c.save()).profile.name === GEN_NAME[lang0], `the name is set to the generated ${GEN_NAME[lang0]}`);
+  await closeByEsc(c, "profile");
+  for (const lang of [...LANGS5.filter((l) => l !== lang0), lang0]) {
+    await pickLang(c, lang);
+    // 五个按钮都在、各用自己的文字和 lang；选中的是这一个；没有被截断的
+    const seg = await c.page.evaluate(() =>
+      [...document.querySelectorAll('[data-testid^="set-lang-"]')].map((b) => ({ id: b.dataset.testid, text: b.textContent, lang: b.getAttribute("lang"), on: b.getAttribute("aria-checked") === "true", fits: b.scrollWidth <= b.clientWidth + 1 })),
+    );
+    check(
+      seg.length === 5 &&
+        seg.map((x) => x.text).join("|") === "简体中文|繁體中文|日本語|한국어|English" &&
+        seg.map((x) => x.lang).join("|") === "zh-CN|zh-TW|ja|ko|en" &&
+        seg.filter((x) => x.on).map((x) => x.id).join() === `set-lang-${lang}` &&
+        seg.every((x) => x.fits),
+      `the language row has five buttons in their own words, ${lang} picked, none clipped (${seg.map((x) => `${x.text}${x.on ? "*" : ""}`).join(" ")})`,
+    );
+    const tab = await c.page.evaluate(() => document.querySelector('[data-testid="profile-tab-settings"]')?.textContent);
+    const field = await c.page.evaluate(() => document.querySelector('[data-testid="profile-name"]')?.value ?? null);
+    check(
+      (await c.game()).lang === lang && (await c.save()).profile.lang === lang && (await htmlLangOf(c)) === HTML_LANG[lang] && tab === (await c.uiText("tabSettings")),
+      `switching to ${lang}: the game, the save and <html lang ${HTML_LANG[lang]}> follow at once; the tab reads ${tab}`,
+    );
+    check(field === GEN_NAME[lang], `in ${lang} the name field shows ${GEN_NAME[lang]} (${field})`);
+    await closeByEsc(c, "profile");
+    await c.frames(3);
+    const [l1, t1] = [await avatarLetter(), await playerTitle()];
+    check(l1 === Array.from(GEN_NAME[lang])[0] && t1 === GEN_NAME[lang], `in ${lang} the avatar button and the bubble use ${GEN_NAME[lang]} (avatar ${l1}, bubble ${t1})`);
+    // 刷新：语言从磁盘回来（存档里的名字还是当初那一串字，显示按当前语言）
+    await c.page.reload();
+    await c.page.evaluate(() => window.__ready);
+    await c.frames(3);
+    const disk = await c.page.evaluate(() => JSON.parse(localStorage.getItem("seaside-study.v1")).profile);
+    const [l2, t2] = [await avatarLetter(), await playerTitle()];
+    check(
+      disk.lang === lang && disk.name === GEN_NAME[lang0] && (await c.game()).lang === lang && (await htmlLangOf(c)) === HTML_LANG[lang] && t2 === GEN_NAME[lang] && l2 === Array.from(GEN_NAME[lang])[0],
+      `after a reload the page is still in ${lang} (disk ${disk.lang}, stored name ${disk.name} shown as ${t2}, avatar ${l2})`,
+    );
+  }
+  // 还原名字
+  await openProfile(c);
+  await c.el("profile-name").fill(own);
+  await c.el("profile-name").press("Enter");
+  await c.frames(2);
+  await closeByEsc(c, "profile");
+}
+
 // 分享墙：点软木板 → 走过去 → 便利贴面板；贴一张，3D 墙上多一张、刷新后还在、能删（二次确认）
 async function clickSpot(c, spotId, worldPoint) {
   const spot = c.world.spots.find((x) => x.id === spotId);
@@ -2120,7 +2231,15 @@ async function stepAvatar404(p, c) {
 const WEBGL_TEXT = {
   en: { title: "This browser can't draw the 3D room", body: "needs WebGL 2", button: "Reload" },
   zh: { title: "这个浏览器画不出 3D 自习室", body: "需要 WebGL 2", button: "刷新" },
+  // 2026-11-28：繁体、日文、韩文
+  "zh-Hant": { title: "這個瀏覽器畫不出 3D 自習室", body: "需要 WebGL 2", button: "重新整理" },
+  ja: { title: "このブラウザでは 3D の自習室を描けません", body: "WebGL 2 が必要です", button: "再読み込み" },
+  ko: { title: "이 브라우저에서는 3D 자습실을 그릴 수 없어요", body: "WebGL 2가 필요해요", button: "새로고침" },
 };
+/** 界面语言 → <html lang>、截图文件名后缀、字体栈里必须有的那种语言的字体（src/i18n/strings.ts 的 HTML_LANG；style.css 的 --font-*） */
+const HTML_LANG = { zh: "zh-CN", "zh-Hant": "zh-TW", ja: "ja", ko: "ko", en: "en" };
+const SHOT_SUFFIX = { zh: "", "zh-Hant": "-zht", ja: "-ja", ko: "-ko", en: "-en" };
+const CJK_FONT = { zh: "Microsoft YaHei", "zh-Hant": "Microsoft JhengHei", ja: "Yu Gothic UI", ko: "Malgun Gothic" };
 /** WebGL 说明页：文案（按语言）、画风（进入画面的奶油卡片、海青色按钮）、不建场景、不下载模型。 */
 async function checkWebglNotice(p, lang, what) {
   const page = p.page;
@@ -2153,15 +2272,15 @@ async function checkWebglNotice(p, lang, what) {
     };
   });
   const want = WEBGL_TEXT[lang];
-  check(r.hook?.available === false && r.shown && r.htmlLang === lang, `${what}: the notice page is shown in ${lang} (hook ${JSON.stringify(r.hook)}, html lang ${r.htmlLang})`);
+  check(r.hook?.available === false && r.hook?.lang === lang && r.shown && r.htmlLang === HTML_LANG[lang], `${what}: the notice page is shown in ${lang} (hook ${JSON.stringify(r.hook)}, html lang ${r.htmlLang})`);
   check(r.text.includes(want.title) && r.text.includes(want.body) && r.text.includes(want.button), `${what}: it says why and what to do (${JSON.stringify(r.text.slice(0, 120))})`);
   check(r.card?.bg === "rgb(255, 248, 236)" && r.card?.radius === "18px" && r.card?.color === "rgb(90, 58, 34)", `${what}: the same cream card with warm brown text as the entry screen (${JSON.stringify(r.card)})`);
   check(r.btn?.bg === "rgb(63, 145, 142)" && r.btn?.color === "rgb(255, 248, 236)" && r.focused === "webgl-reload", `${what}: a sea-teal "${want.button}" button, focused (${JSON.stringify(r.btn)}, focus ${r.focused})`);
   check(r.canvas === "none" && r.hooks === "undefined" && countReq(p.requests, /\/assets\/(models|audio)\//) === 0, `${what}: no 3D scene, no game hooks, nothing downloaded (canvas ${r.canvas}, __state ${r.hooks}, ${countReq(p.requests, /\/assets\/(models|audio)\//)} model/audio requests)`);
   if (lang === "en") check(/^"?Nunito"?,/.test(r.font) && r.nunito, `${what}: the English page uses the self-hosted Nunito (${r.font.slice(0, 40)}, loaded ${r.nunito})`);
-  else check(!/Nunito/.test(r.font), `${what}: the Chinese page keeps the system font stack (${r.font.slice(0, 40)})`);
+  else check(!/Nunito/.test(r.font) && r.font.includes(CJK_FONT[lang]), `${what}: the ${lang} page uses the system font stack with ${CJK_FONT[lang]} (${r.font.slice(0, 80)})`);
   check(r.opacity === 1 && r.running === 0, `${what}: the card has finished fading in before it is read and captured (opacity ${r.opacity}, ${r.running} animations running)`);
-  const file = path.join(ROOT, "shots", `webgl-notice${lang === "en" ? "-en" : ""}.png`);
+  const file = path.join(ROOT, "shots", `webgl-notice${SHOT_SUFFIX[lang]}.png`);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   await page.screenshot({ path: file });
   console.log(`  info screenshot: ${file}`);
@@ -2586,6 +2705,27 @@ try {
       await runStep(c, "Profile: delete a task, rename, re-dress, reload", stepProfileEdit);
       await runStep(c, "Profile: settings (language, frame rate, pomodoro, volume)", stepProfileSettings);
     });
+    // 2026-11-28：五种界面语言。浏览器语言是繁体（台湾、香港）、日文、韩文时检测对、<html lang> 对、进入画面和生成的名字是那种语言
+    for (const [locale, lang] of [["zh-TW", "zh-Hant"], ["zh-HK", "zh-Hant"], ["ja-JP", "ja"], ["ko-KR", "ko"], ["zh-CN", "zh"], ["en-US", "en"]]) {
+      const p = await openPage(server.url + `/?now=${FOCUS_NOW}`, { locale });
+      try {
+        pageErrors = p.errors;
+        console.log(`\nBrowser language ${locale}`);
+        const c = makeContext(p.page, await p.page.evaluate(() => window.__world()));
+        c.requests = p.requests;
+        await runStep(c, `Browser language ${locale} -> ${lang}`, (c) => stepBrowserLang(c, locale, lang));
+        check(p.errors.length === 0, `browser language ${locale}: no page errors or console warnings (${p.errors.join(" | ")})`);
+      } finally {
+        await p.browser.close();
+      }
+    }
+    // 设置里把语言依次切到五种，每种刷新后保持；生成的名字跟着换拼法
+    await withPage(server.url + `/?enter=1&now=${FOCUS_NOW}`, async ({ page, errors }) => {
+      pageErrors = errors;
+      console.log("\nFive languages in the settings");
+      const c = makeContext(page, await page.evaluate(() => window.__world()));
+      await runStep(c, "Settings: switch to each of the five languages; each survives a reload; the generated name follows", stepFiveLangs);
+    });
     // M4 批次 D：分享墙和茶水台（新页面：存档里没有玩家自己的便利贴）
     await withPage(server.url + `/?enter=1&now=${FOCUS_NOW}`, async ({ page, errors }) => {
       pageErrors = errors;
@@ -2757,6 +2897,12 @@ try {
     await fallbackPage("Fallback (furniture.glb 404)", server.url + "/?enter=1", { route: route404("**/assets/models/furniture.glb") }, stepFurniture404);
     await fallbackPage("Fallback (avatar.glb 404)", server.url + "/?enter=1", { route: route404("**/assets/models/avatar.glb") }, stepAvatar404);
     await fallbackPage("Fallback (?webgl=fail)", server.url + "/?webgl=fail", {}, stepWebglForced);
+    // 2026-11-28：浏览器语言是繁体、日文、韩文时，WebGL 说明页用那种语言（页面自己检测，没有存档）
+    for (const [locale, lang] of [["zh-TW", "zh-Hant"], ["ja-JP", "ja"], ["ko-KR", "ko"]])
+      await fallbackPage(`Fallback (?webgl=fail, browser language ${locale})`, server.url + "/?webgl=fail", { locale }, async (p) => {
+        await checkWebglNotice(p, lang, `?webgl=fail, ${locale}`);
+        checkOneWarning(p, /WebGL 2 is not available \(\?webgl=fail\); showing the notice page/, /^$/, `?webgl=fail, ${locale}`);
+      });
     await fallbackPage("Fallback (Chrome started with --disable-webgl)", server.url + "/", { args: ["--disable-webgl"] }, async (p) => {
       await checkWebglNotice(p, "en", "--disable-webgl");
       checkOneWarning(p, /^WebGL 2 is not available; showing the notice page/, /^$/, "--disable-webgl");

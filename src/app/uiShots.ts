@@ -1,9 +1,9 @@
 /**
  * 界面截图机位（计划批次 E2 要的 ui-focus-card、ui-focus-hud、ui-done-ask，外加这批自查用的几张）：
  * 3D 画面冻在一个固定机位（__shot），界面用固定的假数据显示（固定的名字、事项、时钟），所以截图是确定的。
- * 不走真实的专注流程、不写存档：只往 store 里放这一张图要的状态。tools/capture.mjs 按 UI_SHOT_NAMES 逐个截（中英各一张）。
+ * 不走真实的专注流程、不写存档：只往 store 里放这一张图要的状态。tools/capture.mjs 按 UI_SHOT_NAMES 逐个截（五种语言各一张）。
  */
-import { type Lang } from "../i18n/strings";
+import { type Lang, t } from "../i18n/strings";
 import { PLAYER_HOLD_MS } from "../actors/seats";
 import { localCalendar } from "../game/calendar";
 import { CHECKIN_SECONDS } from "../game/checkin";
@@ -32,8 +32,9 @@ export const isUiShotName = (s: string): s is UiShotName => (UI_SHOT_NAMES as re
 
 /** 截图里的"现在"：2026-11-26 15:30 UTC（从 UTC−10 到 UTC+8 都还是 11 月 26 日：盖章上的日期按本地时区显示）。 */
 export const UI_SHOT_NOW = Date.UTC(2026, 10, 26, 15, 30);
-const NAME: Record<Lang, string> = { zh: "困困松果", en: "Sleepy Pine" };
-const TASK: Record<Lang, string> = { zh: "线性代数 第三章", en: "Linear algebra, ch. 3" };
+// 名字是词表里同一对下标 [0, 0] 的五种拼法（names.ts）
+const NAME: Record<Lang, string> = { zh: "困困松果", "zh-Hant": "睏睏松果", ja: "ねむねむまつぼっくり", ko: "졸린 솔방울", en: "Sleepy Pine" };
+const TASK: Record<Lang, string> = { zh: "线性代数 第三章", "zh-Hant": "微積分 第三章", ja: "線形代数 第3章", ko: "선형대수 3장", en: "Linear algebra, ch. 3" };
 /** ui-return-seat 里保留着的座位（从 third-person 机位看得到它面前的窗台面）。 */
 export const UI_SHOT_SEAT = "win-4";
 
@@ -84,6 +85,42 @@ const DEMO_TASKS: Record<Lang, { done: Array<[string, number, number]>; progress
       ["日语五十音", 1260],
     ],
   },
+  "zh-Hant": {
+    done: [
+      ["微積分 第三章", 5400, 0],
+      ["多益聽力 Part 2", 1860, 0],
+      ["讀完《海邊的卡夫卡》", 7320, 1],
+      ["整理錯題本", 2700, 3],
+    ],
+    progress: [
+      ["期末報告 · 前言", 3060],
+      ["學測英文單字", 1260],
+    ],
+  },
+  ja: {
+    done: [
+      ["線形代数 第3章", 5400, 0],
+      ["TOEIC リスニング Part 2", 1860, 0],
+      ["『海辺のカフカ』を読み終える", 7320, 1],
+      ["間違いノートの整理", 2700, 3],
+    ],
+    progress: [
+      ["レポート下書き · 序論", 3060],
+      ["漢字検定 2級", 1260],
+    ],
+  },
+  ko: {
+    done: [
+      ["선형대수 3장", 5400, 0],
+      ["토익 LC Part 2", 1860, 0],
+      ["『해변의 카프카』 다 읽기", 7320, 1],
+      ["오답 노트 정리", 2700, 3],
+    ],
+    progress: [
+      ["과제 보고서 · 서론", 3060],
+      ["수능 영단어", 1260],
+    ],
+  },
   en: {
     done: [
       ["Linear algebra, ch. 3", 5400, 0],
@@ -101,6 +138,18 @@ const DEMO_NOTES: Record<Lang, Array<[string, number]>> = {
   zh: [
     ["第一次在这里学到天黑，窗外的晚霞好好看。", 3],
     ["明天考试，大家祝我好运！", 1],
+  ],
+  "zh-Hant": [
+    ["第一次在這裡讀到天黑，窗外的晚霞好美。", 3],
+    ["明天考學測，大家祝我好運！", 1],
+  ],
+  ja: [
+    ["初めて暗くなるまでここで勉強しました。窓の外の夕焼けがきれいでした。", 3],
+    ["明日は試験。みんな、応援してね！", 1],
+  ],
+  ko: [
+    ["처음으로 해 질 때까지 여기서 공부했어요. 창밖 노을이 정말 예뻤어요.", 3],
+    ["내일 시험이에요. 모두 행운을 빌어 주세요!", 1],
   ],
   en: [
     ["Stayed until dark for the first time. The sunset over the sea was lovely.", 3],
@@ -158,7 +207,7 @@ export function uiShotSpec(name: UiShotName, lang: Lang, seq: number): UiShotSpe
   const seated = { ...quiet, ...who, lang, phase: "seated" as const, mode: "first" as const };
   const free = { ...quiet, ...who, lang, phase: "free" as const, mode: "third" as const };
   const focus = (sinceMs: number) => ({ focusing: true, focusText: TASK[lang], focusStartMs: UI_SHOT_NOW - sinceMs });
-  const restBubble = { title: NAME[lang], text: lang === "zh" ? "☕ 休息中" : "☕ On a break" };
+  const restBubble = { title: NAME[lang], text: `☕ ${t(lang, "resting")}` };
   switch (name) {
     case "ui-entry":
       return { pose: "library-overview", state: { ...free, entered: false }, bubble: null, reserve: null };

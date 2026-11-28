@@ -88,3 +88,22 @@ describe("head bubble: where it goes on the page", () => {
     expect(a.x * 10).toBeCloseTo(Math.round(a.x * 10), 9);
   });
 });
+
+describe("head bubble: Traditional Chinese, Japanese, Korean (2026-11-28)", () => {
+  it("the three CJK languages use the Chinese line width (12); kana and hangul are full width", () => {
+    for (const lang of ["zh-Hant", "ja", "ko"] as const) expect(bubbleMax(lang)).toBe(BUBBLE.maxChars);
+    expect(charWidth("あ")).toBe(1);
+    expect(charWidth("ア")).toBe(1);
+    expect(charWidth("한")).toBe(1);
+    expect(charWidth("繁")).toBe(1);
+  });
+
+  it("every Traditional / Japanese / Korean NPC focus text shows in full in its bubble (timer up to 59:59)", () => {
+    for (const lang of ["zh-Hant", "ja", "ko"] as const)
+      for (const text of NPC_FOCUS_TEXTS[lang]) {
+        const line = focusLine(text, 59 * 60_000 + 59_000, "-", bubbleMax(lang));
+        expect(line, `${lang} ${text}`).toBe(`🎯 ${text} · 59:59`);
+        expect(clipBubbleText(line, bubbleMax(lang))).toBe(line);
+      }
+  });
+});

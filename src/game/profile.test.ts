@@ -35,3 +35,10 @@ it("setSettings: the graphics quality is auto by default and takes auto / high /
   for (const q of ["high", "medium", "low", "auto"] as const) expect(setSettings(s, { quality: q }).settings.quality).toBe(q);
   expect(setSettings(setSettings(s, { quality: "low" }), { pomodoro: "25/5" }).settings.quality).toBe("low");
 });
+
+it("setLang takes all five languages (2026-11-28)", () => {
+  const s = deepFreeze(blankSave());
+  for (const lang of ["zh", "zh-Hant", "ja", "ko"] as const) expect(setLang(s, lang).profile.lang).toBe(lang);
+  expect(setLang(s, "en")).toBe(s);
+  for (const bad of ["zh-TW", "ja-JP", "kr", ""]) expect(setLang(s, bad as "en")).toBe(s);
+});

@@ -34,7 +34,8 @@ const backups = (s: ReturnType<typeof memStorage>) => [...s.data.keys()].filter(
 
 describe("createSave: first visit", () => {
   it("random adjective + noun name in the browser's language, default look, default settings, nothing recorded", () => {
-    const zh = createSave({ random: createRng(1), browserLang: "zh-TW" });
+    // 2026-11-28：原来用 zh-TW 测简体；五种语言后 zh-TW 是繁体，这里换成 zh-CN（繁体、日文、韩文见下面"five languages"）
+    const zh = createSave({ random: createRng(1), browserLang: "zh-CN" });
     expect(zh.profile.lang).toBe("zh");
     expect(NAME_ADJECTIVES.zh.some((a) => zh.profile.name.startsWith(a))).toBe(true);
     expect(zh.profile.avatar).toEqual(DEFAULT_AVATAR);
@@ -319,4 +320,56 @@ it("newId is deterministic and avoids taken ids", () => {
   const taken = new Set(["t-1", "t-1-2"]);
   expect(newId("t", 1, (id) => taken.has(id))).toBe("t-1-3");
   expect(newId("s", 36, () => false)).toBe("s-10");
+});
+
+describe("five languages (2026-11-28)", () => {
+  it("a first visit picks the language from the browser and spells the generated name in it", () => {
+    const cases = [
+      ["zh-TW", "zh-Hant", /^\p{Script=Han}{4}$/u],
+      ["zh-HK", "zh-Hant", /^\p{Script=Han}{4}$/u],
+      ["ja-JP", "ja", /^[\p{Script=Hiragana}\p{Script=Katakana}ー]+$/u],
+      ["ko-KR", "ko", /^\p{Script=Hangul}+ \p{Script=Hangul}+$/u],
+      ["zh-CN", "zh", /^\p{Script=Han}{4}$/u],
+      ["de-DE", "en", /^[A-Z][a-z]+ [A-Z][a-z]+$/],
+    ] as const;
+    for (const [browserLang, lang, name] of cases) {
+      const s = createSave({ random: createRng(1), browserLang });
+      expect(s.profile.lang, browserLang).toBe(lang);
+      expect(s.profile.name, browserLang).toMatch(name);
+    }
+  });
+
+  it("each of the five language codes loads as is: no repair, no backup, no write; old zh / en saves are not damaged", () => {
+    for (const lang of ["zh", "zh-Hant", "ja", "ko", "en"] as const) {
+      const save = { ...fullSave(), profile: { ...fullSave().profile, lang } };
+      // 浏览器语言和存档不同：存档说了算
+      const s = memStorage({ [SAVE_KEY]: raw(save) });
+      const r = loadSave(s, opts("ko-KR"));
+      expect(r, lang).toMatchObject({ status: "loaded", backupKey: null, problems: [] });
+      expect(r.save.profile.lang).toBe(lang);
+      expect(s.writes).toBe(0);
+      expect(backups(s)).toEqual([]);
+    }
+  });
+
+  it("an unknown language is repaired to the browser's language, backed up and written back", () => {
+    for (const [bad, browserLang, want] of [
+      ["zh-TW", "zh-TW", "zh-Hant"], // 存档里只认 "zh-Hant"，不认 locale 写法
+      ["jp", "ja-JP", "ja"],
+      ["kr", "ko-KR", "ko"],
+      ["fr", "zh-HK", "zh-Hant"],
+      [7, "zh-CN", "zh"],
+    ] as const) {
+      const save = { ...fullSave(), profile: { ...fullSave().profile, lang: bad } };
+      const s = memStorage({ [SAVE_KEY]: raw(save) });
+      const r = loadSave(s, opts(browserLang));
+      expect(r.status, String(bad)).toBe("repaired");
+      expect(r.problems).toEqual(["profile.lang"]);
+      expect(r.save.profile.lang).toBe(want);
+      expect(backups(s)).toHaveLength(1);
+      expect(stored(s).profile.lang).toBe(want);
+      // 名字是合法的旧名字：不动
+      expect(r.save.profile.name).toBe("困困松果");
+    }
+  });
 });

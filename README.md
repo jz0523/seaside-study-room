@@ -26,7 +26,7 @@ A single-player focus timer you can walk around in. The whole game is a little s
 - **See your progress.** Daily check-in stamp, streak, a six-month study calendar, and a list of everything you've finished.
 - **Sounds like the sea.** Music tracks crossfade in random order. The waves are muffled in the library and come through clearer and louder as you walk out onto the terrace. Rain is optional.
 - **Everything stays on your device.** No account, no server; your records live in the browser's local storage.
-- **中文 / English.** The interface follows your browser's language.
+- **Five languages: 简体中文 / 繁體中文 / 日本語 / 한국어 / English.** The interface follows your browser's language, and you can switch in the settings.
 
 ## A walk around
 
@@ -144,5 +144,5 @@ The design spec, milestone plans, the art-review notes from each round, and the 
 
 ## Credits
 
-- Interface font for English: [Nunito](https://github.com/googlefonts/nunito) by Vernon Adams, Cyreal and Jacques Le Bailly, under the [SIL Open Font License 1.1](https://openfontlicense.org). It's self-hosted through `@fontsource/nunito`. The Chinese interface uses system fonts.
+- Interface font for English: [Nunito](https://github.com/googlefonts/nunito) by Vernon Adams, Cyreal and Jacques Le Bailly, under the [SIL Open Font License 1.1](https://openfontlicense.org). It's self-hosted through `@fontsource/nunito`. The Chinese, Japanese and Korean interfaces use system fonts.
 - Built with [three.js](https://threejs.org), [Preact](https://preactjs.com), [Vite](https://vite.dev) and [Blender](https://www.blender.org).

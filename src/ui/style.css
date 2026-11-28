@@ -1,7 +1,7 @@
 /*
  * 界面的画风（M4 计划第 0 节）：和场景一样暖、柔。奶油底（接近墙色 #faecd0）、暖棕字和细描边（接近描边色 #5c300c）、
  * 圆角 12–16 px、柔和阴影、海青色作强调色、珊瑚色作次强调；不要系统默认控件的样子，不要冷灰和纯黑。
- * 面板盖在 3D 画面上，背后的画面轻微压暗。中文用系统字体栈，英文用自托管的 Nunito（fonts.css）。界面颜色只写在这个文件里。
+ * 面板盖在 3D 画面上，背后的画面轻微压暗。简体 / 繁体 / 日文 / 韩文用系统字体栈（不下载字体），英文用自托管的 Nunito（fonts.css）。界面颜色只写在这个文件里。
  */
 :root {
   --cream: #fff8ec;
@@ -20,12 +20,37 @@
   --shadow-soft: 0 2px 8px rgba(92, 48, 12, 0.16);
   --dim: rgba(78, 50, 28, 0.24);
   --radius: 14px;
-  --font: "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  /*
+   * 字体栈（<html lang> 选哪一套；main.ts 写 zh-CN / zh-TW / ja / ko / en）。都是系统字体，不下载：
+   * 拉丁字母和数字先落到 Segoe UI（Windows），汉字 / 假名 / 谚文落到这种语言自己的字体（字形对：日文的"直"不画成中文字形），
+   * 最后接简体的栈兜底。没有 Segoe UI 的系统（macOS）由 PingFang / Hiragino / Apple SD Gothic Neo 连拉丁字母一起画。
+   */
+  --font-sc: "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  --font-tc: "Segoe UI", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", "Noto Sans TC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  --font-ja: "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", "Meiryo", "Noto Sans CJK JP", "Noto Sans JP", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  --font-ko: "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR", "Noto Sans KR", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  --font: var(--font-sc);
 }
 
 /* 英文界面：Nunito（fonts.css，自托管的 latin 子集）打头，后面接原来的系统字体栈（中文字符和缺字落到那里）。中文界面不变 */
 :root:lang(en) {
   --font: "Nunito", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+}
+
+/* 繁体（zh-TW）、日文、韩文：各自的系统字体栈 */
+:root:lang(zh-TW) {
+  --font: var(--font-tc);
+}
+
+:root:lang(ja) {
+  --font: var(--font-ja);
+}
+
+:root:lang(ko) {
+  --font: var(--font-ko);
+  /* 韩文按词（空格）换行，不在一个词的中间断开（"여기서" 不断成 "여 / 기서"）；一个词比一行还长时照样断（overflow-wrap） */
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
 html,
@@ -408,6 +433,12 @@ body {
   font-weight: 700;
   letter-spacing: 0.06em;
   white-space: nowrap;
+}
+
+/* 韩文 "출석 완료"（四个字加空格）比 "已打卡" 宽：小一号 */
+.stamp-seal.ko .stamp-text {
+  font-size: 16px;
+  letter-spacing: 0;
 }
 
 /* 英文 "Checked in" 比 "已打卡" 宽：小一号才装得进章里 */
@@ -1487,6 +1518,29 @@ body {
   color: var(--ink-soft);
   cursor: pointer;
   white-space: nowrap;
+}
+
+/* 设置里的五个语言按钮：每个用它自己那种语言的字体和字形（"日本語"在简体界面里也是日文字形）。"English" 不换字体：中文界面不为它下载 Nunito */
+.seg button[lang]:lang(zh-CN) {
+  font-family: var(--font-sc);
+}
+
+.seg button[lang]:lang(zh-TW) {
+  font-family: var(--font-tc);
+}
+
+.seg button[lang]:lang(ja) {
+  font-family: var(--font-ja);
+}
+
+.seg button[lang]:lang(ko) {
+  font-family: var(--font-ko);
+}
+
+/* 选项多的分段（五种语言）：按钮不设最小宽度、左右留白小一点，一行放得下 */
+.seg.wide button {
+  min-width: 0;
+  padding: 6px 11px;
 }
 
 .seg button.on {

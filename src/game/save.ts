@@ -24,7 +24,7 @@
  * src/game/ 不碰 window / localStorage：调用方把 `() => window.localStorage` 传进来。
  */
 import { type AvatarSpec, DEFAULT_AVATAR, validateLook } from "../avatar/looks";
-import { type Lang, detectLang } from "../i18n/strings";
+import { type Lang, detectLang, isLang } from "../i18n/strings";
 import { type DayKey, isDayKey } from "./calendar";
 import { randomName } from "./names";
 import { graphemeCount, normalizeLine, normalizeMultiline, truncateGraphemes } from "./text";
@@ -136,7 +136,8 @@ type Ctx = { problems: string[]; random: () => number; browserLang?: string };
 
 function validateProfile(x: unknown, ctx: Ctx): Profile {
   const o = isObj(x) ? x : (ctx.problems.push("profile: not an object"), {} as Record<string, unknown>);
-  const lang: Lang = o.lang === "zh" || o.lang === "en" ? o.lang : (ctx.problems.push("profile.lang"), detectLang(ctx.browserLang));
+  // 五种语言（2026-11-28）；旧存档的 "zh" / "en" 原样读。未知值 → 按浏览器语言检测，记为问题（备份、回写）
+  const lang: Lang = isLang(o.lang) ? o.lang : (ctx.problems.push("profile.lang"), detectLang(ctx.browserLang));
   const name = isValidName(o.name) ? normalizeLine(o.name) : (ctx.problems.push("profile.name"), randomName(lang, ctx.random));
   const avatar = validateLook(o.avatar);
   const raw = isObj(o.avatar) ? o.avatar : {};

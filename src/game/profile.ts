@@ -1,6 +1,6 @@
 /** 主页里改名字、外观、语言、设置（规格 3.6）。都返回新存档；值不合法时原样返回（或给出原因）。 */
 import { type AvatarSpec, validateLook } from "../avatar/looks";
-import { type Lang } from "../i18n/strings";
+import { type Lang, isLang } from "../i18n/strings";
 import { type PomodoroMode, type QualitySetting, type Save, type Settings, NAME_MAX, POMODORO_MODES, QUALITY_SETTINGS } from "./save";
 import { graphemeCount, normalizeLine } from "./text";
 
@@ -20,7 +20,7 @@ export function setLook(save: Save, look: AvatarSpec): Save {
 }
 
 export function setLang(save: Save, lang: Lang): Save {
-  if (lang !== "zh" && lang !== "en") return save;
+  if (!isLang(lang)) return save;
   return lang === save.profile.lang ? save : { ...save, profile: { ...save.profile, lang } };
 }
 

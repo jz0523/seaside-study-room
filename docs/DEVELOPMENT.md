@@ -36,7 +36,7 @@ node tools/serve-dist.mjs                          # http://127.0.0.1:4173/
 node tools/serve-dist.mjs --base /some/sub/path/   # http://127.0.0.1:4173/some/sub/path/
 ```
 
-**首屏下载（不含音频）**：2026-11-27 实测 2.71 MB（预算 8 MB）——`index-*.js` 960 KB、`furniture.glb` 1220 KB、`avatar.glb` 543 KB、CSS 24 KB、英文界面多两个 Nunito 字重各 16 KB（中文界面不下载字体）。数字由 `npm run e2e` 的"子路径"一页量出（页面实际请求过的文件大小之和），每次跑都会打印。音频在点"进入"之后才开始流式加载（一次只取当前那首），不算在首屏里。
+**首屏下载（不含音频）**：2026-11-27 实测 2.71 MB（预算 8 MB）——`index-*.js` 960 KB、`furniture.glb` 1220 KB、`avatar.glb` 543 KB、CSS 24 KB、英文界面多两个 Nunito 字重各 16 KB（简体、繁体、日文、韩文界面不下载字体）。数字由 `npm run e2e` 的"子路径"一页量出（页面实际请求过的文件大小之和），每次跑都会打印。音频在点"进入"之后才开始流式加载（一次只取当前那首），不算在首屏里。
 
 ## 操作
 
@@ -65,6 +65,7 @@ node tools/serve-dist.mjs --base /some/sub/path/   # http://127.0.0.1:4173/some/
 - `src/audio/`：混音器与音频的纯函数（选曲、交叉淡化、房间滤波、音效表）。
 - `src/app/`：启动与主循环（`main.ts`）、场景组装、专注流程、画质自适应、测试 / 截图钩子。
 - `src/ui/`：Preact 界面（进入画面、专注卡片、主页、分享墙、WebGL 说明页……）；颜色只在 `style.css`，文字只在 `src/i18n/strings.ts`。
+- 界面语言五种（2026-11-28）：简体中文 `zh`、繁体中文 `zh-Hant`（台湾用语）、日文 `ja`、韩文 `ko`、英文 `en`。首次进入按浏览器语言选（`zh-TW` / `zh-HK` / `zh-MO` / `zh-Hant*` → 繁体，其他 `zh*` → 简体，`ja*`、`ko*`，其余 → 英文），之后在主页的"设置"里改、存进存档。`<html lang>` 写 `zh-CN` / `zh-TW` / `ja` / `ko` / `en`（汉字字形按它选）。加一条界面文字要五种都写（`strings.test.ts` 检查键和占位符一致）；生成的名字、NPC 的专注内容、预置便利贴、截图用的演示存档也各有五份（`src/game/names.ts`、`npcs.ts`、`wall.ts`、`src/app/uiShots.ts`）。
 - `tools/`：构建前的音频复制、截图、灯光与预算门、端到端测试、静态服务器。`blender/`：家具资产的 Blender 工具链。`docs/`：设计、计划、critic 简报。
 
 ## 测试
@@ -75,7 +76,7 @@ node tools/serve-dist.mjs --base /some/sub/path/   # http://127.0.0.1:4173/some/
 | `npx tsc --noEmit` | 类型检查（`npm run build` 也会做） |
 | `npm run gate` | 构建后跑灯光门与预算门（亮度、帧哈希、绘制调用、三角面、拾取代价、帧代价） |
 | `npm run e2e` | 构建后用本机 Chrome 跑端到端测试（全部玩法、降级路径、子路径下的静态站点） |
-| `npm run shots` | 构建后截取全部机位和界面截图到 `shots/` |
+| `npm run shots` | 构建后截取全部机位和界面截图到 `shots/`（界面截图每张五种语言：简体无后缀，`-en`、`-zht`、`-ja`、`-ko`；外加五种语言的 `webgl-notice*.png`） |
 
 `gate` / `e2e` / `shots` 都要本机装有 Chrome（Playwright 用 `channel: "chrome"`），一次只跑一个。
 
@@ -87,7 +88,7 @@ node tools/serve-dist.mjs --base /some/sub/path/   # http://127.0.0.1:4173/some/
 |---|---|
 | 家具模型加载失败（重试一次后） | 家具换成灰盒占位，照样能坐、能专注 |
 | 角色模型加载失败（重试一次后） | 玩家和 NPC 是淡紫色的占位小人，照样能走、能坐 |
-| WebGL 不可用 | 一张和进入画面同样画风的说明页（中英文）：为什么打不开、怎么办，加一个"刷新"按钮 |
+| WebGL 不可用 | 一张和进入画面同样画风的说明页（五种界面语言）：为什么打不开、怎么办，加一个"刷新"按钮 |
 | 存档损坏 | 原始内容备份到 `seaside-study.v1.backup-<时间>`，从新存档开始 |
 | localStorage 不可用 / 满了 | 左上角提示"关闭页面后记录不会保留"，本次的记录留在内存里；腾出空间后下一次写入成功、提示消失 |
 | 音频不可用 / 文件 404 | 静默，没有声音，别的照常 |
@@ -169,4 +170,4 @@ URL 参数：
 
 ## 字体许可
 
-英文界面用 [Nunito](https://github.com/googlefonts/nunito)（作者 Vernon Adams、Cyreal、Jacques Le Bailly），通过 npm 包 `@fontsource/nunito` 自托管：只打包 latin 子集的 400 / 600 / 700 三个字重的 woff2（`src/ui/fonts.css`，各约 16 KB），只在界面语言为英文时使用。Nunito 以 [SIL Open Font License 1.1](https://openfontlicense.org) 发布，可以自由使用、随软件分发；许可全文随包附在 `node_modules/@fontsource/nunito/LICENSE`。中文界面用系统字体，不下载任何字体文件。
+英文界面用 [Nunito](https://github.com/googlefonts/nunito)（作者 Vernon Adams、Cyreal、Jacques Le Bailly），通过 npm 包 `@fontsource/nunito` 自托管：只打包 latin 子集的 400 / 600 / 700 三个字重的 woff2（`src/ui/fonts.css`，各约 16 KB），只在界面语言为英文时使用。Nunito 以 [SIL Open Font License 1.1](https://openfontlicense.org) 发布，可以自由使用、随软件分发；许可全文随包附在 `node_modules/@fontsource/nunito/LICENSE`。简体、繁体、日文、韩文界面用系统字体，不下载任何字体文件（`src/ui/style.css` 的 `--font-sc` / `--font-tc` / `--font-ja` / `--font-ko`：拉丁字母先落到 Segoe UI，汉字 / 假名 / 谚文落到那种语言自己的字体）。
