@@ -11,7 +11,7 @@ import { BUBBLE, clipBubbleText, type BubblePlace } from "./bubble";
  * 文字由 Preact 渲染；位置直接写元素的 style（每帧都变，不走虚拟 DOM）。新挂上的气泡在第一次 place 之前是隐藏的。
  */
 export type BubbleLayer = {
-  /** max：这一个气泡一行最多多宽（全角字符数；不给 = BUBBLE.maxChars；英文的状态行用 bubbleMax("en")）。 */
+  /** max：这一个气泡一行最多多宽（全角字符数；不给 = BUBBLE.maxChars；状态行用 bubbleMax(lang)：英文 16，其余四种语言 12）。 */
   setBubble(avatarId: string, text: string | null, title?: string | null, max?: number): void;
   place(avatarId: string, where: BubblePlace, dx?: number): void;
   ids(): string[];
