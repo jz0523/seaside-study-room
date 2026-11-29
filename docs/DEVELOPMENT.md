@@ -13,13 +13,13 @@ npm install
 npm run dev        # 打开终端里打印的地址（默认 http://localhost:5173/）
 ```
 
-**音频文件（可选）**：音乐和环境音不入库。把原始文件放在仓库根目录：
+**音频文件**：音乐和环境音的原始文件已入库，在仓库根目录：
 
 - `bgm/`：7 首音乐 MP3（规格附录 A 的文件名，例如 `bgm/FocusMusic1_Deep Focus Tide.mp3`）；
 - `sound/`：`海浪.mp3`、`下雨声-淅沥淅沥.mp3`；
 - `sfx/`（可选）：一次性音效，文件名见下文"音频"。
 
-`npm run dev` 和 `npm run build` 之前会自动把它们复制到 `public/assets/audio/`（改成英文文件名）。**没有这些目录也能运行**，只是没有声音。
+`npm run dev` 和 `npm run build` 之前会自动把它们复制到 `public/assets/audio/`（改成英文文件名）。删掉这些目录也能运行，只是没有声音。
 
 ## 部署（静态站点）
 
@@ -193,7 +193,7 @@ URL 参数：
 
 ## 音频
 
-源文件在仓库根目录（都不入库，`.gitignore` 里有）：
+源文件在仓库根目录（`bgm/`、`sound/` 已入库；`sfx/` 在 `.gitignore` 里）：
 
 - `bgm/`：7 首音乐 MP3；`sound/`：`海浪.mp3`、`下雨声-淅沥淅沥.mp3`（规格附录 A 的文件名）。
 - `sfx/`：一次性音效，文件名 = `src/audio/sfx.ts` 里 `SFX` 表的名字加 `.mp3` 或 `.ogg`：`page-turn`、`footstep`、`sit`、`stand`、`tea-pour`、`gull`、`stamp`、`pomodoro-bell`、`note-pin`。现在一个都没有，所有音效静默；放进去、重新 `npm run dev` / `npm run build` 就生效（坐下、起身、盖章、番茄钟提醒、贴便利贴、茶水台喝茶已经接好；翻书、脚步、海鸥在表里但还没有调用处）。

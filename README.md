@@ -95,13 +95,7 @@ npm install
 npm run dev            # then open http://localhost:5173/
 ```
 
-**Music and ambience aren't included in the repository.** The game runs fine without them, just silently. To add sound, put your own MP3s in the project root before running:
-
-- `bgm/` — any music tracks;
-- `sound/` — the wave and rain loops;
-- `sfx/` (optional) — one-shot sound effects.
-
-The exact file names are listed in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+**Music and ambience are included**: seven tracks in `bgm/`, and the wave and rain loops in `sound/`. `npm run dev` and `npm run build` copy them into the site automatically. One-shot sound effects (sitting down, the check-in stamp, pinning a note…) are already wired up but have no files yet; drop MP3s into an `sfx/` folder to hear them. The exact file names are listed in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## Deploy
 
@@ -180,4 +174,5 @@ The design spec, milestone plans, the art-review notes from each round, and the 
 ## Credits
 
 - Interface font for English: [Nunito](https://github.com/googlefonts/nunito) by Vernon Adams, Cyreal and Jacques Le Bailly, under the [SIL Open Font License 1.1](https://openfontlicense.org). It's self-hosted through `@fontsource/nunito`. The Chinese, Japanese and Korean interfaces use system fonts.
+- Music: seven original tracks made by the project owner with [Suno](https://suno.com) (`bgm/`). Wave and rain ambience: free-to-redistribute recordings (`sound/`).
 - Built with [three.js](https://threejs.org), [Preact](https://preactjs.com), [Vite](https://vite.dev) and [Blender](https://www.blender.org).
