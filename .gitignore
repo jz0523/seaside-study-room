@@ -8,3 +8,6 @@ __pycache__/
 public/assets/audio/
 /sfx/
 docs/reference/
+
+# 宣传片输出（tools/promo/）
+promo-out/

@@ -1,0 +1,18 @@
+import path from "node:path";
+import { chromium } from "playwright";
+import { startStaticServer } from "../serve-dist.mjs";
+const DT = 1000 / 30;
+const s = await startStaticServer({ root: path.resolve("dist"), base: "/" });
+const browser = await chromium.launch({ channel: "chrome", headless: true, args: ["--use-angle=default", "--enable-gpu", "--ignore-gpu-blocklist"] });
+const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 0.5 });
+await page.clock.install({ time: new Date("2026-12-07T09:30:00") });
+await page.goto(s.url + "?enter=1");
+await page.evaluate(() => window.__ready);
+await page.clock.pauseAt(new Date("2026-12-07T09:30:30"));
+for (let i = 0; i < 30; i++) await page.clock.runFor(DT);
+await page.evaluate(() => window.__cine({ pose: { pos: { x: 18.9, y: 1.5, z: 3.1 }, target: { x: 16.55, y: 0.95, z: 0.55 } } }));
+await page.clock.runFor(DT * 2);
+const out = await page.evaluate(() => { const r = []; for (let y = 100; y < 720; y += 80) { let row = ""; for (let x = 40; x < 1280; x += 80) { const p = window.__pickAt(x, y); row += p === "none" ? "." : p === "floor" ? "f" : p.startsWith("spot") ? "T" : "s"; } r.push(row); } return r; });
+console.log(out.join("\n"));
+console.log(await page.evaluate(() => JSON.stringify(window.__state().cam)));
+await browser.close(); await s.close();

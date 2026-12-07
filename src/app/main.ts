@@ -55,6 +55,7 @@ import { completeTask, deleteTask } from "../game/tasks";
 import { addWallNote, deleteWallNote, wallItems } from "../game/wall";
 import { createWallNotes } from "../world/wallNotes";
 import { spotRects, type SpotId } from "../world/picking";
+import { cine } from "./cine";
 
 let resolveReady!: () => void;
 let rejectReady!: (e: unknown) => void;
@@ -351,7 +352,7 @@ async function boot(): Promise<App> {
     publishQuality();
   };
   const resize = () => {
-    renderer.setPixelRatio(tierPixelRatio(currentTier(), window.devicePixelRatio, QUALITY)); // 窗口拖到另一块屏幕时 devicePixelRatio 会变
+    renderer.setPixelRatio(cine.pixelRatio ?? tierPixelRatio(currentTier(), window.devicePixelRatio, QUALITY)); // 窗口拖到另一块屏幕时 devicePixelRatio 会变
     renderer.setSize(window.innerWidth, window.innerHeight, false);
     camera.aspect = window.innerWidth / window.innerHeight;
     // 竖屏时放大垂直视野，保证水平视野不小于下限（camera/math.ts 的 verticalFovFor）；桌面和横屏还是 60°
@@ -999,9 +1000,14 @@ async function boot(): Promise<App> {
     updateHover();
     const y = eyeY();
     const cam = rig.update(dt, { pos: player.state.pos, eyeY: y }, wallNav, seatNav);
-    applyPose(cam.pose);
+    applyPose(cine.pose ?? cam.pose);
+    const fov = cine.fov ?? verticalFovFor(camera.aspect);
+    if (camera.fov !== fov) {
+      camera.fov = fov;
+      camera.updateProjectionMatrix();
+    }
     crowd?.view(camera); // 画质档：按这一帧的镜头开关远处 NPC 的描边、记下谁的动画减帧
-    avatar.update(player.state, y, !cam.hideAvatar, dt);
+    avatar.update(player.state, y, cine.avatar ?? !cam.hideAvatar, dt);
     placeBubbles();
     store.set({ mode: rig.mode, phase });
   };
@@ -1030,6 +1036,10 @@ async function boot(): Promise<App> {
   };
   let uiShotSeq = 0;
 
+  window.__cine = (c) => {
+    Object.assign(cine, c);
+    if (c.pixelRatio !== undefined) resize();
+  };
   const removeHooks = installHooks({
     renderer,
     scene,
@@ -1208,6 +1218,7 @@ async function boot(): Promise<App> {
       bubbles.dispose();
       bubbleRoot.remove();
       removeHooks();
+      delete (window as unknown as Record<string, unknown>).__cine;
       removeGameHooks();
       removeAudioHooks();
       removeQualityHooks();
